@@ -7,7 +7,7 @@
 - Endereço local observado: `http://192.168.1.201`
 - Porta web: `80`
 - Estado da rede: painel web acessível e autenticado
-- Estado da integração: **preparada, ainda não ativada para autorização de entrada**
+- Estado da integração: **pareada e preparada para sincronização segura de usuários/eventos; autorização online ainda desativada**
 
 O endereço `192.168.1.201` é privado da rede da academia. Ele não pode ser acessado diretamente pela Vercel. O computador que ficará ligado à catraca deverá executar o gateway local da integração e estar na mesma rede do equipamento.
 
@@ -20,10 +20,12 @@ O endereço `192.168.1.201` é privado da rede da academia. Ele não pode ser ac
 
 ## O que ainda não foi ativado
 
-- Não há sincronização de alunos com usuários/faces da catraca.
+- O cadastro de face/PIN continua sendo feito no equipamento; o gateway não copia biometria nem PIN para o sistema.
 - Não há autorização de entrada baseada em mensalidade ou limite semanal.
 - Não há comando de abertura enviado pelo Orquestra Fit.
 - O modo Standalone/Online não foi alterado.
+
+O gateway agora pode sincronizar, com o segredo salvo somente no computador local, o nome e a matrícula do aluno para o objeto `users` do equipamento e enviar ao Fit os `access_logs`. A sincronização é deliberadamente explícita e não abre a catraca.
 
 ## Preparação no computador dedicado
 
@@ -58,15 +60,41 @@ catraca** no Orquestra Fit, gere o código temporário e execute no computador
 local:
 
 ```powershell
-npm run controlid:pair
+  npm run controlid:pair
 ```
 
 O código expira em 15 minutos, é de uso único e não é salvo no repositório. O
 pareamento registra somente a academia, o gateway e o endereço privado do
-equipamento; a senha permanece no computador local. Nenhum comando de abertura,
-bloqueio, cadastro facial ou mudança de modo é habilitado por essa etapa.
+equipamento. O gateway recebe um segredo de uso contínuo uma única vez e o
+salva apenas no arquivo local ignorado pelo Git. Se o segredo for perdido, faça
+um novo pareamento.
 
-O gateway atual é de diagnóstico e pareamento. Ele não abre, bloqueia, cadastra usuários nem altera o modo de operação.
+Depois do pareamento, a sincronização de uma vez pode ser executada no computador dedicado:
+
+```powershell
+npm run controlid:sync
+```
+
+Para manter o computador dedicado sincronizando continuamente, use:
+
+```powershell
+npm run controlid:watch
+```
+
+O modo contínuo consulta a fila a cada 15 segundos por padrão (configurável
+com `CONTROLID_SYNC_INTERVAL_MS`, entre 5 e 300 segundos), importa os eventos
+novos e pode ser encerrado com `Ctrl+C`. A senha do equipamento continua sendo
+fornecida somente por `CONTROLID_DEVICE_PASSWORD` no computador local.
+
+O pareamento antigo, feito antes desta camada de sincronização, não possui o
+segredo do gateway. Para usar `controlid:sync`, gere um novo código no Fit e
+execute `npm run controlid:pair` novamente nesse computador.
+
+Ela busca comandos de sincronização de usuários, cria ou atualiza a matrícula e
+o nome no equipamento e envia novos eventos de acesso ao Fit. Não são enviados
+fotos faciais, templates biométricos, PINs, CPF ou e-mail. O gateway atual não
+abre a catraca, não autoriza remotamente, não altera o modo de operação e não
+aplica ainda o limite semanal.
 
 Antes de ativar o controle de acesso, será necessário definir a política de contingência: o que fazer quando a internet ou o gateway estiver indisponível. Essa decisão deve ser aprovada antes de qualquer comando de abertura ou bloqueio.
 

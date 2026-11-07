@@ -40,6 +40,7 @@ type CounterSalePayload = {
 };
 type AddAiCreditsPayload = { academyId?: unknown; credits?: unknown; reason?: unknown };
 type ControlIdPairingPayload = { academyId?: unknown; expiresInMinutes?: unknown };
+type ControlIdStudentSyncPayload = { academyId?: unknown; studentId?: unknown };
 
 type PortalSyncResponse = {
   ok: boolean;
@@ -105,6 +106,28 @@ function privateDeviceUrl(value: unknown) {
 
 function hashPairingToken(token: string) {
   return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+function hashGatewaySecret(secret: string) {
+  return createHash("sha256").update(secret, "utf8").digest("hex");
+}
+
+function gatewaySecret(value: unknown) {
+  const secret = commandText(value);
+  if (!/^[A-Za-z0-9_-]{32,120}$/u.test(secret)) throw new Error("gateway_unauthorized");
+  return secret;
+}
+
+function gatewayId(value: unknown) {
+  const id = commandText(value);
+  if (!/^[A-Za-z0-9_-]{8,80}$/u.test(id)) throw new Error("gateway_unauthorized");
+  return id;
+}
+
+function gatewayCommandId(value: unknown) {
+  const id = commandText(value);
+  if (!/^[A-Za-z0-9_-]{8,120}$/u.test(id)) return null;
+  return id;
 }
 
 function pairingToken(value: unknown) {
@@ -393,6 +416,8 @@ export const claimControlIdPairing = onRequest({ region }, async (request, respo
     const model = commandText(body.model).slice(0, 80) || "Control iD";
     const firmware = commandText(body.firmware).slice(0, 80) || null;
     const tokenHash = hashPairingToken(token);
+    const generatedGatewaySecret = randomBytes(48).toString("base64url");
+    const gatewaySecretHash = hashGatewaySecret(generatedGatewaySecret);
     // O token não carrega o tenant. A busca por hash usa uma coleção raiz
     // auxiliar para que o gateway local não precise conhecer a academia.
     const lookupRef = firestore.doc(`controlIdPairings/${tokenHash}`);
@@ -409,6 +434,7 @@ export const claimControlIdPairing = onRequest({ region }, async (request, respo
       const expiresAt = expiresAtDate(pairing.expiresAt);
       if (pairing.status !== "pending" || !expiresAt || expiresAt.getTime() <= Date.now()) throw new Error("pairing_expired");
       const deviceRef = firestore.doc(`academies/${academyId}/accessDevices/${gatewayId}`);
+      const gatewayLookupRef = firestore.doc(`controlIdGateways/${gatewayId}`);
       const now = new Date().toISOString();
       transaction.set(deviceRef, {
         gatewayId,
@@ -419,15 +445,19 @@ export const claimControlIdPairing = onRequest({ region }, async (request, respo
         firmware,
         accessCommandsEnabled: false,
         pairingId: tokenHash,
+        gatewaySecretHash,
+        gatewayProtocolVersion: 1,
+        accessSyncStatus: "ready",
         pairedAt: now,
         lastSeenAt: now,
         updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
+      transaction.set(gatewayLookupRef, { academyId, gatewayId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       transaction.update(academyPairingRef, { status: "claimed", gatewayId, claimedAt: now });
       transaction.delete(lookupRef);
       return { academyId, gatewayId };
     });
-    response.json({ ok: true, ...result, accessCommandsEnabled: false });
+    response.json({ ok: true, ...result, gatewaySecret: generatedGatewaySecret, accessCommandsEnabled: false });
   } catch (error) {
     if (error instanceof HttpsError) {
       response.status(400).json({ error: error.message });
@@ -444,6 +474,192 @@ export const claimControlIdPairing = onRequest({ region }, async (request, respo
     console.error("controlid_pairing_claim_failed", error);
     response.status(500).json({ error: "Não foi possível concluir o pareamento agora." });
   }
+});
+
+type ControlIdStudentData = {
+  name?: unknown;
+  activationCodeId?: unknown;
+  active?: unknown;
+  accessBlocked?: unknown;
+};
+
+function controlIdRegistration(studentId: string, student: ControlIdStudentData) {
+  const fromInvitation = commandText(student.activationCodeId).toUpperCase();
+  const fallback = studentId.replace(/[^A-Za-z0-9_-]/gu, "").slice(0, 48);
+  return (fromInvitation || fallback || `FIT-${studentId.slice(0, 12)}`).slice(0, 64);
+}
+
+async function queueControlIdStudentSyncForDevices(academyId: string, studentId: string, student: ControlIdStudentData) {
+  const deviceSnapshot = await firestore.collection(`academies/${academyId}/accessDevices`).where("status", "==", "paired").get();
+  const devices = deviceSnapshot.docs.filter((device) => typeof device.data()?.gatewaySecretHash === "string" && device.data()?.gatewaySecretHash.length >= 64);
+  if (devices.length === 0) return { queued: 0, registration: controlIdRegistration(studentId, student) };
+  const registration = controlIdRegistration(studentId, student);
+  const name = (commandText(student.name) || "Aluno").slice(0, 120);
+  const active = student.active !== false && student.accessBlocked !== true;
+  const payload = {
+    operation: "upsert_user",
+    studentId,
+    registration,
+    name,
+    active,
+    // O equipamento usa end_time para expirar o usuário bloqueado. O gateway
+    // nunca recebe e-mail, CPF, foto, PIN ou qualquer outro dado sensível.
+    endTime: active ? 0 : Math.floor(Date.now() / 1000),
+  };
+  const batch = firestore.batch();
+  for (const device of devices) {
+    const commandRef = device.ref.collection("commands").doc(randomUUID());
+    batch.set(commandRef, {
+      type: "upsert_user",
+      status: "pending",
+      payload,
+      createdAt: FieldValue.serverTimestamp(),
+      attempts: 0,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
+    batch.set(device.ref, { accessSyncStatus: "queued", accessSyncQueuedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  }
+  await batch.commit();
+  return { queued: devices.length, registration };
+}
+
+async function authenticateControlIdGateway(request: { get(name: string): string | undefined }, body: Record<string, unknown>) {
+  const id = gatewayId(body.gatewayId);
+  const secret = gatewaySecret(body.gatewaySecret || request.get("x-orquestra-gateway-secret"));
+  const lookupSnapshot = await firestore.doc(`controlIdGateways/${id}`).get();
+  if (!lookupSnapshot.exists) throw new Error("gateway_unauthorized");
+  const lookup = lookupSnapshot.data() ?? {};
+  const academyId = commandText(lookup.academyId);
+  if (!academyId) throw new Error("gateway_unauthorized");
+  const deviceRef = firestore.doc(`academies/${academyId}/accessDevices/${id}`);
+  const deviceSnapshot = await deviceRef.get();
+  const expected = commandText(deviceSnapshot.data()?.gatewaySecretHash);
+  if (!deviceSnapshot.exists || !expected || !commandSecretMatches(hashGatewaySecret(secret), expected)) throw new Error("gateway_unauthorized");
+  if (deviceSnapshot.data()?.status !== "paired") throw new Error("gateway_disabled");
+  await deviceRef.set({ lastSeenAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  return { gatewayId: id, academyId, deviceRef };
+}
+
+/**
+ * Retorna comandos pendentes ao gateway local, sem expor o equipamento à
+ * internet. O gateway só recebe operações de sincronização de usuário nesta
+ * etapa; abertura remota continua desativada.
+ */
+export const controlIdGatewayPull = onRequest({ region }, async (request, response) => {
+  if (request.method !== "POST") { response.status(405).json({ error: "Método não permitido." }); return; }
+  try {
+    const body = commandRecord(request.body);
+    const gateway = await authenticateControlIdGateway(request, body);
+    const snapshot = await gateway.deviceRef.collection("commands").where("status", "==", "pending").limit(20).get();
+    const commands: Array<Record<string, unknown>> = [];
+    for (const item of snapshot.docs) {
+      const claimed = await firestore.runTransaction(async (transaction) => {
+        const current = await transaction.get(item.ref);
+        if (!current.exists || current.data()?.status !== "pending") return null;
+        const expiresAt = expiresAtDate(current.data()?.expiresAt);
+        if (expiresAt && expiresAt.getTime() <= Date.now()) {
+          transaction.update(item.ref, { status: "expired", expiredAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+          return null;
+        }
+        transaction.update(item.ref, { status: "claimed", claimedAt: FieldValue.serverTimestamp(), claimedBy: gateway.gatewayId, attempts: Number(current.data()?.attempts ?? 0) + 1 });
+        return { id: item.id, ...(current.data() ?? {}) };
+      });
+      if (claimed) commands.push(claimed);
+    }
+    response.json({ ok: true, gatewayId: gateway.gatewayId, academyId: gateway.academyId, commands });
+  } catch (error) {
+    response.status(error instanceof Error && error.message === "gateway_disabled" ? 403 : 401).json({ error: "Gateway não autorizado ou pareado novamente necessário." });
+  }
+});
+
+/**
+ * Recebe o resultado das operações locais e eventos de acesso. Escritas são
+ * idempotentes por gateway + id do evento para evitar duplicidade em retries.
+ */
+export const controlIdGatewayReport = onRequest({ region }, async (request, response) => {
+  if (request.method !== "POST") { response.status(405).json({ error: "Método não permitido." }); return; }
+  try {
+    const body = commandRecord(request.body);
+    const gateway = await authenticateControlIdGateway(request, body);
+    const commandId = gatewayCommandId(body.commandId);
+    if (commandId) {
+      const commandRef = gateway.deviceRef.collection("commands").doc(commandId);
+      const commandSnapshot = await commandRef.get();
+      if (commandSnapshot.exists && commandSnapshot.data()?.claimedBy === gateway.gatewayId) {
+        const success = body.success === true;
+        const result = commandRecord(body.result);
+        await commandRef.set({ status: success ? "succeeded" : "failed", result: { ok: success, deviceUserId: Number.isInteger(result.deviceUserId) ? result.deviceUserId : null, error: commandText(result.error).slice(0, 240) || null }, completedAt: FieldValue.serverTimestamp() }, { merge: true });
+        const payload = commandRecord(commandSnapshot.data()?.payload);
+        const studentId = commandText(payload.studentId);
+        if (success && studentId && Number.isInteger(result.deviceUserId)) {
+          await firestore.doc(`academies/${gateway.academyId}/students/${studentId}`).set({ controlIdUserId: result.deviceUserId, controlIdGatewayId: gateway.gatewayId, controlIdSyncStatus: "synced", controlIdSyncedAt: FieldValue.serverTimestamp() }, { merge: true });
+        }
+      }
+    }
+    const events = Array.isArray(body.events) ? body.events.slice(0, 100) : [];
+    let storedEvents = 0;
+    for (const rawEvent of events) {
+      const event = commandRecord(rawEvent);
+      const logId = Number(event.id);
+      if (!Number.isInteger(logId) || logId < 0) continue;
+      const eventId = `${gateway.gatewayId}-${logId}`;
+      const eventRef = firestore.doc(`academies/${gateway.academyId}/accessEvents/${eventId}`);
+      const deviceUserId = Number(event.user_id);
+      let studentId: string | null = null;
+      let studentName: string | null = null;
+      if (Number.isInteger(deviceUserId)) {
+        const studentSnapshot = await firestore.collection(`academies/${gateway.academyId}/students`).where("controlIdUserId", "==", deviceUserId).limit(1).get();
+        const student = studentSnapshot.docs[0];
+        if (student) {
+          studentId = student.id;
+          studentName = commandText(student.data()?.name) || null;
+        }
+      }
+      const occurredAt = Number.isFinite(Number(event.time)) ? new Date(Number(event.time) * 1000).toISOString() : null;
+      await eventRef.set({
+        gatewayId: gateway.gatewayId,
+        deviceLogId: logId,
+        event: Number(event.event) || null,
+        userId: Number.isInteger(deviceUserId) ? deviceUserId : null,
+        studentId,
+        studentName,
+        occurredAt,
+        source: "controlid",
+        receivedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      if (studentId && Number(event.event) === 7) {
+        await firestore.doc(`academies/${gateway.academyId}/students/${studentId}`).set({ lastAccessAt: occurredAt || FieldValue.serverTimestamp(), lastAccessSource: "controlid", lastAccessEvent: "granted" }, { merge: true });
+      }
+      storedEvents += 1;
+    }
+    response.json({ ok: true, storedEvents });
+  } catch (error) {
+    response.status(error instanceof Error && error.message === "gateway_disabled" ? 403 : 401).json({ error: "Gateway não autorizado ou pareado novamente necessário." });
+  }
+});
+
+export const queueControlIdStudentSync = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para sincronizar o aluno.");
+  const payload = (request.data ?? {}) as ControlIdStudentSyncPayload;
+  const academyId = readString(payload.academyId, "a academia");
+  const studentId = readString(payload.studentId, "o aluno");
+  const membership = await activeMembership(academyId, request.auth.uid);
+  if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode sincronizar alunos com a catraca.");
+  const studentSnapshot = await firestore.doc(`academies/${academyId}/students/${studentId}`).get();
+  if (!studentSnapshot.exists) throw new HttpsError("not-found", "Aluno não encontrado nesta academia.");
+  const result = await queueControlIdStudentSyncForDevices(academyId, studentId, studentSnapshot.data() ?? {});
+  if (result.queued === 0) throw new HttpsError("failed-precondition", "Pareie primeiro o computador conectado à catraca.");
+  return { ok: true, ...result };
+});
+
+/** Enfileira atualizações futuras sem carregar dados biométricos para a nuvem. */
+export const queueControlIdStudentSyncOnWrite = onDocumentWritten({ document: "academies/{academyId}/students/{studentId}", region }, async (event) => {
+  const before = event.data?.before.exists ? event.data.before.data() ?? {} : null;
+  const after = event.data?.after.exists ? event.data.after.data() ?? {} : null;
+  if (!after) return;
+  const relevantFields = ["name", "activationCodeId", "active", "accessBlocked"];
+  if (before && !relevantFields.some((field) => before[field] !== after[field])) return;
+  await queueControlIdStudentSyncForDevices(event.params.academyId, event.params.studentId, after);
 });
 
 /**

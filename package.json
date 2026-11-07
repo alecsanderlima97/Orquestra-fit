@@ -13,6 +13,8 @@
     "controlid:check": "node scripts/controlid/gateway.mjs --check",
     "controlid:info": "node scripts/controlid/gateway.mjs --info",
     "controlid:pair": "node scripts/controlid/gateway.mjs --pair",
+    "controlid:sync": "node scripts/controlid/gateway.mjs --sync",
+    "controlid:watch": "node scripts/controlid/gateway.mjs --watch",
     "test": "npm run build && node --test tests/*.test.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .tools",
     "db:generate": "bash scripts/sites-env.sh -- drizzle-kit generate"

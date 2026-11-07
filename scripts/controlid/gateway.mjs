@@ -18,6 +18,8 @@ function printHelp() {
     "  npm run controlid:check   verifica somente a rede e a interface web",
     "  npm run controlid:info    consulta informações autenticadas do equipamento",
     "  npm run controlid:pair    vincula este computador à academia usando um código de uso único",
+    "  npm run controlid:sync    sincroniza usuários e eventos de acesso uma vez",
+    "  npm run controlid:watch   mantém a sincronização ativa neste computador",
     "",
     "A senha nunca é lida do arquivo de configuração. Para --info, informe-a apenas",
     "pela variável local CONTROLID_DEVICE_PASSWORD.",
@@ -36,6 +38,11 @@ async function readJson(filePath) {
   } catch {
     return null;
   }
+}
+
+async function saveLocalConfig(values) {
+  const current = await readJson(localConfigPath) || {};
+  await fs.writeFile(localConfigPath, `${JSON.stringify({ ...current, ...values }, null, 2)}\n`, "utf8");
 }
 
 async function loadConfig() {
@@ -68,11 +75,17 @@ async function loadConfig() {
     baseUrl: parsed.toString().replace(/\/$/, ""),
     gatewayId: configuredGatewayId || `orquestra-fit-${randomUUID()}`,
     pairingEndpoint: String(process.env.CONTROLID_PAIRING_ENDPOINT || local?.pairingEndpoint || template?.pairingEndpoint || "").trim(),
+    pullEndpoint: String(process.env.CONTROLID_PULL_ENDPOINT || local?.pullEndpoint || template?.pullEndpoint || "").trim(),
+    reportEndpoint: String(process.env.CONTROLID_REPORT_ENDPOINT || local?.reportEndpoint || template?.reportEndpoint || "").trim(),
+    gatewaySecret: String(process.env.CONTROLID_GATEWAY_SECRET || local?.gatewaySecret || "").trim(),
+    accessLogCursor: Number.isInteger(Number(local?.accessLogCursor)) ? Number(local.accessLogCursor) : 0,
+    academyId: String(local?.academyId || "").trim(),
     model: String(local?.model || template?.model || "Control iD"),
     firmware: String(local?.firmware || template?.firmware || "").trim(),
     login: String(process.env.CONTROLID_DEVICE_LOGIN || "").trim(),
     password: process.env.CONTROLID_DEVICE_PASSWORD || "",
     timeoutMs: Math.min(Math.max(Number(process.env.CONTROLID_DEVICE_TIMEOUT_MS || 8000), 1000), 30000),
+    syncIntervalMs: Math.min(Math.max(Number(process.env.CONTROLID_SYNC_INTERVAL_MS || 15000), 5000), 300000),
   };
 }
 
@@ -112,6 +125,11 @@ async function request(config, endpoint, options = {}, session) {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function jsonRequest(config, endpoint, payload, headers = {}, session) {
+  const { body } = await request(config, endpoint, { method: "POST", headers, body: JSON.stringify(payload) }, session);
+  try { return JSON.parse(body); } catch { throw new Error("resposta JSON inválida"); }
 }
 
 async function probe(config) {
@@ -158,7 +176,110 @@ async function pair(config) {
   let parsed;
   try { parsed = JSON.parse(body); } catch { parsed = null; }
   if (!response.ok) throw new Error(parsed?.error || `pareamento recusado (HTTP ${response.status})`);
+  if (typeof parsed?.gatewaySecret !== "string" || parsed.gatewaySecret.length < 32) throw new Error("pareamento concluído sem segredo do gateway; gere um novo código");
+  await saveLocalConfig({ gatewayId: config.gatewayId, academyId: parsed.academyId || "", gatewaySecret: parsed.gatewaySecret, pullEndpoint: config.pullEndpoint, reportEndpoint: config.reportEndpoint, accessLogCursor: 0 });
   return parsed;
+}
+
+async function loadAccessLogs(config, session) {
+  const cursor = Math.max(0, config.accessLogCursor || 0);
+  const payload = {
+    object: "access_logs",
+    fields: ["id", "event", "user_id", "time"],
+    where: [{ object: "access_logs", field: "id", operator: ">", value: cursor }],
+    limit: 100,
+    order: ["id", "ascending"],
+  };
+  const result = await jsonRequest(config, "/load_objects.fcgi", payload, {}, session);
+  const logs = Array.isArray(result?.access_logs) ? result.access_logs : [];
+  const nextCursor = logs.reduce((max, item) => Math.max(max, Number(item?.id) || 0), cursor);
+  return { logs, nextCursor };
+}
+
+async function upsertDeviceUser(config, session, payload) {
+  const registration = String(payload.registration || "").trim();
+  const name = String(payload.name || "Aluno").trim().slice(0, 120);
+  if (!registration) throw new Error("matrícula do aluno ausente");
+  const lookup = await jsonRequest(config, "/load_objects.fcgi", {
+    object: "users",
+    fields: ["id", "registration", "name"],
+    where: [{ object: "users", field: "registration", operator: "=", value: registration }],
+    limit: 1,
+  }, {}, session);
+  const found = Array.isArray(lookup?.users) ? lookup.users[0] : null;
+  const endTime = Number.isInteger(Number(payload.endTime)) ? Math.max(0, Number(payload.endTime)) : 0;
+  const value = { registration, name, begin_time: 0, end_time: endTime };
+  if (Number.isInteger(Number(found?.id))) {
+    const userId = Number(found.id);
+    await jsonRequest(config, "/create_or_modify_objects.fcgi", { object: "users", values: [{ id: userId, ...value }] }, {}, session);
+    return { deviceUserId: userId, registration, mode: "updated" };
+  }
+  const created = await jsonRequest(config, "/create_objects.fcgi", { object: "users", values: [value] }, {}, session);
+  const userId = Array.isArray(created?.ids) && Number.isInteger(Number(created.ids[0])) ? Number(created.ids[0]) : null;
+  if (!userId) throw new Error("equipamento não retornou o ID do usuário criado");
+  return { deviceUserId: userId, registration, mode: "created" };
+}
+
+async function report(config, payload) {
+  if (!config.reportEndpoint || !config.gatewaySecret) throw new Error("gateway sem segredo; execute o pareamento novamente");
+  return fetch(config.reportEndpoint, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Orquestra-Gateway-Secret": config.gatewaySecret },
+    body: JSON.stringify({ gatewayId: config.gatewayId, ...payload }),
+  }).then(async (response) => {
+    const body = await response.text();
+    let parsed; try { parsed = JSON.parse(body); } catch { parsed = null; }
+    if (!response.ok) throw new Error(parsed?.error || `relatório recusado (HTTP ${response.status})`);
+    return parsed;
+  });
+}
+
+async function sync(config) {
+  if (!config.pullEndpoint || !config.reportEndpoint || !config.gatewaySecret) throw new Error("pareie novamente o gateway para habilitar a sincronização segura");
+  const pulled = await fetch(config.pullEndpoint, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Orquestra-Gateway-Secret": config.gatewaySecret },
+    body: JSON.stringify({ gatewayId: config.gatewayId }),
+  }).then(async (response) => {
+    const body = await response.text();
+    let parsed; try { parsed = JSON.parse(body); } catch { parsed = null; }
+    if (!response.ok) throw new Error(parsed?.error || `comandos recusados (HTTP ${response.status})`);
+    return parsed;
+  });
+  const session = await login(config);
+  const commands = Array.isArray(pulled?.commands) ? pulled.commands : [];
+  for (const command of commands) {
+    try {
+      const payload = command?.payload && typeof command.payload === "object" ? command.payload : {};
+      if (command.type !== "upsert_user" || payload.operation !== "upsert_user") throw new Error("operação de sincronização não suportada");
+      const result = await upsertDeviceUser(config, session, payload);
+      await report(config, { commandId: String(command.id), success: true, result });
+    } catch (error) {
+      await report(config, { commandId: String(command.id), success: false, result: { error: error instanceof Error ? error.message : "falha desconhecida" } });
+    }
+  }
+  const logs = await loadAccessLogs(config, session);
+  if (logs.logs.length > 0) await report(config, { events: logs.logs });
+  await saveLocalConfig({ accessLogCursor: logs.nextCursor });
+  return { gatewayId: config.gatewayId, commands: commands.length, events: logs.logs.length, accessLogCursor: logs.nextCursor };
+}
+
+async function watch(config) {
+  let stopping = false;
+  const stop = () => { stopping = true; };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  console.log(`Control iD: sincronização contínua ativa a cada ${Math.round(config.syncIntervalMs / 1000)}s.`);
+  while (!stopping) {
+    try {
+      console.log(JSON.stringify({ mode: "sync", ...(await sync(config)), accessCommandsEnabled: false }));
+    } catch (error) {
+      console.error(`Control iD: ${error instanceof Error ? error.message : "falha na sincronização"}`);
+    }
+    if (!stopping) await new Promise((resolve) => setTimeout(resolve, config.syncIntervalMs));
+  }
+  process.removeListener("SIGINT", stop);
+  process.removeListener("SIGTERM", stop);
 }
 
 function safeSystemInfo(value) {
@@ -180,12 +301,20 @@ function safeSystemInfo(value) {
 
 async function main() {
   if (args.has("--help") || args.has("-h")) return printHelp();
-  const mode = args.has("--info") ? "info" : args.has("--pair") ? "pair" : "check";
+  const mode = args.has("--info") ? "info" : args.has("--pair") ? "pair" : args.has("--watch") ? "watch" : args.has("--sync") ? "sync" : "check";
   const config = await loadConfig();
   const result = { mode, deviceUrl: config.baseUrl, model: config.model, accessCommandsEnabled: false };
   if (mode === "pair") {
     const paired = await pair(config);
     console.log(JSON.stringify({ mode, gatewayId: config.gatewayId, ...paired, accessCommandsEnabled: false }, null, 2));
+    return;
+  }
+  if (mode === "sync") {
+    console.log(JSON.stringify({ mode, ...(await sync(config)), accessCommandsEnabled: false }, null, 2));
+    return;
+  }
+  if (mode === "watch") {
+    await watch(config);
     return;
   }
   result.probe = await probe(config);

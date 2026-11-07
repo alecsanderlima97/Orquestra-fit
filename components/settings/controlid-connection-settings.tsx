@@ -16,12 +16,16 @@ type Device = {
   firmware?: string | null;
   status?: string;
   accessCommandsEnabled?: boolean;
+  gatewaySecretHash?: string;
+  accessSyncStatus?: string;
   lastSeenAt?: string;
 };
 
 type Props = { onFeedback: (message: string) => void };
 
 function deviceStatus(device: Device) {
+  if (device.status === "paired" && !device.gatewaySecretHash) return "Pareamento antigo · pareie novamente";
+  if (device.accessSyncStatus === "queued") return "Sincronização pendente";
   if (device.status === "paired") return "Pareada";
   return "Preparada";
 }
@@ -70,7 +74,7 @@ export function ControlIdConnectionSettings({ onFeedback }: Props) {
 
   return <section className="settings-section settings-card controlid-settings-section">
     <div className="settings-section-heading"><div><span>CONTROLE DE ACESSO</span><h3>Conexão com a catraca</h3></div><small>Control iD · pareamento local</small></div>
-    <p className="controlid-settings-copy">Gere um código temporário nesta tela e use-o no computador conectado à mesma rede da catraca. Nesse computador, execute <code>npm run controlid:pair</code>. A senha do equipamento fica somente no gateway local e os comandos de abertura permanecem desativados nesta etapa.</p>
+    <p className="controlid-settings-copy">Gere um código temporário nesta tela e use-o no computador conectado à mesma rede da catraca. Nesse computador, execute <code>npm run controlid:pair</code> novamente para receber o segredo local da sincronização. A senha do equipamento fica somente no gateway local e os comandos de abertura permanecem desativados nesta etapa.</p>
     {devices.length > 0 ? <div className="controlid-device-list">{devices.map((device) => <article key={device.id}><div><strong>{device.model || "Control iD"}</strong><small>{device.deviceUrl || "Endereço local não informado"}{device.devicePort ? `:${device.devicePort}` : ""} · firmware {device.firmware || "não informado"}</small></div><span className="controlid-device-status"><Check size={13} /> {deviceStatus(device)}</span></article>)}</div> : <p className="controlid-empty">Nenhum computador foi pareado ainda.</p>}
     <div className="controlid-pairing-actions"><button className="detail-save" type="button" onClick={() => void createPairing()} disabled={loading}><RefreshCw size={15} /> {loading ? "Gerando código…" : "Gerar código de pareamento"}</button>{pairingCode && <button className="detail-secondary" type="button" onClick={() => void copyCode()}><Copy size={15} /> Copiar código</button>}</div>
     {pairingCode && <div className="controlid-pairing-result"><div><span>CÓDIGO DE USO ÚNICO</span><code>{pairingCode}</code><small>Expira em {new Date(expiresAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. Não compartilhe em grupos.</small></div><Link2 size={19} /></div>}
