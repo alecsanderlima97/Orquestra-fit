@@ -49,8 +49,8 @@ firebase-debug.log*
 storage-debug.log
 ui-debug.log
 
-# Arquivos temporários locais de auditoria e instruções geradas pelo Next.js
-/AGENTS.md
+# Arquivos temporários locais de auditoria
+
 /--write-out
 /custom-domain.png
 /kiosk-bg-reduced.png
