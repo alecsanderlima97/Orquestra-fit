@@ -1,8 +1,8 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { SessionClock } from "@/lib/workouts/session-clock";
-import { ArrowLeft, Check, ChevronDown, ChevronRight, ChevronUp, Clock3, Dumbbell, PersonStanding, Play, QrCode, Trophy } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Clock3, Dumbbell, Maximize2, Minus, PersonStanding, Play, Plus, QrCode, Trophy, X } from "lucide-react";
 
 export type WorkoutSessionExercise = {
   name: string;
@@ -57,22 +57,41 @@ const MovementDemo = memo(function MovementDemo({ src, name }: { src: string; na
       document.removeEventListener("visibilitychange", updateVisibility);
     };
   }, []);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    if (!expanded) return;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setExpanded(false); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [expanded]);
   const playing = visible && pageVisible;
-  return <figure className="workout-demo" ref={figure}>
-    <div className="workout-demo-stage">
-      {failedSource === src ? <p>Não foi possível carregar a demonstração.<button type="button" onClick={() => setFailedSource(null)}>Tentar novamente</button></p> : <>
-        {playing && <img src={src} loading="eager" fetchPriority="high" decoding="async" alt={`Como executar ${name}`} onLoad={() => setLoadedSource(src)} onError={() => setFailedSource(src)} />}
-        {(!playing || loadedSource !== src) && <span className="workout-demo-status" role="status">{!visible || !pageVisible ? "Demonstração pausada fora da tela" : "Carregando demonstração…"}</span>}
-      </>}
-    </div>
-    <figcaption><Play size={13} /> Demonstração do movimento</figcaption>
+  if (failedSource === src) return <figure className="workout-demo is-failed" ref={figure}>
+    <p>Não foi possível carregar a demonstração.<button type="button" onClick={() => setFailedSource(null)}>Tentar novamente</button></p>
   </figure>;
+  return <>
+    <figure className="workout-demo" ref={figure}>
+      <button type="button" className="workout-demo-thumb" aria-label={`Ver a demonstração de ${name} em tela cheia`} onClick={() => setExpanded(true)}>
+        <span className="workout-demo-stage">
+          {playing && <img src={src} loading="eager" fetchPriority="high" decoding="async" alt="" onLoad={() => setLoadedSource(src)} onError={() => setFailedSource(src)} />}
+          {(!playing || loadedSource !== src) && <span className="workout-demo-status" role="status">{!visible || !pageVisible ? "Pausada" : "Carregando…"}</span>}
+          <Maximize2 className="workout-demo-expand" size={13} aria-hidden="true" />
+        </span>
+        <span className="workout-demo-copy"><strong><Play size={12} aria-hidden="true" /> Demonstração</strong><small>Toque para ver em tela cheia</small></span>
+      </button>
+    </figure>
+    {expanded && <div className="workout-demo-full" role="dialog" aria-modal="true" aria-label={`Demonstração de ${name}`} onClick={() => setExpanded(false)}>
+      <img src={src} alt={`Como executar ${name}`} />
+      <button type="button" aria-label="Fechar demonstração" autoFocus onClick={() => setExpanded(false)}><X size={20} /></button>
+    </div>}
+  </>;
 });
 
 function MovementDemoPlaceholder() {
   return <figure className="workout-demo workout-demo-pending">
-    <div className="workout-demo-stage"><span className="workout-demo-status" role="status">Aguarde o carregamento do GIF. Isso depende da internet e das configurações do seu celular.</span></div>
-    <figcaption><Play size={13} /> Demonstração do movimento</figcaption>
+    <div className="workout-demo-thumb" role="status">
+      <span className="workout-demo-stage"><span className="workout-demo-status">…</span></span>
+      <span className="workout-demo-copy"><strong><Play size={12} aria-hidden="true" /> Demonstração</strong><small>Carregando o GIF. Depende da internet do seu celular.</small></span>
+    </div>
   </figure>;
 }
 
@@ -98,20 +117,35 @@ function RestCountdown({ endsAt }: { endsAt: number }) {
   return <>{label}</>;
 }
 
+function RestRing({ endsAt, total }: { endsAt: number; total: number }) {
+  const [remaining, setRemaining] = useState(() => Math.max(0, (endsAt - Date.now()) / 1000));
+  useEffect(() => {
+    const update = () => setRemaining(Math.max(0, (endsAt - Date.now()) / 1000));
+    update();
+    const timer = window.setInterval(update, 250);
+    return () => window.clearInterval(timer);
+  }, [endsAt]);
+  const seconds = Math.ceil(remaining);
+  const fraction = total > 0 ? Math.min(1, remaining / total) : 0;
+  return <span className="workout-rest-ring" style={{ "--rest-fraction": fraction } as CSSProperties} aria-hidden="true">
+    <span>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
+  </span>;
+}
+
 function parseMetricValue(value: string) {
   const parsed = Number.parseFloat(String(value).replace(",", "."));
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function metricStep(exercise: WorkoutSessionExercise, field: "load" | "reps") {
-  if (field === "load") return exercise.metricMode === "cardio" ? 0.1 : 1;
+  if (field === "load") return exercise.metricMode === "cardio" ? 0.1 : exercise.metricMode === "timed" ? 1 : 2.5;
   return exercise.metricMode === "timed" ? 5 : 1;
 }
 
 function formatMetricValue(value: number, step: number) {
-  const safeValue = Math.max(0, value);
-  if (step < 1) return safeValue.toFixed(1).replace(".", ",");
-  return String(Math.round(safeValue));
+  const safeValue = Math.max(0, Math.round(value * 10) / 10);
+  if (step < 1 || !Number.isInteger(safeValue)) return safeValue.toFixed(1).replace(".", ",");
+  return String(safeValue);
 }
 
 function MetricStepper({
@@ -136,16 +170,14 @@ function MetricStepper({
   };
 
   return <div className="workout-stepper">
+    <button type="button" aria-label={`Diminuir ${label}`} onClick={() => update(-1)}><Minus size={18} /></button>
     <input
       aria-label={label}
       inputMode={field === "load" || exercise.metricMode === "cardio" ? "decimal" : "numeric"}
       value={value}
       onChange={(event) => onValueChange(id, field, event.target.value, exercise)}
     />
-    <span className="workout-stepper-arrows" aria-label={`Ajustar ${label}`}>
-      <button type="button" aria-label={`Aumentar ${label}`} onClick={() => update(1)}><ChevronUp size={13} /></button>
-      <button type="button" aria-label={`Diminuir ${label}`} onClick={() => update(-1)}><ChevronDown size={13} /></button>
-    </span>
+    <button type="button" aria-label={`Aumentar ${label}`} onClick={() => update(1)}><Plus size={18} /></button>
   </div>;
 }
 
@@ -165,6 +197,7 @@ export function WorkoutSessionView(props: Props) {
     <header className="workout-topbar">
       <button type="button" className="workout-back" aria-label="Voltar aos treinos" onClick={props.onBack}><ArrowLeft size={20} /></button>
       <span>Seu treino</span>
+      <button type="button" className="workout-scan-icon" aria-label="Ler QR da máquina" title="Ler QR da máquina" onClick={props.onScan}><QrCode size={20} /></button>
       <WorkoutTime clock={props.clock} />
     </header>
 
@@ -172,16 +205,7 @@ export function WorkoutSessionView(props: Props) {
       <span className="workout-eyebrow">TREINO EM ANDAMENTO</span>
       <h1 id="workout-heading">{props.name}</h1>
       <p>{exercises.length} exercícios <span aria-hidden="true">·</span> Um passo de cada vez.</p>
-      <div className="workout-progress-label"><span>{doneSets} de {totalSets} séries concluídas</span><strong>{progress}%</strong></div>
-      <div className="workout-progress" role="progressbar" aria-label="Progresso do treino" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span style={{ width: `${progress}%` }} /></div>
     </section>
-
-    <button type="button" className="workout-scan" onClick={props.onScan}><QrCode size={21} /><span>Ler QR da máquina</span><ChevronRight size={17} /></button>
-
-    {restTimer && <aside className="workout-rest-banner" aria-label="Descanso em andamento">
-      <Clock3 size={20} /><div><span>Recupere o fôlego</span><strong role="timer" aria-live="off"><RestCountdown endsAt={restTimer.endsAt} /></strong></div>
-      <button type="button" onClick={props.onStopRest}>Encerrar descanso</button>
-    </aside>}
 
     <section className="workout-exercise-list" aria-label="Exercícios do treino">
       <div className="workout-list-heading"><h2>Seus exercícios</h2><span>Toque para abrir</span></div>
@@ -217,12 +241,12 @@ export function WorkoutSessionView(props: Props) {
           </button>
           {isOpen && <div className="workout-exercise-content" id={panelId}>
             {exercise.gifLoading ? <MovementDemoPlaceholder /> : exercise.gifUrl && <MovementDemo src={exercise.gifUrl} name={exercise.name} />}
-            {exercise.equipmentName && <p className="workout-equipment"><Dumbbell size={16} />{exercise.equipmentName}</p>}
-            {hasInstructions && <details className="workout-instructions"><summary>Orientação do professor<ChevronDown size={16} /></summary><p>{instructions}</p></details>}
             <div className="workout-detail-actions">
-              <button type="button" onClick={() => props.onAnatomy(index)}><PersonStanding size={18} />Ver músculos<ChevronRight size={15} /></button>
-              {exercise.videoUrl && <a href={exercise.videoUrl} target="_blank" rel="noreferrer"><Play size={16} />Ver vídeo</a>}
+              {exercise.equipmentName && <span className="workout-equipment"><Dumbbell size={15} aria-hidden="true" />{exercise.equipmentName}</span>}
+              <button type="button" onClick={() => props.onAnatomy(index)}><PersonStanding size={16} />Ver músculos</button>
+              {exercise.videoUrl && <a href={exercise.videoUrl} target="_blank" rel="noreferrer"><Play size={15} />Ver vídeo</a>}
             </div>
+            {hasInstructions && <details className="workout-instructions"><summary>Orientação do professor<ChevronDown size={16} /></summary><p>{instructions}</p></details>}
             <div className="workout-set-heading"><h3>Suas séries</h3><span>{completed}/{exercise.sets} feitas</span></div>
             {props.previousSets?.[exercise.name] && <p className="workout-previous-performance">Último treino: <strong>{props.previousSets[exercise.name].load || "—"}{exercise.metricMode === "strength" ? " kg" : ""} · {props.previousSets[exercise.name].reps || "—"} {metricLabels.repsUnit}</strong></p>}
             <div className="workout-set-labels" aria-hidden="true"><span>Série</span><span>{metricLabels.load}{metricLabels.loadUnit ? ` (${metricLabels.loadUnit})` : ""}</span><span>{metricLabels.reps}{metricLabels.repsUnit ? ` (${metricLabels.repsUnit})` : ""}</span><span>Feito</span></div>
@@ -234,7 +258,7 @@ export function WorkoutSessionView(props: Props) {
                 <MetricStepper id={id} field="load" label={`${metricLabels.load} da série ${set + 1} de ${exercise.name}`} value={props.setValues[id]?.load ?? exercise.load} exercise={exercise} onValueChange={props.onValueChange} />
                 <MetricStepper id={id} field="reps" label={`${metricLabels.reps} da série ${set + 1} de ${exercise.name}`} value={props.setValues[id]?.reps ?? exercise.reps} exercise={exercise} onValueChange={props.onValueChange} />
                 <button className="workout-set-toggle" type="button" aria-pressed={done} aria-label={`${done ? "Desmarcar" : "Concluir"} série ${set + 1} de ${exercise.name}`} onClick={() => props.onToggleSet(index, set)}>
-                  <span className="workout-set-toggle-track" aria-hidden="true"><span className="workout-set-toggle-thumb" /></span>
+                  <Check size={22} strokeWidth={3} aria-hidden="true" />
                 </button>
               </div>;
             })}
@@ -243,9 +267,17 @@ export function WorkoutSessionView(props: Props) {
         </article>;
       })}
     </section>
-    <footer className="workout-finish">
-      <button type="button" disabled={!totalSets || doneSets < totalSets || props.saving} onClick={props.onFinish}><Trophy size={20} />{props.saving ? "Salvando treino…" : "Concluir treino"}</button>
-      <p>{doneSets < totalSets ? "Marque as séries realizadas para concluir." : "Todas as séries feitas. Hora de registrar sua conquista."}</p>
+    <footer className="workout-dock">
+      {restTimer && <div className="workout-dock-rest" aria-label="Descanso em andamento">
+        <RestRing endsAt={restTimer.endsAt} total={restTimer.total} />
+        <div><strong>Descanso</strong><small role="timer" aria-live="off">Restam <RestCountdown endsAt={restTimer.endsAt} /> · vibra no fim</small></div>
+        <button type="button" onClick={props.onStopRest}>Pular</button>
+      </div>}
+      <div className="workout-dock-progress">
+        <div className="workout-progress" role="progressbar" aria-label="Progresso do treino" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span style={{ width: `${progress}%` }} /></div>
+        <small>{doneSets} de {totalSets} séries</small>
+        <button type="button" disabled={!totalSets || doneSets < totalSets || props.saving} title={doneSets < totalSets ? "Marque as séries realizadas para concluir." : undefined} onClick={props.onFinish}><Trophy size={17} />{props.saving ? "Salvando…" : "Concluir"}</button>
+      </div>
     </footer>
   </div>;
 }

@@ -9,8 +9,8 @@
   --iron-900: #0e1012;
   --iron-850: #14171a;
   --iron-800: #191d20;
-  --steel-500: #8f969b;
-  --steel-300: #c6c9c9;
+  --steel-500: #a7aeb2;
+  --steel-300: #d3d6d6;
   --paper: #f2f0eb;
   --bronze-500: #b68149;
   --bronze-400: #d09a5c;
@@ -173,7 +173,11 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .directory-row svg { color: var(--steel-500); }
 .directory-empty { display: grid; place-items: center; min-height: 270px; padding: 28px; color: var(--steel-500); text-align: center; }
 .directory-empty svg { color: var(--bronze-300); }
-.directory-empty p { margin: 12px 0 0; font-size: 12px; }
+.directory-empty p { margin: 12px 0 0; font-size: 13px; color: #d4d9db; }
+.directory-empty-hint { display: block; max-width: 320px; margin: 6px auto 0; color: #a7b0b5; font-size: 12px; line-height: 1.5; }
+.directory-empty-cta { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; margin-top: 14px; padding: 0 16px; border: 1px solid var(--bronze-300); border-radius: 12px; background: linear-gradient(110deg, #c29a42, #e0bf67); color: #211a0c; font-size: 13px; font-weight: 750; cursor: pointer; }
+.directory-empty-cta svg { width: 16px; height: 16px; color: inherit !important; }
+.directory-empty-cta:focus-visible { outline: 2px solid var(--neon); outline-offset: 3px; }
 .detail-status { border: 1px solid #4b5b45; color: #b7d59c; padding: 5px 7px; font-size: 9px; font-style: normal; white-space: nowrap; }
 .student-detail-form { display: grid; gap: 10px; padding: 16px 22px 22px; }
 .student-profile-subtitle { margin: 6px 0 0; color: var(--steel-500); font-size: 11px; }
@@ -1557,6 +1561,12 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .anatomy-realistic-viewer { padding-top: 4px; }
 .anatomy-realistic-stage { position: relative; height: clamp(340px, 45svh, 430px); overflow: hidden; touch-action: none; cursor: grab; user-select: none; background: radial-gradient(circle at 50% 44%, #26383f80 0, #0a121600 65%); }
 .anatomy-realistic-stage:active { cursor: grabbing; }
+.anatomy-3d { position: relative; }
+.anatomy-3d-canvas { position: absolute; inset: 0; }
+.anatomy-3d-canvas canvas { display: block; cursor: grab; outline: none; }
+.anatomy-3d-canvas canvas:active { cursor: grabbing; }
+.anatomy-3d-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #a7b0b5; font-size: 12px; }
+.assessment-anatomy-3d { height: 260px; margin: 8px 12px 4px; touch-action: none; border-radius: 12px; background: radial-gradient(circle at 50% 45%, #26383f66 0, transparent 65%); }
 .anatomy-realistic-stage:after { content: ""; position: absolute; left: 28%; right: 28%; bottom: 4%; height: 13px; border-radius: 50%; background: #000b; filter: blur(9px); }
 .anatomy-realistic-zoom { width: 100%; height: 100%; transform-origin: 50% 52%; }
 .anatomy-image { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 18px 15px #0008); }
@@ -3005,6 +3015,10 @@ button:not(:disabled):active { transform: translateY(1px) scale(.995); }
 .app-guide-panel > footer button { display: flex; align-items: center; gap: 7px; min-height: 38px; border: 1px solid #7c5631; background: linear-gradient(105deg, #d69a55, #efc078); color: #160f09; padding: 0 14px; font-weight: 900; cursor: pointer; }
 .app-guide-panel > footer button.guide-secondary { border-color: #414647; background: #111516; color: var(--steel-300); }
 .app-guide-panel > footer svg { width: 15px; }
+.app-guide-actions { display: flex; gap: 8px; }
+.app-guide-panel > footer:has(.app-guide-actions) { align-items: center; gap: 8px; }
+.app-guide-panel > footer:has(.app-guide-actions) button { white-space: nowrap; font-size: 11px; padding: 0 12px; }
+.app-guide-panel > footer button.guide-mute { min-height: 32px; padding: 0 4px; border: 0; background: none; color: var(--steel-500); font-size: 10px; text-decoration: underline; }
 
 @media (max-width: 850px) {
   .finance-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -6022,3 +6036,16 @@ button:not(:disabled):active {
   .assessment-photo-pair img,
   .assessment-photo-pair figure > span { height: 126px; }
 }
+
+/* Avaliações: formulário com mais espaço e filtros do histórico sem estourar a coluna. */
+@media (min-width: 900px) { .assessment-layout { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+.assessment-layout .finance-account-filters { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); align-items: end; }
+.assessment-layout .finance-account-filters label { display: grid; gap: 5px; min-width: 0; color: var(--steel-300); font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.assessment-layout .finance-account-filters input { width: 100%; min-width: 0; font-size: 13px; }
+@media (max-width: 700px) { .assessment-layout .finance-account-filters { grid-template-columns: 1fr 1fr; } .assessment-layout .finance-account-filters input[type="search"] { grid-column: 1 / -1; } }
+/* Início do aluno sem treino liberado: cartão mais compacto. */
+.today-workout.is-empty { min-height: 0; }
+/* Filtros das listas (avaliações e aulas) alinhados ao conteúdo do painel. */
+.plans-list-panel .finance-account-filters { padding: 12px 16px 0; }
+.plans-list-panel .finance-account-filters:not(:has(label)) { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.plans-list-panel .finance-account-filters :is(input, select) { width: 100%; min-width: 0; font-size: 13px; }
