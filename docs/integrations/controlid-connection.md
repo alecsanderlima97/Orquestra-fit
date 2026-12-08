@@ -7,9 +7,9 @@
 - Endereço local observado: `http://192.168.1.201`
 - Porta web: `80`
 - Estado da rede: painel web acessível e autenticado
-- Estado da integração: **pareada e preparada para sincronização segura de usuários/eventos; autorização online ainda desativada**
+- Estado da integração: **código preparado para pareamento e modo Online Pro + Push; equipamento físico ainda não alterado**
 
-O endereço `192.168.1.201` é privado da rede da academia. Ele não pode ser acessado diretamente pela Vercel. O computador que ficará ligado à catraca deverá executar o gateway local da integração e estar na mesma rede do equipamento.
+O endereço `192.168.1.201` é privado da rede da academia. Ele é usado apenas durante a configuração inicial local. Depois do modo Online Pro + Push, a catraca poderá chamar diretamente o endpoint HTTPS público do Orquestra Fit.
 
 ## O que já foi validado
 
@@ -21,22 +21,46 @@ O endereço `192.168.1.201` é privado da rede da academia. Ele não pode ser ac
 ## O que ainda não foi ativado
 
 - O cadastro de face/PIN continua sendo feito no equipamento; o gateway não copia biometria nem PIN para o sistema.
-- Não há autorização de entrada baseada em mensalidade ou limite semanal.
-- Não há comando de abertura enviado pelo Orquestra Fit.
-- O modo Standalone/Online não foi alterado.
+- A autorização online baseada em mensalidade ainda não foi ativada no equipamento físico.
+- O limite semanal ainda não está implementado.
+- O modo Standalone/Online ainda não foi alterado.
 
-O gateway agora pode sincronizar, com o segredo salvo somente no computador local, o nome e a matrícula do aluno para o objeto `users` do equipamento e enviar ao Fit os `access_logs`. A sincronização é deliberadamente explícita e não abre a catraca.
+O gateway local continua disponível como fallback de sincronização. A nova rota
+Online Pro + Push permite que o equipamento busque comandos e envie eventos
+diretamente ao Fit, sem manter esse gateway em execução depois da configuração.
 
-## Preparação no computador dedicado
+## Conexão automática sem manter um computador ligado
+
+Depois do pareamento inicial, a Control iD pode ser configurada uma única vez
+para o modo **Online Pro + Push**. Nesse modelo, o equipamento chama o endpoint
+público exclusivo da academia e busca comandos de atualização sem depender do
+Codex ou de um processo Node permanentemente aberto no computador.
+
+No computador que estiver na mesma rede da catraca, depois de executar o
+pareamento, rode uma única vez:
+
+```powershell
+npm run controlid:online-config
+```
+
+Esse comando cria a referência do servidor no equipamento, ativa o modo Pro e
+configura o Push. Depois disso, o cadastro de aluno, bloqueio financeiro e
+liberação podem ser enviados pela própria Control iD ao Orquestra Fit.
+
+O modo online só deve ser ativado após testar a comunicação e definir a
+política de contingência da academia. A Control iD pode voltar a usar os
+registros locais quando não consegue alcançar o servidor.
+
+## Configuração inicial local
 
 Use o arquivo `config/controlid-device.template.json` como referência para criar a configuração local do gateway. O arquivo local deve conter somente o endereço e as opções do equipamento. Usuário e senha devem ser fornecidos por variáveis protegidas do computador, nunca commitados no GitHub, Firestore ou frontend.
 
-Variáveis esperadas para o gateway futuro:
+Variáveis esperadas para a configuração local:
 
 ```text
 CONTROLID_DEVICE_URL=http://192.168.1.201
 CONTROLID_DEVICE_PORT=80
-CONTROLID_DEVICE_MODE=unknown
+CONTROLID_DEVICE_MODE=online-pro
 CONTROLID_DEVICE_LOGIN=(somente no computador local)
 CONTROLID_DEVICE_PASSWORD=(somente no computador local)
 ```
@@ -69,11 +93,15 @@ equipamento. O gateway recebe um segredo de uso contínuo uma única vez e o
 salva apenas no arquivo local ignorado pelo Git. Se o segredo for perdido, faça
 um novo pareamento.
 
-Depois do pareamento, a sincronização de uma vez pode ser executada no computador dedicado:
+Depois do pareamento, a configuração online pode ser aplicada uma única vez:
 
 ```powershell
-npm run controlid:sync
+npm run controlid:online-config
 ```
+
+Depois de confirmar que o equipamento voltou a comunicar com o endpoint, não é
+necessário deixar o gateway ou o Codex aberto. O modo `controlid:sync`/`watch`
+continua disponível apenas como fallback local.
 
 Para manter o computador dedicado sincronizando continuamente, use:
 
@@ -90,11 +118,10 @@ O pareamento antigo, feito antes desta camada de sincronização, não possui o
 segredo do gateway. Para usar `controlid:sync`, gere um novo código no Fit e
 execute `npm run controlid:pair` novamente nesse computador.
 
-Ela busca comandos de sincronização de usuários, cria ou atualiza a matrícula e
-o nome no equipamento e envia novos eventos de acesso ao Fit. Não são enviados
-fotos faciais, templates biométricos, PINs, CPF ou e-mail. O gateway atual não
-abre a catraca, não autoriza remotamente, não altera o modo de operação e não
-aplica ainda o limite semanal.
+No modo online, a Control iD busca comandos de criação/atualização do usuário,
+envia eventos de identificação e recebe a decisão de autorização do Fit. Não
+são enviados fotos faciais, templates biométricos, PINs, CPF ou e-mail pelo
+fluxo de sincronização. O limite semanal ainda ficará para uma etapa posterior.
 
 Antes de ativar o controle de acesso, será necessário definir a política de contingência: o que fazer quando a internet ou o gateway estiver indisponível. Essa decisão deve ser aprovada antes de qualquer comando de abertura ou bloqueio.
 

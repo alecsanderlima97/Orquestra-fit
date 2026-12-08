@@ -18,6 +18,7 @@ function printHelp() {
     "  npm run controlid:check   verifica somente a rede e a interface web",
     "  npm run controlid:info    consulta informações autenticadas do equipamento",
     "  npm run controlid:pair    vincula este computador à academia usando um código de uso único",
+    "  npm run controlid:online-config  ativa o modo Online Pro e Push uma vez",
     "  npm run controlid:sync    sincroniza usuários e eventos de acesso uma vez",
     "  npm run controlid:watch   mantém a sincronização ativa neste computador",
     "",
@@ -80,6 +81,7 @@ async function loadConfig() {
     gatewaySecret: String(process.env.CONTROLID_GATEWAY_SECRET || local?.gatewaySecret || "").trim(),
     accessLogCursor: Number.isInteger(Number(local?.accessLogCursor)) ? Number(local.accessLogCursor) : 0,
     academyId: String(local?.academyId || "").trim(),
+    onlineEndpoint: String(process.env.CONTROLID_ONLINE_ENDPOINT || local?.onlineEndpoint || "").trim(),
     model: String(local?.model || template?.model || "Control iD"),
     firmware: String(local?.firmware || template?.firmware || "").trim(),
     login: String(process.env.CONTROLID_DEVICE_LOGIN || "").trim(),
@@ -178,7 +180,33 @@ async function pair(config) {
   if (!response.ok) throw new Error(parsed?.error || `pareamento recusado (HTTP ${response.status})`);
   if (typeof parsed?.gatewaySecret !== "string" || parsed.gatewaySecret.length < 32) throw new Error("pareamento concluído sem segredo do gateway; gere um novo código");
   await saveLocalConfig({ gatewayId: config.gatewayId, academyId: parsed.academyId || "", gatewaySecret: parsed.gatewaySecret, pullEndpoint: config.pullEndpoint, reportEndpoint: config.reportEndpoint, accessLogCursor: 0 });
+  if (typeof parsed.onlineEndpoint === "string") await saveLocalConfig({ onlineEndpoint: parsed.onlineEndpoint });
   return parsed;
+}
+
+async function configureOnline(config) {
+  if (!config.onlineEndpoint) throw new Error("endpoint online ausente; faça um novo pareamento no Orquestra Fit");
+  const session = await login(config);
+  const existing = await jsonRequest(config, "/load_objects.fcgi", {
+    object: "devices",
+    fields: ["id", "name", "ip"],
+    where: [{ object: "devices", field: "ip", operator: "=", value: config.onlineEndpoint }],
+    limit: 1,
+  }, {}, session);
+  const found = Array.isArray(existing?.devices) ? existing.devices[0] : null;
+  let serverId = Number(found?.id);
+  if (!Number.isInteger(serverId) || serverId <= 0) {
+    const created = await jsonRequest(config, "/create_objects.fcgi", { object: "devices", values: [{ name: "Orquestra Fit", ip: config.onlineEndpoint, public_key: "" }] }, {}, session);
+    serverId = Array.isArray(created?.ids) && Number.isInteger(Number(created.ids[0])) ? Number(created.ids[0]) : 0;
+  }
+  if (!serverId) throw new Error("equipamento não retornou o ID do servidor online");
+  await jsonRequest(config, "/set_configuration.fcgi", {
+    online_client: { server_id: String(serverId), extract_template: "0", max_request_attempts: "3" },
+    general: { online: "1", local_identification: "1", ihm_enterprise_mode: "0" },
+    push_server: { push_remote_address: config.onlineEndpoint, push_request_timeout: "5000", push_request_period: "5" },
+  }, {}, session);
+  await saveLocalConfig({ onlineConfiguredAt: new Date().toISOString(), onlineServerId: serverId });
+  return { onlineEndpoint: config.onlineEndpoint, onlineServerId: serverId, mode: "pro", push: true };
 }
 
 async function loadAccessLogs(config, session) {
@@ -301,12 +329,16 @@ function safeSystemInfo(value) {
 
 async function main() {
   if (args.has("--help") || args.has("-h")) return printHelp();
-  const mode = args.has("--info") ? "info" : args.has("--pair") ? "pair" : args.has("--watch") ? "watch" : args.has("--sync") ? "sync" : "check";
+  const mode = args.has("--info") ? "info" : args.has("--pair") ? "pair" : args.has("--online-config") ? "online-config" : args.has("--watch") ? "watch" : args.has("--sync") ? "sync" : "check";
   const config = await loadConfig();
   const result = { mode, deviceUrl: config.baseUrl, model: config.model, accessCommandsEnabled: false };
   if (mode === "pair") {
     const paired = await pair(config);
     console.log(JSON.stringify({ mode, gatewayId: config.gatewayId, ...paired, accessCommandsEnabled: false }, null, 2));
+    return;
+  }
+  if (mode === "online-config") {
+    console.log(JSON.stringify({ mode, ...(await configureOnline(config)), accessCommandsEnabled: false }, null, 2));
     return;
   }
   if (mode === "sync") {

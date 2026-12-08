@@ -14,6 +14,7 @@ initializeApp({ storageBucket: "orquestra-fit.firebasestorage.app" });
 const firestore = getFirestore();
 const auth = getAuth();
 const region = "southamerica-east1";
+const controlIdFunctionsBaseUrl = "https://southamerica-east1-orquestra-fit.cloudfunctions.net";
 const portalConnectorSecret = defineSecret("ORQUESTRA_CONNECTOR_SHARED_SECRET");
 const portalConnectorEndpoint = "https://portal.orquestracs.com/api/connectors/snapshot";
 
@@ -112,6 +113,10 @@ function hashGatewaySecret(secret: string) {
   return createHash("sha256").update(secret, "utf8").digest("hex");
 }
 
+function hashControlIdOnlineToken(token: string) {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
 function gatewaySecret(value: unknown) {
   const secret = commandText(value);
   if (!/^[A-Za-z0-9_-]{32,120}$/u.test(secret)) throw new Error("gateway_unauthorized");
@@ -136,6 +141,25 @@ function pairingToken(value: unknown) {
     throw new HttpsError("invalid-argument", "O código de pareamento é inválido ou expirou.");
   }
   return token;
+}
+
+function controlIdOnlineToken(value: unknown) {
+  const token = commandText(value);
+  if (!/^[A-Za-z0-9_-]{32,100}$/u.test(token)) throw new Error("online_token_invalid");
+  return token;
+}
+
+function requestBodyRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {
+      const params = new URLSearchParams(value);
+      return Object.fromEntries(params.entries());
+    }
+  }
+  return commandRecord(value);
 }
 
 function expiresAtDate(value: unknown) {
@@ -418,6 +442,9 @@ export const claimControlIdPairing = onRequest({ region }, async (request, respo
     const tokenHash = hashPairingToken(token);
     const generatedGatewaySecret = randomBytes(48).toString("base64url");
     const gatewaySecretHash = hashGatewaySecret(generatedGatewaySecret);
+    const generatedOnlineToken = randomBytes(48).toString("base64url");
+    const onlineTokenHash = hashControlIdOnlineToken(generatedOnlineToken);
+    const onlineEndpoint = `${controlIdFunctionsBaseUrl}/controlIdOnline/${generatedOnlineToken}`;
     // O token não carrega o tenant. A busca por hash usa uma coleção raiz
     // auxiliar para que o gateway local não precise conhecer a academia.
     const lookupRef = firestore.doc(`controlIdPairings/${tokenHash}`);
@@ -435,7 +462,13 @@ export const claimControlIdPairing = onRequest({ region }, async (request, respo
       if (pairing.status !== "pending" || !expiresAt || expiresAt.getTime() <= Date.now()) throw new Error("pairing_expired");
       const deviceRef = firestore.doc(`academies/${academyId}/accessDevices/${gatewayId}`);
       const gatewayLookupRef = firestore.doc(`controlIdGateways/${gatewayId}`);
+      const onlineLookupRef = firestore.doc(`controlIdOnlineTokens/${onlineTokenHash}`);
+      const existingDeviceSnapshot = await transaction.get(deviceRef);
       const now = new Date().toISOString();
+      const previousOnlineTokenHash = commandText(existingDeviceSnapshot.data()?.controlIdOnlineTokenHash);
+      if (previousOnlineTokenHash && previousOnlineTokenHash !== onlineTokenHash) {
+        transaction.set(firestore.doc(`controlIdOnlineTokens/${previousOnlineTokenHash}`), { status: "revoked", revokedAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
       transaction.set(deviceRef, {
         gatewayId,
         status: "paired",
@@ -447,17 +480,22 @@ export const claimControlIdPairing = onRequest({ region }, async (request, respo
         pairingId: tokenHash,
         gatewaySecretHash,
         gatewayProtocolVersion: 1,
+        controlIdOnlineMode: "pro",
+        controlIdOnlineTokenHash: onlineTokenHash,
+        controlIdOnlineEndpoint: onlineEndpoint,
+        controlIdPushEnabled: false,
         accessSyncStatus: "ready",
         pairedAt: now,
         lastSeenAt: now,
         updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
       transaction.set(gatewayLookupRef, { academyId, gatewayId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      transaction.set(onlineLookupRef, { academyId, gatewayId, status: "active", createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
       transaction.update(academyPairingRef, { status: "claimed", gatewayId, claimedAt: now });
       transaction.delete(lookupRef);
       return { academyId, gatewayId };
     });
-    response.json({ ok: true, ...result, gatewaySecret: generatedGatewaySecret, accessCommandsEnabled: false });
+    response.json({ ok: true, ...result, gatewaySecret: generatedGatewaySecret, onlineEndpoint, accessCommandsEnabled: false });
   } catch (error) {
     if (error instanceof HttpsError) {
       response.status(400).json({ error: error.message });
@@ -479,6 +517,7 @@ export const claimControlIdPairing = onRequest({ region }, async (request, respo
 type ControlIdStudentData = {
   name?: unknown;
   activationCodeId?: unknown;
+  controlIdUserId?: unknown;
   active?: unknown;
   accessBlocked?: unknown;
 };
@@ -491,7 +530,12 @@ function controlIdRegistration(studentId: string, student: ControlIdStudentData)
 
 async function queueControlIdStudentSyncForDevices(academyId: string, studentId: string, student: ControlIdStudentData) {
   const deviceSnapshot = await firestore.collection(`academies/${academyId}/accessDevices`).where("status", "==", "paired").get();
-  const devices = deviceSnapshot.docs.filter((device) => typeof device.data()?.gatewaySecretHash === "string" && device.data()?.gatewaySecretHash.length >= 64);
+  const devices = deviceSnapshot.docs.filter((device) => {
+    const data = device.data() ?? {};
+    const localReady = typeof data.gatewaySecretHash === "string" && data.gatewaySecretHash.length >= 64;
+    const onlineReady = typeof data.controlIdOnlineTokenHash === "string" && data.controlIdOnlineTokenHash.length >= 64;
+    return localReady || onlineReady;
+  });
   if (devices.length === 0) return { queued: 0, registration: controlIdRegistration(studentId, student) };
   const registration = controlIdRegistration(studentId, student);
   const name = (commandText(student.name) || "Aluno").slice(0, 120);
@@ -502,6 +546,7 @@ async function queueControlIdStudentSyncForDevices(academyId: string, studentId:
     registration,
     name,
     active,
+    deviceUserId: Number.isInteger(Number(student.controlIdUserId)) ? Number(student.controlIdUserId) : null,
     // O equipamento usa end_time para expirar o usuário bloqueado. O gateway
     // nunca recebe e-mail, CPF, foto, PIN ou qualquer outro dado sensível.
     endTime: active ? 0 : Math.floor(Date.now() / 1000),
@@ -539,6 +584,153 @@ async function authenticateControlIdGateway(request: { get(name: string): string
   await deviceRef.set({ lastSeenAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   return { gatewayId: id, academyId, deviceRef };
 }
+
+function controlIdOnlineRoute(request: { path?: string }) {
+  const segments = String(request.path ?? "").split("/").filter(Boolean);
+  const operation = segments.at(-1) ?? "";
+  const token = segments.at(-2) ?? "";
+  if (!/^(?:push|result|session_is_valid\.fcgi|device_is_alive\.fcgi|new_user_identified\.fcgi|new_pin\.fcgi|new_qrcode\.fcgi)$/u.test(operation)) throw new Error("online_route_invalid");
+  return { operation, token: controlIdOnlineToken(token) };
+}
+
+async function authenticateControlIdOnline(request: { path?: string }, body: Record<string, unknown>) {
+  const route = controlIdOnlineRoute(request);
+  const lookupSnapshot = await firestore.doc(`controlIdOnlineTokens/${hashControlIdOnlineToken(route.token)}`).get();
+  if (!lookupSnapshot.exists || lookupSnapshot.data()?.status !== "active") throw new Error("online_unauthorized");
+  const lookup = lookupSnapshot.data() ?? {};
+  const academyId = commandText(lookup.academyId);
+  const gatewayId = commandText(lookup.gatewayId);
+  if (!academyId || !gatewayId) throw new Error("online_unauthorized");
+  const deviceRef = firestore.doc(`academies/${academyId}/accessDevices/${gatewayId}`);
+  const deviceSnapshot = await deviceRef.get();
+  if (!deviceSnapshot.exists || deviceSnapshot.data()?.status !== "paired" || deviceSnapshot.data()?.controlIdOnlineTokenHash !== hashControlIdOnlineToken(route.token)) throw new Error("online_unauthorized");
+  const deviceId = commandText(body.device_id);
+  const configuredDeviceId = commandText(deviceSnapshot.data()?.controlIdDeviceId);
+  if (configuredDeviceId && deviceId && configuredDeviceId !== deviceId) throw new Error("online_device_mismatch");
+  await deviceRef.set({ ...(deviceId && !configuredDeviceId ? { controlIdDeviceId: deviceId } : {}), controlIdOnlineLastSeenAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  return { ...route, academyId, gatewayId, deviceRef };
+}
+
+function onlineUserValue(payload: Record<string, unknown>) {
+  const registration = commandText(payload.registration).slice(0, 64);
+  const name = (commandText(payload.name) || "Aluno").slice(0, 120);
+  const endTime = Number.isInteger(Number(payload.endTime)) ? Math.max(0, Number(payload.endTime)) : 0;
+  return { registration, name, begin_time: 0, end_time: endTime };
+}
+
+function onlinePushCommand(commandId: string, payload: Record<string, unknown>) {
+  const value = onlineUserValue(payload);
+  const deviceUserId = Number(payload.deviceUserId);
+  const hasDeviceUserId = Number.isInteger(deviceUserId) && deviceUserId > 0;
+  return {
+    uuid: commandId,
+    verb: "POST",
+    endpoint: hasDeviceUserId ? "create_or_modify_objects" : "create_objects",
+    body: hasDeviceUserId ? { object: "users", values: [{ id: deviceUserId, ...value }] } : { object: "users", values: [value] },
+    contentType: "application/json",
+  };
+}
+
+function parseOnlineCommandResponse(value: unknown) {
+  if (typeof value === "string") {
+    try { return commandRecord(JSON.parse(value)); } catch { return {}; }
+  }
+  return commandRecord(value);
+}
+
+function onlineResultDeviceUserId(result: Record<string, unknown>) {
+  const ids = result.ids;
+  return Array.isArray(ids) && Number.isInteger(Number(ids[0])) && Number(ids[0]) > 0 ? Number(ids[0]) : null;
+}
+
+async function claimControlIdOnlineCommand(deviceRef: FirebaseFirestore.DocumentReference, deviceId: string, uuid: string) {
+  const pendingSnapshot = await deviceRef.collection("commands").where("status", "==", "pending").limit(10).get();
+  for (const item of pendingSnapshot.docs) {
+    const claimed = await firestore.runTransaction(async (transaction) => {
+      const current = await transaction.get(item.ref);
+      if (!current.exists || current.data()?.status !== "pending") return null;
+      const expiresAt = expiresAtDate(current.data()?.expiresAt);
+      if (expiresAt && expiresAt.getTime() <= Date.now()) {
+        transaction.update(item.ref, { status: "expired", expiredAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+        return null;
+      }
+      transaction.update(item.ref, { status: "claimed", claimedAt: FieldValue.serverTimestamp(), claimedBy: `online:${deviceId}`, pushUuid: uuid, attempts: Number(current.data()?.attempts ?? 0) + 1 });
+      return { id: item.id, ...(current.data() ?? {}) };
+    });
+    if (claimed) return claimed;
+  }
+  return null;
+}
+
+async function respondToControlIdIdentification(gateway: { academyId: string; gatewayId: string }, body: Record<string, unknown>) {
+  const userId = Number(body.user_id);
+  const studentSnapshot = Number.isInteger(userId) ? await firestore.collection(`academies/${gateway.academyId}/students`).where("controlIdUserId", "==", userId).limit(1).get() : null;
+  const student = studentSnapshot?.docs[0];
+  const studentData = student?.data() ?? {};
+  const allowed = Boolean(student) && studentData.active !== false && studentData.accessBlocked !== true;
+  const studentName = commandText(studentData.name) || commandText(body.user_name) || "Aluno";
+  const direction = commandText((await gatewayDeviceData(gateway.academyId, gateway.gatewayId)).controlIdTurnstileDirection) === "anticlockwise" ? "anticlockwise" : "clockwise";
+  const uuid = commandText(body.uuid);
+  const eventId = `online-${gateway.gatewayId}-${(uuid || `${userId}-${Number(body.time) || Date.now()}`).replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, 120)}`;
+  await firestore.doc(`academies/${gateway.academyId}/accessEvents/${eventId}`).set({ gatewayId: gateway.gatewayId, deviceLogId: eventId, event: allowed ? 7 : 6, userId: Number.isInteger(userId) ? userId : null, studentId: student?.id ?? null, studentName, occurredAt: Number.isFinite(Number(body.time)) ? new Date(Number(body.time) * 1000).toISOString() : new Date().toISOString(), source: "controlid-online", receivedAt: FieldValue.serverTimestamp(), identifierId: Number.isInteger(Number(body.identifier_id)) ? Number(body.identifier_id) : null }, { merge: true });
+  if (student && allowed) await student.ref.set({ lastAccessAt: Number.isFinite(Number(body.time)) ? new Date(Number(body.time) * 1000).toISOString() : FieldValue.serverTimestamp(), lastAccessSource: "controlid-online", lastAccessEvent: "granted" }, { merge: true });
+  return { result: { event: allowed ? 7 : 6, user_id: Number.isInteger(userId) ? userId : null, user_name: studentName, user_image: false, portal_id: 1, actions: allowed ? [{ action: "catra", parameters: `allow=${direction}` }] : [], message: allowed ? "Acesso autorizado." : "Acesso bloqueado. Regularize com a administração." } };
+}
+
+async function gatewayDeviceData(academyId: string, gatewayId: string) {
+  const snapshot = await firestore.doc(`academies/${academyId}/accessDevices/${gatewayId}`).get();
+  return snapshot.data() ?? {};
+}
+
+/**
+ * Endpoint público usado pelo modo Online Pro e pelo Push da Control iD.
+ * O token exclusivo do equipamento fica no caminho da URL; nenhum dado de
+ * mensalidade, PIN ou biometria é enviado ao equipamento por este endpoint.
+ */
+export const controlIdOnline = onRequest({ region }, async (request, response) => {
+  try {
+    const body = requestBodyRecord(request.body);
+    const gateway = await authenticateControlIdOnline(request, body);
+    if (gateway.operation === "session_is_valid.fcgi" || gateway.operation === "device_is_alive.fcgi") {
+      response.status(200).send("");
+      return;
+    }
+    if (gateway.operation === "push" && request.method === "GET") {
+      const uuid = commandText(request.query.uuid) || randomUUID();
+      const deviceId = commandText(request.query.deviceId) || "unknown";
+      await gateway.deviceRef.set({ controlIdPushEnabled: true, controlIdOnlineStatus: "online", controlIdOnlineLastPushAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      const command = await claimControlIdOnlineCommand(gateway.deviceRef, deviceId, uuid);
+      const commandRecordValue = command ? commandRecord(command as unknown) : null;
+      response.status(200).json(commandRecordValue ? onlinePushCommand(String(commandRecordValue.id), commandRecord(commandRecordValue.payload)) : {});
+      return;
+    }
+    if (gateway.operation === "result" && request.method === "POST") {
+      const uuid = commandText(request.query.uuid) || commandText(body.uuid);
+      const resultSnapshot = uuid ? await gateway.deviceRef.collection("commands").where("pushUuid", "==", uuid).limit(1).get() : null;
+      const command = resultSnapshot?.docs[0];
+      if (command && command.data()?.status === "claimed") {
+        const failed = Boolean(commandText(body.error));
+        const result = parseOnlineCommandResponse(body.response);
+        const resultDeviceUserId = onlineResultDeviceUserId(result);
+        await command.ref.set({ status: failed ? "failed" : "succeeded", result: { ok: !failed, deviceUserId: resultDeviceUserId, error: commandText(body.error).slice(0, 240) || null }, completedAt: FieldValue.serverTimestamp() }, { merge: true });
+        const payload = commandRecord(command.data()?.payload);
+        const studentId = commandText(payload.studentId);
+        const deviceUserId = resultDeviceUserId ?? Number(payload.deviceUserId);
+        if (!failed && studentId && Number.isInteger(deviceUserId) && deviceUserId > 0) await firestore.doc(`academies/${gateway.academyId}/students/${studentId}`).set({ controlIdUserId: deviceUserId, controlIdGatewayId: gateway.gatewayId, controlIdSyncStatus: "synced", controlIdSyncedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
+      response.status(200).send("");
+      return;
+    }
+    if ((gateway.operation === "new_user_identified.fcgi" || gateway.operation === "new_pin.fcgi" || gateway.operation === "new_qrcode.fcgi") && request.method === "POST") {
+      response.status(200).json(await respondToControlIdIdentification(gateway, body));
+      return;
+    }
+    response.status(405).json({ error: "Operação não permitida." });
+  } catch (error) {
+    const status = error instanceof Error && error.message === "online_device_mismatch" ? 403 : 401;
+    response.status(status).json({ error: "Equipamento online não autorizado." });
+  }
+});
 
 /**
  * Retorna comandos pendentes ao gateway local, sem expor o equipamento à

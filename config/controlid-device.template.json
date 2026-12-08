@@ -5,6 +5,7 @@
   "pairingEndpoint": "https://southamerica-east1-orquestra-fit.cloudfunctions.net/claimControlIdPairing",
   "pullEndpoint": "https://southamerica-east1-orquestra-fit.cloudfunctions.net/controlIdGatewayPull",
   "reportEndpoint": "https://southamerica-east1-orquestra-fit.cloudfunctions.net/controlIdGatewayReport",
+  "onlineEndpoint": "",
   "model": "iDFace",
   "firmware": "8.2.6",
   "mode": "unknown",
