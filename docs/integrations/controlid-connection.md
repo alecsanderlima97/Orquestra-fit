@@ -36,12 +36,16 @@ para o modo **Online Pro + Push**. Nesse modelo, o equipamento chama o endpoint
 público exclusivo da academia e busca comandos de atualização sem depender do
 Codex ou de um processo Node permanentemente aberto no computador.
 
-No computador que estiver na mesma rede da catraca, depois de executar o
-pareamento, rode uma única vez:
+No computador que estiver na mesma rede da catraca, baixe o configurador
+`scripts/controlid/OrquestraBridgeSetup.ps1` e rode uma única vez:
 
 ```powershell
-npm run controlid:online-config
+powershell -ExecutionPolicy Bypass -File .\OrquestraBridgeSetup.ps1
 ```
+
+Esse configurador é nativo do Windows e não exige Codex, Node ou inteligência
+artificial. O comando `npm run controlid:online-config` continua disponível para
+ambientes de desenvolvimento.
 
 Esse comando cria a referência do servidor no equipamento, ativa o modo Pro e
 configura o Push. Depois disso, o cadastro de aluno, bloqueio financeiro e
