@@ -2208,6 +2208,7 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
     if (!restTimer) return;
     const timer = window.setTimeout(() => {
       setRestTimer((current) => current?.endsAt === restTimer.endsAt ? null : current);
+      try { navigator.vibrate?.([220, 120, 220]); } catch { /* vibração indisponível */ }
       feedback("Descanso concluído. Bora para a próxima série.");
     }, Math.max(0, restTimer.endsAt - Date.now()));
     return () => window.clearTimeout(timer);
@@ -2224,9 +2225,9 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
     if (!done) {
       startRest(exerciseIndex);
       if (completedBefore + 1 === exercises[exerciseIndex].sets) {
-        setOpenExerciseIndex(null);
         const nextIndex = nextPendingExercise(exercises, [...completedSets, id], exerciseIndex);
-        scrollToContent(nextIndex === null ? ".workout-finish button" : `[data-workout-index="${nextIndex}"]`, true);
+        setOpenExerciseIndex(nextIndex);
+        scrollToContent(nextIndex === null ? ".workout-dock-progress button" : `[data-workout-index="${nextIndex}"]`, true);
       }
     }
   }
