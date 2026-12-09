@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [string]$PairingEndpoint = "https://southamerica-east1-orquestra-fit.cloudfunctions.net/claimControlIdPairing",
   [string]$DeviceUrl = "http://192.168.1.201",
@@ -22,7 +22,7 @@ function Invoke-ControlIdJsonPost([string]$BaseUrl, [string]$Path, [hashtable]$P
   return Invoke-RestMethod -Method Post -Uri $uri -ContentType "application/json" -Body $json -TimeoutSec 20
 }
 
-Write-Host "Orquestra Bridge Setup — Control iD Online Pro + Push" -ForegroundColor Cyan
+Write-Host "Orquestra Bridge Setup - Control iD Online Pro + Push" -ForegroundColor Cyan
 Write-Host "O computador precisa estar na mesma rede local da catraca nesta etapa." -ForegroundColor Yellow
 Write-Host "A senha será usada somente na memória e não será gravada em arquivo." -ForegroundColor Yellow
 
