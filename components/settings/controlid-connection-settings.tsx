@@ -25,7 +25,7 @@ type Device = {
 
 type Props = { onFeedback: (message: string) => void };
 
-const bridgeDownloadUrl = "https://raw.githubusercontent.com/alecsanderlima97/Orquestra-fit/main/scripts/controlid/OrquestraBridgeSetup.ps1";
+const bridgeDownloadUrl = "https://raw.githubusercontent.com/alecsanderlima97/Orquestra-fit/3d869c7/scripts/controlid/OrquestraBridgeSetup.ps1";
 
 function deviceStatus(device: Device) {
   if (device.status === "paired" && !device.gatewaySecretHash) return "Pareamento antigo · pareie novamente";
