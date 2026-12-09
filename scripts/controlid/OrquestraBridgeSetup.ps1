@@ -24,10 +24,10 @@ function Invoke-ControlIdJsonPost([string]$BaseUrl, [string]$Path, [hashtable]$P
 
 Write-Host "Orquestra Bridge Setup - Control iD Online Pro + Push" -ForegroundColor Cyan
 Write-Host "O computador precisa estar na mesma rede local da catraca nesta etapa." -ForegroundColor Yellow
-Write-Host "A senha será usada somente na memória e não será gravada em arquivo." -ForegroundColor Yellow
+Write-Host "A senha sera usada somente na memoria e nao sera gravada em arquivo." -ForegroundColor Yellow
 
-$pairingToken = Read-Host "Cole o código de pareamento gerado no Orquestra Fit"
-if ([string]::IsNullOrWhiteSpace($pairingToken)) { throw "Código de pareamento vazio." }
+$pairingToken = Read-Host "Cole o codigo de pareamento gerado no Orquestra Fit"
+if ([string]::IsNullOrWhiteSpace($pairingToken)) { throw "Codigo de pareamento vazio." }
 
 $login = Read-Host "Login da Control iD"
 $password = ConvertTo-PlainText (Read-Host "Senha da Control iD" -AsSecureString)
@@ -42,7 +42,7 @@ $pairPayload = @{
   firmware = $Firmware
 }
 $pairing = Invoke-RestMethod -Method Post -Uri $PairingEndpoint -ContentType "application/json" -Body ($pairPayload | ConvertTo-Json -Depth 8) -TimeoutSec 30
-if (-not $pairing.ok -or [string]::IsNullOrWhiteSpace($pairing.onlineEndpoint)) { throw "O pareamento não retornou um endpoint online válido." }
+if (-not $pairing.ok -or [string]::IsNullOrWhiteSpace($pairing.onlineEndpoint)) { throw "O pareamento nao retornou um endpoint online valido." }
 
 $loginResponse = Invoke-ControlIdJsonPost $DeviceUrl "/login.fcgi" @{ login = $login; password = $password } ""
 if ([string]::IsNullOrWhiteSpace($loginResponse.session)) { throw "A Control iD recusou o login." }
@@ -59,7 +59,7 @@ $serverId = 0
 if ($existing.devices -and $existing.devices.Count -gt 0) { $serverId = [int]$existing.devices[0].id }
 if ($serverId -le 0) {
   $created = Invoke-ControlIdJsonPost $DeviceUrl "/create_objects.fcgi" @{ object = "devices"; values = @(@{ name = "Orquestra Fit"; ip = [string]$pairing.onlineEndpoint; public_key = "" }) } $session
-  if (-not $created.ids -or $created.ids.Count -lt 1) { throw "A Control iD não retornou o ID do servidor online." }
+  if (-not $created.ids -or $created.ids.Count -lt 1) { throw "A Control iD nao retornou o ID do servidor online." }
   $serverId = [int]$created.ids[0]
 }
 
@@ -70,7 +70,7 @@ Invoke-ControlIdJsonPost $DeviceUrl "/set_configuration.fcgi" @{
 } $session | Out-Null
 
 Write-Host "" 
-Write-Host "Conexão online configurada com sucesso." -ForegroundColor Green
+Write-Host "Conexao online configurada com sucesso." -ForegroundColor Green
 Write-Host "Gateway: $gatewayId"
 Write-Host "A catraca agora deve consultar o Orquestra Fit por Online Pro + Push." 
-Write-Host "Não feche a tela da catraca durante o primeiro teste. Valide um aluno liberado e um bloqueado." -ForegroundColor Yellow
+Write-Host "Nao feche a tela da catraca durante o primeiro teste. Valide um aluno liberado e um bloqueado." -ForegroundColor Yellow
