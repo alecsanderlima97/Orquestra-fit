@@ -978,6 +978,7 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .controlid-empty { margin: 0 0 13px; }
 .controlid-pairing-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .controlid-pairing-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; margin: 0; }
+.controlid-pairing-actions a { display: inline-flex; align-items: center; justify-content: center; gap: 7px; margin: 0; text-decoration: none; }
 .controlid-pairing-result { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 13px; padding: 12px; border: 1px dashed #765333; background: #17130f; color: var(--bronze-300); }
 .controlid-pairing-result > div { display: grid; gap: 5px; min-width: 0; }
 .controlid-pairing-result span { font-size: 9px; font-weight: 900; letter-spacing: .12em; }
