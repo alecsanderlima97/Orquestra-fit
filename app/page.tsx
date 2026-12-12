@@ -4881,7 +4881,83 @@ function StudentRankReviewPanel({ student, workouts, executions, canPromote, sav
   </details>;
 }
 
-type PendingStudent = { id: string; name: string; email: string | null; phone: string | null; plan: string | null };
+type PendingStudent = { id: string; name: string; email: string | null; phone: string | null; plan: string | null; cpf: string | null; birthDate: string | null; address: string | null; controlIdUserId: number | null; faceEnrolled: boolean };
+
+const pendingFields: Array<[keyof PendingStudent, string]> = [["phone", "Telefone / WhatsApp"], ["email", "E-mail"], ["cpf", "CPF"], ["birthDate", "Data de nascimento"], ["address", "Endereço"], ["plan", "Plano"]];
+
+function pendingMissing(item: PendingStudent) {
+  const missing = pendingFields.filter(([key]) => !item[key] || item[key] === "Sem plano").map(([, label]) => label);
+  if (item.controlIdUserId === null) missing.push("ID no Control iD");
+  if (!item.faceEnrolled) missing.push("Face ID no Control iD");
+  return missing;
+}
+
+function PendingStudentsPanel({ items, academyId, onFeedback, onCancel }: { items: PendingStudent[]; academyId: string; onFeedback: (message: string) => void; onCancel: (item: PendingStudent) => void }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [form, setForm] = useState({ phone: "", email: "", cpf: "", birthDate: "", address: "", controlIdUserId: "", faceEnrolled: false });
+  const [saving, setSaving] = useState(false);
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com";
+
+  function toggle(item: PendingStudent) {
+    if (openId === item.id) { setOpenId(null); return; }
+    setOpenId(item.id);
+    setForm({ phone: item.phone ?? "", email: item.email ?? "", cpf: item.cpf ?? "", birthDate: item.birthDate ?? "", address: item.address ?? "", controlIdUserId: item.controlIdUserId === null ? "" : String(item.controlIdUserId), faceEnrolled: item.faceEnrolled });
+  }
+
+  async function save(event: React.FormEvent<HTMLFormElement>, item: PendingStudent) {
+    event.preventDefault();
+    if (!db) return;
+    const rawId = form.controlIdUserId.trim();
+    const controlIdUserId = rawId ? Number(rawId) : null;
+    if (controlIdUserId !== null && (!Number.isInteger(controlIdUserId) || controlIdUserId <= 0)) { onFeedback("O ID do Control iD deve ser um número inteiro."); return; }
+    setSaving(true);
+    try {
+      await updateDoc(doc(db, "academies", academyId, "pendingStudents", item.id), {
+        phone: form.phone || null, email: form.email.trim() || null, cpf: form.cpf || null, birthDate: form.birthDate || null, address: form.address.trim() || null,
+        controlIdUserId, faceEnrolled: form.faceEnrolled, updatedAt: serverTimestamp(),
+      });
+      onFeedback("Pré-cadastro atualizado.");
+    } catch {
+      onFeedback("Não foi possível salvar o pré-cadastro agora.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className="pending-students" aria-label="Alunos aguardando acesso">
+    <h4>Aguardando acesso <b>{items.length}</b></h4>
+    <ul>{items.map((item) => {
+      const missing = pendingMissing(item);
+      const whatsapp = whatsappMessageHref(item.phone, `Olá ${item.name.split(/\s+/)[0]}! Seu acesso à academia foi criado. Use o código ${item.id} em ${origin} e toque em “Ativar minha conta” para começar.`);
+      const open = openId === item.id;
+      return <li key={item.id} className={open ? "open" : undefined}>
+        <div className="pending-row">
+          <i>{item.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</i>
+          <span className="pending-main"><strong>{item.name}</strong><small>{item.plan || "Sem plano"}{item.phone ? ` · ${item.phone}` : ""}</small><small>Código <code>{item.id}</code>{missing.length ? ` · ${missing.length} ${missing.length === 1 ? "pendência" : "pendências"}` : " · cadastro completo"}</small></span>
+          <div className="pending-actions">
+            {whatsapp ? <a className="pending-btn whatsapp" href={whatsapp} target="_blank" rel="noreferrer" aria-label={`Enviar mensagem para ${item.name}`}><MessageCircle size={16} /> Mensagem</a> : <button type="button" className="pending-btn" disabled title="Sem telefone cadastrado"><MessageCircle size={16} /> Mensagem</button>}
+            <button type="button" className="pending-btn" aria-expanded={open} onClick={() => toggle(item)}><ChevronDown size={16} className={open ? "rotated" : undefined} /> {open ? "Fechar" : "Ver mais"}</button>
+            <button type="button" className="pending-btn" onClick={() => navigator.clipboard?.writeText(item.id).then(() => onFeedback("Código copiado."))}>Copiar código</button>
+            <button type="button" className="pending-btn danger" onClick={() => onCancel(item)}>Cancelar convite</button>
+          </div>
+        </div>
+        {open && <div className="pending-detail">
+          {missing.length > 0 ? <div className="pending-missing"><strong>Pendente</strong><ul>{missing.map((label) => <li key={label}>{label}</li>)}</ul></div> : <p className="pending-complete">Nada pendente. Falta só o aluno ativar o acesso.</p>}
+          <form className="pending-form" onSubmit={(event) => void save(event, item)}>
+            <label>Telefone / WhatsApp<input value={form.phone} onChange={(event) => setForm({ ...form, phone: maskPhone(event.target.value) })} inputMode="tel" placeholder="(00) 00000-0000" /></label>
+            <label>E-mail<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="nome@exemplo.com" /></label>
+            <label>CPF<input value={form.cpf} onChange={(event) => setForm({ ...form, cpf: maskCpf(event.target.value) })} inputMode="numeric" placeholder="000.000.000-00" /></label>
+            <label>Data de nascimento<input type="date" value={form.birthDate} onChange={(event) => setForm({ ...form, birthDate: event.target.value })} max={todayIso()} /></label>
+            <label className="wide">Endereço<input value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="Rua, número, bairro e cidade" /></label>
+            <label>ID no Control iD<input value={form.controlIdUserId} onChange={(event) => setForm({ ...form, controlIdUserId: event.target.value.replace(/\D/g, "") })} inputMode="numeric" placeholder="Mesmo ID do aparelho" /><small>Use o mesmo ID cadastrado no iDFace.</small></label>
+            <label className="pending-check"><input type="checkbox" checked={form.faceEnrolled} onChange={(event) => setForm({ ...form, faceEnrolled: event.target.checked })} /> Face ID cadastrado no Control iD</label>
+            <div className="pending-form-actions"><button type="submit" className="pending-btn primary" disabled={saving}>{saving ? "Salvando..." : "Salvar pré-cadastro"}</button></div>
+          </form>
+        </div>}
+      </li>;
+    })}</ul>
+  </section>;
+}
 
 function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = "", initialStudentId = "" }: { onNewStudent?: () => void; onFeedback: (message: string) => void; onNavigate: (module: string, studentId: string) => void; initialSearch?: string; initialStudentId?: string }) {
   const access = useAccess();
@@ -4894,7 +4970,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   const [directoryAttendance, setDirectoryAttendance] = useState<AttendanceRecord[]>([]);
   const [directoryExecutions, setDirectoryExecutions] = useState<WorkoutExecution[]>([]);
   const [pendingStudents, setPendingStudents] = useState<PendingStudent[]>([]);
-  const [claimedCodes, setClaimedCodes] = useState<Set<string>>(() => new Set());
+  const [claimedCodes, setClaimedCodes] = useState<Map<string, string>>(() => new Map());
   const [search, setSearch] = useState("");
   const [programFilter, setProgramFilter] = useState("Todos");
   const [planFilter, setPlanFilter] = useState("Todos");
@@ -4956,7 +5032,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     }
     const studentsRef = collection(db, "academies", access.academyId, "students");
     const unsubscribeStudents = onSnapshot(studentsRef, (snapshot) => {
-      setClaimedCodes(new Set(snapshot.docs.map((student) => student.data().activationCodeId).filter((value): value is string => typeof value === "string")));
+      setClaimedCodes(new Map(snapshot.docs.filter((student) => typeof student.data().activationCodeId === "string").map((student) => [student.data().activationCodeId as string, student.id])));
       setStudents(snapshot.docs.map((student) => {
         const data = student.data() as { name?: string; userId?: string | null; authUid?: string | null; email?: string | null; phone?: string | null; cpf?: string | null; birthDate?: string | null; plan?: string; planId?: string | null; planPrice?: number | null; weeklyVisitLimit?: number | null; planInterval?: string | null; initialDueDate?: string | null; nextBillingDate?: string | null; accessBlocked?: boolean; accessOverrideChargeIds?: string[]; joinedAt?: string | null; planStartedAt?: string | null; teacherId?: string | null; anatomyProfile?: "masculino" | "feminino"; approvedRank?: StudentRank; rankApprovedAt?: unknown; rankApprovedBy?: string | null; controlIdUserId?: number | null; controlIdSyncStatus?: string | null; lastAccessAt?: unknown; active?: boolean };
         return { id: student.id, userId: data.userId ?? data.authUid ?? student.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, plan: data.plan ?? "Sem plano", planId: data.planId ?? null, planPrice: data.planPrice ?? null, weeklyVisitLimit: typeof data.weeklyVisitLimit === "number" && Number.isInteger(data.weeklyVisitLimit) ? data.weeklyVisitLimit : null, planInterval: data.planInterval ?? null, initialDueDate: data.initialDueDate ?? null, nextBillingDate: data.nextBillingDate ?? null, accessBlocked: data.accessBlocked === true, accessOverrideChargeIds: Array.isArray(data.accessOverrideChargeIds) ? data.accessOverrideChargeIds : [], joinedAt: data.joinedAt ?? null, planStartedAt: data.planStartedAt ?? null, teacherId: data.teacherId ?? null, anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" : "masculino", approvedRank: normalizeStudentRank(data.approvedRank), rankApprovedAt: data.rankApprovedAt, rankApprovedBy: data.rankApprovedBy ?? null, controlIdUserId: typeof data.controlIdUserId === "number" ? data.controlIdUserId : null, controlIdSyncStatus: data.controlIdSyncStatus ?? null, lastAccessAt: data.lastAccessAt, active: data.active !== false };
@@ -4986,8 +5062,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     }, (error) => console.error("Não foi possível carregar os professores.", error));
     const unsubscribePending = onSnapshot(collection(db, "academies", access.academyId, "pendingStudents"), (snapshot) => {
       setPendingStudents(snapshot.docs.map((item) => {
-        const data = item.data() as { name?: string; email?: string | null; phone?: string | null; plan?: string | null };
-        return { id: item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, plan: data.plan ?? null };
+        const data = item.data() as { name?: string; email?: string | null; phone?: string | null; plan?: string | null; cpf?: string | null; birthDate?: string | null; address?: string | null; controlIdUserId?: number | null; faceEnrolled?: boolean };
+        return { id: item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, plan: data.plan ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, address: data.address ?? null, controlIdUserId: Number.isInteger(data.controlIdUserId) ? Number(data.controlIdUserId) : null, faceEnrolled: data.faceEnrolled === true };
       }));
     }, () => setPendingStudents([]));
     const unsubscribePlans = onSnapshot(collection(db, "academies", access.academyId, "plans"), (snapshot) => {
@@ -5042,7 +5118,12 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     if (!db || access.role !== "admin") return;
     const firestore = db;
     pendingStudents.filter((item) => claimedCodes.has(item.id)).forEach((item) => {
-      void deleteDoc(doc(firestore, "academies", access.academyId, "pendingStudents", item.id)).catch(() => undefined);
+      // Leva para o cadastro do aluno o que a gestão completou no pré-cadastro e só então remove o registro.
+      const updates = Object.fromEntries(Object.entries({ phone: item.phone, email: item.email, cpf: item.cpf, birthDate: item.birthDate, address: item.address, controlIdUserId: item.controlIdUserId }).filter(([, value]) => value !== null && value !== ""));
+      const batch = writeBatch(firestore);
+      if (Object.keys(updates).length) batch.update(doc(firestore, "academies", access.academyId, "students", claimedCodes.get(item.id)!), updates);
+      batch.delete(doc(firestore, "academies", access.academyId, "pendingStudents", item.id));
+      void batch.commit().catch(() => undefined);
     });
   }, [pendingStudents, claimedCodes, access.academyId, access.role]);
   async function cancelInvitation(item: PendingStudent) {
@@ -5342,15 +5423,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
               {(programFilter !== "Todos" || planFilter !== "Todos" || billingFilter !== "Todos" || accessFilter !== "Todos" || search) && <button type="button" className="student-filter-clear" onClick={() => { setProgramFilter("Todos"); setPlanFilter("Todos"); setBillingFilter("Todos"); setAccessFilter("Todos"); setSearch(""); }}>Limpar filtros</button>}
             </div>
           </>}
-          {access.role === "admin" && waitingStudents.length > 0 && <section className="pending-students" aria-label="Alunos aguardando acesso">
-            <h4>Aguardando acesso <b>{waitingStudents.length}</b></h4>
-            <ul>{waitingStudents.map((item) => <li key={item.id}>
-              <i>{item.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</i>
-              <span><strong>{item.name}</strong><small>{item.plan || "Sem plano"}{item.phone ? ` · ${item.phone}` : item.email ? ` · ${item.email}` : ""}</small><small>Código <code>{item.id}</code></small></span>
-              <em className="pending-badge">Aguardando acesso</em>
-              <div className="row-actions"><button type="button" className="plan-edit" onClick={() => navigator.clipboard?.writeText(item.id).then(() => onFeedback("Código copiado."))}>Copiar código</button><button type="button" className="plan-delete" onClick={() => void cancelInvitation(item)}>Cancelar convite</button></div>
-            </li>)}</ul>
-          </section>}
+          {access.role === "admin" && waitingStudents.length > 0 && <PendingStudentsPanel items={waitingStudents} academyId={access.academyId} onFeedback={onFeedback} onCancel={(item) => void cancelInvitation(item)} />}
           <div className="directory-list">
             {filteredStudents.length === 0 ? <div className="directory-empty"><Users /><p>{students.length === 0 ? (waitingStudents.length ? "Nenhum aluno ativou o acesso ainda." : "Nenhum aluno cadastrado ainda.") : "Nenhum aluno encontrado."}</p>{students.length === 0 && !waitingStudents.length && <><small className="directory-empty-hint">Cadastre o primeiro aluno para montar treinos, cobranças e avaliações.</small>{onNewStudent && <button type="button" className="directory-empty-cta" onClick={onNewStudent}><Plus /> Cadastrar primeiro aluno</button>}</>}</div> : filteredStudents.map((student) => (
               <button className={selectedId === student.id ? "directory-row selected" : "directory-row"} key={student.id} onClick={() => { setSelectedId(student.id); scrollToContent(".student-detail-panel", true); }}>
@@ -6184,7 +6257,12 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             name: capitalizeName(name.trim()),
             email: email.trim() || null,
             phone: phone || null,
+            cpf: cpf || null,
+            birthDate: birthDate || null,
+            address: address.trim() || null,
             plan: selectedPlanName,
+            controlIdUserId: null,
+            faceEnrolled: false,
             createdBy: access.userId,
             createdAt: serverTimestamp(),
           }).catch((pendingError) => console.warn("Pré-cadastro não registrado na lista.", pendingError));

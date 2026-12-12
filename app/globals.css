@@ -6088,11 +6088,34 @@ button:not(:disabled):active {
 .pending-students { margin: 4px 0 14px; padding: 12px; border: 1px dashed var(--bronze-300); border-radius: 14px; background: rgba(194, 154, 66, 0.06); }
 .pending-students h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--steel-300); }
 .pending-students h4 b { min-width: 22px; padding: 2px 7px; border-radius: 999px; background: var(--bronze-300); color: #211a0c; font-size: 12px; text-align: center; }
-.pending-students ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.pending-students li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.03); }
-.pending-students li > i { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: rgba(255, 255, 255, 0.08); font-style: normal; font-weight: 750; font-size: 13px; }
-.pending-students li > span { display: grid; flex: 1 1 180px; gap: 2px; min-width: 0; }
-.pending-students li small { color: var(--steel-500); font-size: 12px; }
-.pending-students code { font-size: 12px; color: var(--steel-300); }
-.pending-badge { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--bronze-300); color: var(--bronze-300); font-size: 11px; font-style: normal; font-weight: 700; }
-.pending-students .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.pending-students > ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.pending-students > ul > li { padding: 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.03); border: 1px solid transparent; }
+.pending-students > ul > li.open { border-color: var(--line); }
+.pending-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.pending-row > i { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 50%; background: rgba(255, 255, 255, 0.08); font-style: normal; font-weight: 750; font-size: 13px; }
+.pending-main { display: grid; flex: 1 1 180px; gap: 2px; min-width: 0; }
+.pending-main small { color: var(--steel-500); font-size: 12px; }
+.pending-main code { font-size: 12px; color: var(--steel-300); }
+.pending-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pending-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, 0.04); color: var(--steel-300); font-size: 12px; font-weight: 700; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.pending-btn:hover:not(:disabled) { border-color: var(--bronze-300); color: var(--bronze-300); }
+.pending-btn:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px; }
+.pending-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.pending-btn.whatsapp { border-color: #2f7a4f; color: #8fd8a8; }
+.pending-btn.danger { border-color: #704543; color: #e0a49e; }
+.pending-btn.primary { border-color: var(--bronze-300); background: linear-gradient(110deg, #c29a42, #e0bf67); color: #211a0c; }
+.pending-btn .rotated { transform: rotate(180deg); }
+.pending-detail { display: grid; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pending-missing strong { display: block; margin-bottom: 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: #e0a49e; }
+.pending-missing ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pending-missing li { padding: 4px 10px; border-radius: 999px; border: 1px solid #704543; color: #e0a49e; font-size: 12px; }
+.pending-complete { margin: 0; color: #8fd8a8; font-size: 13px; }
+.pending-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.pending-form label { display: grid; gap: 4px; font-size: 12px; color: var(--steel-300); }
+.pending-form label.wide { grid-column: 1 / -1; }
+.pending-form input:not([type="checkbox"]) { min-height: 38px; padding: 0 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: inherit; font: inherit; font-size: 13px; }
+.pending-form input:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 1px; }
+.pending-form small { color: var(--steel-500); font-size: 11px; }
+.pending-form .pending-check { display: flex; align-items: center; gap: 8px; }
+.pending-form-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
+@media (max-width: 560px) { .pending-actions { width: 100%; } .pending-btn { flex: 1 1 auto; justify-content: center; } }
