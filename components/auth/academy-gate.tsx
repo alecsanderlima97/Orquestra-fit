@@ -3,7 +3,7 @@
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { signOut, type User } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
-import { collection, deleteDoc, doc, getDoc, getDocFromServer, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
+import { collection, doc, getDoc, getDocFromServer, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
 import { Building2, CheckCircle2, ShieldCheck } from "lucide-react";
 import { auth, db, functions } from "@/lib/firebase/client";
 import { AccessProvider, AccessRole } from "./access-context";
@@ -334,10 +334,6 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       };
       batch.set(userRef, userData, { merge: true });
       await batch.commit();
-      if (invitation.role === "student") {
-        // Tira o aluno da lista "Aguardando acesso"; falha aqui não bloqueia a ativação.
-        await deleteDoc(doc(firestore, "academies", invitation.academyId, "pendingStudents", normalizedCode)).catch(() => undefined);
-      }
       if (invitation.role === "student" && invitation.planId && invitation.initialDueDate) {
         try {
           await updateDoc(doc(firestore, "academies", invitation.academyId, "monthlyCharges", `registration-${normalizedCode}`), {
