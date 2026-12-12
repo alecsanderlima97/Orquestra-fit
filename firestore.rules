@@ -181,6 +181,17 @@ service cloud.firestore {
       allow delete: if isAdmin(academyId);
     }
 
+    // Pré-cadastro de aluno que ainda não ativou o acesso. O ID é o código do
+    // convite, por isso só a gestão lê. O próprio aluno pode apagar o registro
+    // depois de ativar a conta com esse mesmo código.
+    match /academies/{academyId}/pendingStudents/{codeId} {
+      allow read, create, update: if isAdmin(academyId);
+      allow delete: if isAdmin(academyId) ||
+        (signedIn() &&
+          exists(/databases/$(database)/documents/academies/$(academyId)/students/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/academies/$(academyId)/students/$(request.auth.uid)).data.get('activationCodeId', null) == codeId);
+    }
+
     match /academies/{academyId}/teachers/{teacherId} {
       allow read: if isAdmin(academyId) || (isTeacher(academyId) && teacherId == request.auth.uid);
       allow create: if isAdmin(academyId) ||
