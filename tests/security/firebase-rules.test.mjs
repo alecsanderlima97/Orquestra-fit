@@ -168,3 +168,17 @@ test('convite não permite alterar preço, limite ou privilégios', async () => 
   await assertFails(activation('TAMPER', 'invite-user', {}, { accountType: 'developer' }).commit());
   await assertFails(updateDoc(doc(db('student'), 'accessCodes/TAMPER'), { active: false, claimedBy: 'student' }));
 });
+
+test('pré-cadastro aguardando acesso fica restrito à gestão', async () => {
+  const pending = path('pendingStudents/DF-PEND01');
+  await assertSucceeds(setDoc(doc(db('manager'), pending), { name: 'Aluno Novo', plan: 'Mensal' }));
+  await assertSucceeds(getDoc(doc(db('manager'), pending)));
+  await assertFails(getDoc(doc(db('teacher'), pending)));
+  await assertFails(getDoc(doc(db('student'), pending)));
+  await assertFails(getDocs(collection(db('teacher'), path('pendingStudents'))));
+  await assertFails(setDoc(doc(db('teacher'), path('pendingStudents/DF-PEND02')), { name: 'X' }));
+  await assertFails(deleteDoc(doc(db('student'), pending)));
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), path('students/student')), { userId: 'student', teacherId: 'teacher', active: true, approvedRank: 'Bronze', activationCodeId: 'DF-PEND01' }));
+  await assertFails(deleteDoc(doc(db('second'), pending)));
+  await assertSucceeds(deleteDoc(doc(db('student'), pending)));
+});

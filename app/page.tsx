@@ -4881,6 +4881,8 @@ function StudentRankReviewPanel({ student, workouts, executions, canPromote, sav
   </details>;
 }
 
+type PendingStudent = { id: string; name: string; email: string | null; phone: string | null; plan: string | null };
+
 function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = "", initialStudentId = "" }: { onNewStudent?: () => void; onFeedback: (message: string) => void; onNavigate: (module: string, studentId: string) => void; initialSearch?: string; initialStudentId?: string }) {
   const access = useAccess();
   const [students, setStudents] = useState<RegisteredStudent[]>([]);
@@ -4891,6 +4893,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   const [directoryWorkouts, setDirectoryWorkouts] = useState<WorkoutRecord[]>([]);
   const [directoryAttendance, setDirectoryAttendance] = useState<AttendanceRecord[]>([]);
   const [directoryExecutions, setDirectoryExecutions] = useState<WorkoutExecution[]>([]);
+  const [pendingStudents, setPendingStudents] = useState<PendingStudent[]>([]);
+  const [claimedCodes, setClaimedCodes] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState("");
   const [programFilter, setProgramFilter] = useState("Todos");
   const [planFilter, setPlanFilter] = useState("Todos");
@@ -4952,6 +4956,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     }
     const studentsRef = collection(db, "academies", access.academyId, "students");
     const unsubscribeStudents = onSnapshot(studentsRef, (snapshot) => {
+      setClaimedCodes(new Set(snapshot.docs.map((student) => student.data().activationCodeId).filter((value): value is string => typeof value === "string")));
       setStudents(snapshot.docs.map((student) => {
         const data = student.data() as { name?: string; userId?: string | null; authUid?: string | null; email?: string | null; phone?: string | null; cpf?: string | null; birthDate?: string | null; plan?: string; planId?: string | null; planPrice?: number | null; weeklyVisitLimit?: number | null; planInterval?: string | null; initialDueDate?: string | null; nextBillingDate?: string | null; accessBlocked?: boolean; accessOverrideChargeIds?: string[]; joinedAt?: string | null; planStartedAt?: string | null; teacherId?: string | null; anatomyProfile?: "masculino" | "feminino"; approvedRank?: StudentRank; rankApprovedAt?: unknown; rankApprovedBy?: string | null; controlIdUserId?: number | null; controlIdSyncStatus?: string | null; lastAccessAt?: unknown; active?: boolean };
         return { id: student.id, userId: data.userId ?? data.authUid ?? student.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, plan: data.plan ?? "Sem plano", planId: data.planId ?? null, planPrice: data.planPrice ?? null, weeklyVisitLimit: typeof data.weeklyVisitLimit === "number" && Number.isInteger(data.weeklyVisitLimit) ? data.weeklyVisitLimit : null, planInterval: data.planInterval ?? null, initialDueDate: data.initialDueDate ?? null, nextBillingDate: data.nextBillingDate ?? null, accessBlocked: data.accessBlocked === true, accessOverrideChargeIds: Array.isArray(data.accessOverrideChargeIds) ? data.accessOverrideChargeIds : [], joinedAt: data.joinedAt ?? null, planStartedAt: data.planStartedAt ?? null, teacherId: data.teacherId ?? null, anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" : "masculino", approvedRank: normalizeStudentRank(data.approvedRank), rankApprovedAt: data.rankApprovedAt, rankApprovedBy: data.rankApprovedBy ?? null, controlIdUserId: typeof data.controlIdUserId === "number" ? data.controlIdUserId : null, controlIdSyncStatus: data.controlIdSyncStatus ?? null, lastAccessAt: data.lastAccessAt, active: data.active !== false };
@@ -4979,13 +4984,19 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
         return { id: teacher.id, name: data.name ?? "Professor sem nome", email: data.email ?? null, active: data.active !== false };
       }));
     }, (error) => console.error("Não foi possível carregar os professores.", error));
+    const unsubscribePending = onSnapshot(collection(db, "academies", access.academyId, "pendingStudents"), (snapshot) => {
+      setPendingStudents(snapshot.docs.map((item) => {
+        const data = item.data() as { name?: string; email?: string | null; phone?: string | null; plan?: string | null };
+        return { id: item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, plan: data.plan ?? null };
+      }));
+    }, () => setPendingStudents([]));
     const unsubscribePlans = onSnapshot(collection(db, "academies", access.academyId, "plans"), (snapshot) => {
       setPlans(snapshot.docs.map((plan) => {
         const data = plan.data() as { name?: string; price?: number; interval?: string; active?: boolean; registrationFee?: number; weeklyVisitLimit?: number | null };
         return { id: plan.id, name: data.name ?? "Plano sem nome", price: Number(data.price ?? 0), interval: data.interval ?? "Mensal", registrationFee: Number(data.registrationFee ?? 0), weeklyVisitLimit: data.weeklyVisitLimit ?? null, active: data.active !== false };
       }));
     }, (error) => console.error("Não foi possível carregar os planos.", error));
-    return () => { unsubscribeStudents(); unsubscribeMembers(); unsubscribeTeachers(); unsubscribePlans(); unsubscribeCharges(); unsubscribeWorkouts(); unsubscribeAttendance(); unsubscribeExecutions(); };
+    return () => { unsubscribeStudents(); unsubscribeMembers(); unsubscribeTeachers(); unsubscribePending(); unsubscribePlans(); unsubscribeCharges(); unsubscribeWorkouts(); unsubscribeAttendance(); unsubscribeExecutions(); };
   }, [access.academyId, access.role, access.userId]);
 
   const studentProgram = (student: RegisteredStudent) => studentRankProgram[normalizeStudentRank(student.approvedRank)];
@@ -5025,6 +5036,27 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       (billingFilter === "Todos" || payment === billingFilter) &&
       (accessFilter === "Todos" || accessStatus === accessFilter);
   });
+  const waitingStudents = pendingStudents.filter((item) => !claimedCodes.has(item.id) && matchesSearch(search, item.name, item.email, item.phone, item.plan));
+  useEffect(() => {
+    // Limpeza de segurança: se o aluno já ativou e o registro não saiu, a gestão remove.
+    if (!db || access.role !== "admin") return;
+    const firestore = db;
+    pendingStudents.filter((item) => claimedCodes.has(item.id)).forEach((item) => {
+      void deleteDoc(doc(firestore, "academies", access.academyId, "pendingStudents", item.id)).catch(() => undefined);
+    });
+  }, [pendingStudents, claimedCodes, access.academyId, access.role]);
+  async function cancelInvitation(item: PendingStudent) {
+    if (!db || !window.confirm(`Cancelar o convite de ${item.name}? O código deixa de funcionar. Cobranças já lançadas continuam no Financeiro.`)) return;
+    const batch = writeBatch(db);
+    batch.delete(doc(db, "academies", access.academyId, "pendingStudents", item.id));
+    batch.delete(doc(db, "accessCodes", item.id));
+    try {
+      await batch.commit();
+      onFeedback("Convite cancelado.");
+    } catch {
+      onFeedback("Não foi possível cancelar o convite agora.");
+    }
+  }
   const selectedStudent = students.find((student) => student.id === selectedId) ?? null;
   const canAccessStudentMessages = access.role === "admin" || (access.role === "teacher" && selectedStudent?.teacherId === access.userId);
   const selectedStudentRank = normalizeStudentRank(selectedStudent?.approvedRank);
@@ -5310,8 +5342,17 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
               {(programFilter !== "Todos" || planFilter !== "Todos" || billingFilter !== "Todos" || accessFilter !== "Todos" || search) && <button type="button" className="student-filter-clear" onClick={() => { setProgramFilter("Todos"); setPlanFilter("Todos"); setBillingFilter("Todos"); setAccessFilter("Todos"); setSearch(""); }}>Limpar filtros</button>}
             </div>
           </>}
+          {access.role === "admin" && waitingStudents.length > 0 && <section className="pending-students" aria-label="Alunos aguardando acesso">
+            <h4>Aguardando acesso <b>{waitingStudents.length}</b></h4>
+            <ul>{waitingStudents.map((item) => <li key={item.id}>
+              <i>{item.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</i>
+              <span><strong>{item.name}</strong><small>{item.plan || "Sem plano"}{item.phone ? ` · ${item.phone}` : item.email ? ` · ${item.email}` : ""}</small><small>Código <code>{item.id}</code></small></span>
+              <em className="pending-badge">Aguardando acesso</em>
+              <div className="row-actions"><button type="button" className="plan-edit" onClick={() => navigator.clipboard?.writeText(item.id).then(() => onFeedback("Código copiado."))}>Copiar código</button><button type="button" className="plan-delete" onClick={() => void cancelInvitation(item)}>Cancelar convite</button></div>
+            </li>)}</ul>
+          </section>}
           <div className="directory-list">
-            {filteredStudents.length === 0 ? <div className="directory-empty"><Users /><p>{students.length === 0 ? "Nenhum aluno cadastrado ainda." : "Nenhum aluno encontrado."}</p>{students.length === 0 && <><small className="directory-empty-hint">Cadastre o primeiro aluno para montar treinos, cobranças e avaliações.</small>{onNewStudent && <button type="button" className="directory-empty-cta" onClick={onNewStudent}><Plus /> Cadastrar primeiro aluno</button>}</>}</div> : filteredStudents.map((student) => (
+            {filteredStudents.length === 0 ? <div className="directory-empty"><Users /><p>{students.length === 0 ? (waitingStudents.length ? "Nenhum aluno ativou o acesso ainda." : "Nenhum aluno cadastrado ainda.") : "Nenhum aluno encontrado."}</p>{students.length === 0 && !waitingStudents.length && <><small className="directory-empty-hint">Cadastre o primeiro aluno para montar treinos, cobranças e avaliações.</small>{onNewStudent && <button type="button" className="directory-empty-cta" onClick={onNewStudent}><Plus /> Cadastrar primeiro aluno</button>}</>}</div> : filteredStudents.map((student) => (
               <button className={selectedId === student.id ? "directory-row selected" : "directory-row"} key={student.id} onClick={() => { setSelectedId(student.id); scrollToContent(".student-detail-panel", true); }}>
                 <i>{student.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</i><span className="directory-row-main"><strong>{student.name}</strong><small>{student.email || "E-mail ainda não informado"}</small><small>{student.plan || "Sem plano"} · Programa {studentProgram(student)}</small><small>{(() => { const workout = nextWorkoutForStudent(student); return workout ? `Próximo treino: ${displayWorkoutName(workout.name)}${workout.recommendedDay && workout.recommendedDay !== "Flexível" ? ` · ${workout.recommendedDay}` : ""}` : "Próximo treino: nenhum publicado"; })()}</small></span><span className="directory-row-meta"><em className={student.active === false || student.accessBlocked ? "inactive" : ""}>{student.active === false ? "Suspenso" : student.accessBlocked ? "Bloqueado" : "Ativo"}</em>{access.role === "admin" && <><small className={`directory-billing-status ${paymentForStudent(student)}`}>{(() => { const payment = paymentForStudent(student); const next = chargesForStudent(student).filter((charge) => charge.status !== "paid").sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0]; return payment === "none" ? "Sem cobrança" : `${payment === "overdue" ? "Vencida" : payment === "dueSoon" ? "Vence em breve" : payment === "paid" ? "Em dia" : "Pendente"}${next ? ` · ${formatDate(next.dueDate)}` : ""}`; })()}</small><small className="directory-online"><Users size={11} />{visitsForStudent(student)} visitas · {isStudentOnline(student) ? "online" : "offline"}</small></>}</span><ChevronRight />
               </button>
@@ -6137,6 +6178,17 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
           });
         }
         await batch.commit();
+        if (role === "student") {
+          // Separado do lote: se as regras novas ainda não foram publicadas, o cadastro continua funcionando.
+          await setDoc(doc(db, "academies", access.academyId, "pendingStudents", invitationCode), {
+            name: capitalizeName(name.trim()),
+            email: email.trim() || null,
+            phone: phone || null,
+            plan: selectedPlanName,
+            createdBy: access.userId,
+            createdAt: serverTimestamp(),
+          }).catch((pendingError) => console.warn("Pré-cadastro não registrado na lista.", pendingError));
+        }
       } else {
         const id = `local-${role}-${Date.now()}`;
         if (role === "student") {

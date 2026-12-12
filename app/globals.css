@@ -6071,3 +6071,16 @@ button:not(:disabled):active {
 .print-workouts-list small { color: var(--steel-500); font-size: 12px; }
 .print-workouts-list .directory-empty-cta { flex: 0 0 auto; margin-top: 0; }
 .print-workouts-search { margin: 12px; }
+
+/* Alunos pré-cadastrados que ainda não ativaram o acesso */
+.pending-students { margin: 4px 0 14px; padding: 12px; border: 1px dashed var(--bronze-300); border-radius: 14px; background: rgba(194, 154, 66, 0.06); }
+.pending-students h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--steel-300); }
+.pending-students h4 b { min-width: 22px; padding: 2px 7px; border-radius: 999px; background: var(--bronze-300); color: #211a0c; font-size: 12px; text-align: center; }
+.pending-students ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.pending-students li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.03); }
+.pending-students li > i { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: rgba(255, 255, 255, 0.08); font-style: normal; font-weight: 750; font-size: 13px; }
+.pending-students li > span { display: grid; flex: 1 1 180px; gap: 2px; min-width: 0; }
+.pending-students li small { color: var(--steel-500); font-size: 12px; }
+.pending-students code { font-size: 12px; color: var(--steel-300); }
+.pending-badge { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--bronze-300); color: var(--bronze-300); font-size: 11px; font-style: normal; font-weight: 700; }
+.pending-students .row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
