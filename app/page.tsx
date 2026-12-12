@@ -5931,6 +5931,7 @@ function AdminWorkspace({ theme, onThemeChange }: { theme: Theme; onThemeChange:
   const birthdayStudents = registeredStudents.filter((student) => { const parts = student.birthDate?.split("-").map(Number); return parts?.[1] === today.getMonth() + 1 && parts?.[2] === today.getDate(); });
   const money = (value: number) => `R$ ${value.toFixed(2).replace(".", ",")}`;
   return (
+    <>
     <WorkspaceShell profile="Gestão" theme={theme} onThemeChange={onThemeChange} onNewStudent={() => setNewMemberRole("student")}>
       <div className="workspace-content">
         <section className="workspace-intro">
@@ -5978,8 +5979,10 @@ function AdminWorkspace({ theme, onThemeChange }: { theme: Theme; onThemeChange:
           <article className="occupancy"><div><span>OCUPAÇÃO HOJE</span><strong>{todayVisits.size} {todayVisits.size === 1 ? "aluno" : "alunos"}</strong></div><div className="directory-empty"><p>{todayVisits.size > 0 ? "Visitas registradas em treinos concluídos ou aulas com presença." : "A frequência aparecerá aqui quando houver acessos registrados."}</p></div></article>
         </section>
       </div>
-      {newMemberRole && <NewMemberModal role={newMemberRole} onClose={() => setNewMemberRole(null)} onFeedback={feedback} />}
     </WorkspaceShell>
+    {/* Fora do WorkspaceShell: o conteúdo filho só aparece na Visão geral, e o cadastro precisa abrir em qualquer aba. */}
+    {newMemberRole && <NewMemberModal role={newMemberRole} onClose={() => setNewMemberRole(null)} onFeedback={feedback} />}
+    </>
   );
 }
 
