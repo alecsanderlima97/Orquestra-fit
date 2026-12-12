@@ -224,7 +224,7 @@ export function ExerciseAnatomyView({ exercise, onClose }: { exercise: ExerciseA
       chooseView(VIEW_ORDER[(current + (distance < 0 ? 1 : VIEW_ORDER.length - 1)) % VIEW_ORDER.length]);
     }
   };
-  return <div ref={dialog} className="anatomy-screen" role="dialog" aria-modal="true" aria-labelledby="anatomy-title" onKeyDown={(event) => {
+  return <div ref={dialog} className="anatomy-screen" data-own-escape role="dialog" aria-modal="true" aria-labelledby="anatomy-title" onKeyDown={(event) => {
     if (event.key !== "Tab") return;
     const buttons = dialog.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
     if (!buttons?.length) return;
