@@ -1,18 +1,17 @@
 "use client";
 
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
-import { FacebookAuthProvider, GoogleAuthProvider, OAuthProvider, browserLocalPersistence, inMemoryPersistence, signOut, createUserWithEmailAndPassword, getRedirectResult, onAuthStateChanged, sendPasswordResetEmail, setPersistence, signInWithEmailAndPassword, signInWithPopup, signInWithRedirect, updateProfile, User } from "firebase/auth";
+import { FacebookAuthProvider, GoogleAuthProvider, OAuthProvider, browserLocalPersistence, createUserWithEmailAndPassword, getRedirectResult, onAuthStateChanged, sendPasswordResetEmail, setPersistence, signInWithEmailAndPassword, signInWithPopup, signInWithRedirect, updateProfile, User } from "firebase/auth";
 import { Activity, ArrowRight, Dumbbell, Eye, EyeOff, HeartPulse, LockKeyhole, LogIn, Mail, PersonStanding, Trophy, Volume2, VolumeX } from "lucide-react";
 import { loginSoundEnabled, playPlateClang, setLoginSoundEnabled, startLoginMusic, stopLoginMusic } from "@/lib/audio/login-soundtrack";
 import { auth, isFirebaseConfigured } from "@/lib/firebase/client";
 import { AcademyGate } from "./academy-gate";
 import { AccessProvider } from "./access-context";
-import { KioskSession } from "@/components/kiosk/kiosk-session";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
 
-type AuthGateProps = { children: ReactNode; kiosk?: boolean };
+type AuthGateProps = { children: ReactNode };
 
-export function AuthGate({ children, kiosk = false }: AuthGateProps) {
+export function AuthGate({ children }: AuthGateProps) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(isFirebaseConfigured);
   const [redirectError, setRedirectError] = useState<string | null>(null);
@@ -20,14 +19,14 @@ export function AuthGate({ children, kiosk = false }: AuthGateProps) {
   const loginScreenShown = useRef(false);
 
   useEffect(() => {
-    if (kiosk || loading || !isFirebaseConfigured) return;
+    if (loading || !isFirebaseConfigured) return;
     if (!user) { loginScreenShown.current = true; return; }
     if (!loginScreenShown.current) return;
     // Entrou pela tela de login nesta visita: encerra a trilha e toca as anilhas.
     loginScreenShown.current = false;
     stopLoginMusic(0.35);
     playPlateClang();
-  }, [user, kiosk, loading]);
+  }, [user, loading]);
 
   useEffect(() => {
     if (isFirebaseConfigured) return;
@@ -40,25 +39,6 @@ export function AuthGate({ children, kiosk = false }: AuthGateProps) {
     if (!auth) return;
     const firebaseAuth = auth;
     let mounted = true;
-    if (kiosk) {
-      let unsubscribe = () => {};
-      // Never reuse a personal session when this shared terminal is opened.
-      void (async () => {
-        await firebaseAuth.authStateReady();
-        if (!mounted) return;
-        await signOut(firebaseAuth);
-        await setPersistence(firebaseAuth, inMemoryPersistence);
-        if (!mounted) return;
-        unsubscribe = onAuthStateChanged(firebaseAuth, (nextUser) => {
-          if (!mounted) return;
-          setUser(nextUser);
-          setLoading(false);
-        });
-      })().catch(() => {
-        if (mounted) setRedirectError("Não foi possível preparar o acesso temporário. Atualize a página para tentar novamente.");
-      });
-      return () => { mounted = false; unsubscribe(); };
-    }
     let redirectChecked = false;
     void setPersistence(firebaseAuth, browserLocalPersistence);
     const unsubscribe = onAuthStateChanged(firebaseAuth, (nextUser) => {
@@ -91,17 +71,15 @@ export function AuthGate({ children, kiosk = false }: AuthGateProps) {
       mounted = false;
       unsubscribe();
     };
-  }, [kiosk]);
+  }, []);
 
   if (!isFirebaseConfigured) {
-    if (kiosk) return <LoginPanel kiosk unavailable />;
     if (localLoggedOut) return <main className="auth-loading"><div><h1>Sessão encerrada</h1><p>O modo local está pronto para uma nova demonstração.</p><button className="detail-save" onClick={() => setLocalLoggedOut(false)}>Entrar no modo demonstração</button></div></main>;
     return <AccessProvider value={{ user: { uid: "local-demo", displayName: "Gestor", email: "gestor@orquestra.fit" } as User, userId: "local-demo", academyId: "local-academy", role: "admin", accountType: "developer" }}>{children}</AccessProvider>;
   }
   if (loading) return <main className="auth-loading"><OrquestraLoader label={redirectError || "Carregando acesso seguro"} /></main>;
-  if (!user) return <LoginPanel kiosk={kiosk} initialStatus={redirectError} />;
+  if (!user) return <LoginPanel initialStatus={redirectError} />;
 
-  if (kiosk) return <KioskSession key={user.uid}><AcademyGate user={user}>{children}</AcademyGate></KioskSession>;
 
   return <AcademyGate user={user}>{children}</AcademyGate>;
 }
@@ -127,24 +105,23 @@ function authenticationMessage(code?: string, creating = false) {
     : "Não foi possível entrar. Confira seus dados de acesso.";
 }
 
-function LoginPanel({ initialStatus, kiosk = false, unavailable = false }: { initialStatus?: string | null; kiosk?: boolean; unavailable?: boolean }) {
-  const [identifier, setIdentifier] = useState(() => kiosk || typeof window === "undefined" ? "" : window.localStorage.getItem("orquestra_fit_last_email") ?? window.localStorage.getItem("orquestra_fit_last_username") ?? "");
+function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
+  const [identifier, setIdentifier] = useState(() => typeof window === "undefined" ? "" : window.localStorage.getItem("orquestra_fit_last_email") ?? window.localStorage.getItem("orquestra_fit_last_username") ?? "");
   const [password, setPassword] = useState("");
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [status, setStatus] = useState<string | null>(initialStatus ?? null);
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const withSoundtrack = !kiosk && !unavailable;
   const [soundOn, setSoundOn] = useState(() => typeof window === "undefined" ? true : loginSoundEnabled());
 
   useEffect(() => {
-    if (!withSoundtrack || !soundOn) return;
+    if (!soundOn) return;
     // Navegadores só liberam som depois de um gesto: a trilha começa no primeiro toque ou tecla.
     const start = () => startLoginMusic();
     window.addEventListener("pointerdown", start, { once: true });
     window.addEventListener("keydown", start, { once: true });
     return () => { window.removeEventListener("pointerdown", start); window.removeEventListener("keydown", start); };
-  }, [withSoundtrack, soundOn]);
+  }, [soundOn]);
   useEffect(() => () => stopLoginMusic(0.35), []);
 
   function toggleSound() {
@@ -167,7 +144,7 @@ function LoginPanel({ initialStatus, kiosk = false, unavailable = false }: { ini
           setStatus("Use um nome de usuário com 3 a 31 caracteres, sem acentos ou espaços.");
           return;
         }
-        if (!kiosk) window.localStorage.setItem("orquestra_fit_last_username", normalizedUsername);
+        window.localStorage.setItem("orquestra_fit_last_username", normalizedUsername);
         if (mode === "signup") {
           const credential = await createUserWithEmailAndPassword(auth, usernameAuthEmail(normalizedUsername), password);
           await updateProfile(credential.user, { displayName: normalizedUsername });
@@ -175,7 +152,7 @@ function LoginPanel({ initialStatus, kiosk = false, unavailable = false }: { ini
           await signInWithEmailAndPassword(auth, usernameAuthEmail(normalizedUsername), password);
         }
       } else {
-        if (!kiosk) window.localStorage.setItem("orquestra_fit_last_email", identifier.trim());
+        window.localStorage.setItem("orquestra_fit_last_email", identifier.trim());
         if (mode === "signup") await createUserWithEmailAndPassword(auth, identifier.trim(), password);
         else await signInWithEmailAndPassword(auth, identifier.trim(), password);
       }
@@ -297,8 +274,8 @@ function LoginPanel({ initialStatus, kiosk = false, unavailable = false }: { ini
   }
 
   return (
-    <main className={kiosk ? "auth-page kiosk-login" : "auth-page"}>
-      {withSoundtrack && <button type="button" className="auth-sound-toggle" aria-pressed={soundOn} aria-label={soundOn ? "Desligar música" : "Ligar música"} title={soundOn ? "Desligar música" : "Ligar música"} onPointerDown={(event) => event.stopPropagation()} onClick={toggleSound}>{soundOn ? <Volume2 size={18} /> : <VolumeX size={18} />}</button>}
+    <main className="auth-page">
+      {<button type="button" className="auth-sound-toggle" aria-pressed={soundOn} aria-label={soundOn ? "Desligar música" : "Ligar música"} title={soundOn ? "Desligar música" : "Ligar música"} onPointerDown={(event) => event.stopPropagation()} onClick={toggleSound}>{soundOn ? <Volume2 size={18} /> : <VolumeX size={18} />}</button>}
       <div className="auth-shell">
         <aside className="auth-visual" aria-label="Orquestra.cs, tecnologia para o esporte">
           <header className="auth-platform-brand">
@@ -318,22 +295,21 @@ function LoginPanel({ initialStatus, kiosk = false, unavailable = false }: { ini
         </aside>
         <section className="auth-form-side">
           <section className="auth-panel" aria-labelledby="login-title">
-            <h1 id="login-title">{kiosk ? <>Seu treino.<br /><b>Pronto para você.</b></> : mode === "signup" ? "Crie seu acesso" : <>Bem-vindo <b>de volta!</b></>}</h1>
-            <span>{kiosk ? "Entre para consultar sua ficha, imprimir ou salvar em PDF." : mode === "signup" ? "Cadastre seu acesso e valide o código enviado pela academia." : "Acesse sua conta e continue sua evolução."}</span>
-            <form onSubmit={submit} autoComplete={kiosk ? "off" : "on"}>
+            <h1 id="login-title">{mode === "signup" ? "Crie seu acesso" : <>Bem-vindo <b>de volta!</b></>}</h1>
+            <span>{mode === "signup" ? "Cadastre seu acesso e valide o código enviado pela academia." : "Acesse sua conta e continue sua evolução."}</span>
+            <form onSubmit={submit} autoComplete="on">
               <label className="auth-field"><Mail size={20} /><span className="sr-only">E-mail ou usuário</span><input value={identifier} onChange={(event) => setIdentifier(event.target.value)} autoComplete="username" inputMode="email" placeholder="Seu e-mail" aria-label="Seu e-mail ou usuário" required /></label>
               <label className="auth-field"><LockKeyhole size={20} /><span className="sr-only">Senha</span><div className="auth-password-wrap"><input type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={6} placeholder="Sua senha" required /><button className="auth-password-toggle" type="button" onClick={() => setShowPassword((current) => !current)} aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}>{showPassword ? <EyeOff size={20} /> : <Eye size={20} />}</button></div></label>
               {mode === "login" && <button className="auth-forgot" type="button" onClick={resetPassword}>Esqueci minha senha?</button>}
               {status && <p className="auth-status" role="status" aria-live="polite">{status}</p>}
-              {unavailable && <p role="status">O acesso aos treinos precisa da conexão com a academia.</p>}
-              <button type="submit" disabled={submitting || unavailable}><LogIn size={18} /> {submitting ? "Aguarde..." : kiosk ? "Acessar meus treinos" : mode === "signup" ? "Criar acesso" : "Entrar na plataforma"}</button>
+              <button type="submit" disabled={submitting}><LogIn size={18} /> {submitting ? "Aguarde..." : mode === "signup" ? "Criar acesso" : "Entrar na plataforma"}</button>
             </form>
-            {!unavailable && <><div className="auth-divider"><span>ou</span></div><div className="auth-social-logins">
+            <><div className="auth-divider"><span>ou</span></div><div className="auth-social-logins">
               <button className="google-login" type="button" onClick={signInWithGoogle} disabled={submitting}><span>G</span> Continuar com Google</button>
-              {!kiosk && process.env.NEXT_PUBLIC_AUTH_MICROSOFT_ENABLED === "true" && <button className="google-login microsoft-login" type="button" onClick={signInWithMicrosoft} disabled={submitting}><span aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path fill="#f25022" d="M2 2h9v9H2z"/><path fill="#7fba00" d="M13 2h9v9h-9z"/><path fill="#00a4ef" d="M2 13h9v9H2z"/><path fill="#ffb900" d="M13 13h9v9h-9z"/></svg></span> Continuar com Microsoft</button>}
+              {process.env.NEXT_PUBLIC_AUTH_MICROSOFT_ENABLED === "true" && <button className="google-login microsoft-login" type="button" onClick={signInWithMicrosoft} disabled={submitting}><span aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path fill="#f25022" d="M2 2h9v9H2z"/><path fill="#7fba00" d="M13 2h9v9h-9z"/><path fill="#00a4ef" d="M2 13h9v9H2z"/><path fill="#ffb900" d="M13 13h9v9h-9z"/></svg></span> Continuar com Microsoft</button>}
               {process.env.NEXT_PUBLIC_AUTH_FACEBOOK_ENABLED === "true" && <button className="google-login facebook-login" type="button" onClick={signInWithFacebook} disabled={submitting}><span className="facebook-login-mark" aria-hidden="true">f</span> Continuar com Facebook</button>}
-            </div></>}
-            {kiosk ? <p className="kiosk-first-access">Primeiro acesso? Entre com Google ou seu e-mail e senha aqui, ou use o QR code para acessar pelo celular. Se precisar, peça ajuda à recepção.</p> : <div className="auth-first-access"><span>{mode === "signup" ? "Já possui uma conta?" : "Primeiro acesso?"}</span><button type="button" onClick={() => { setMode((current) => current === "login" ? "signup" : "login"); setStatus(null); }}>{mode === "signup" ? "Voltar para o login" : "Ativar minha conta"}<ArrowRight size={18} /></button></div>}
+            </div></>
+            {<div className="auth-first-access"><span>{mode === "signup" ? "Já possui uma conta?" : "Primeiro acesso?"}</span><button type="button" onClick={() => { setMode((current) => current === "login" ? "signup" : "login"); setStatus(null); }}>{mode === "signup" ? "Voltar para o login" : "Ativar minha conta"}<ArrowRight size={18} /></button></div>}
           </section>
         </section>
       </div>
