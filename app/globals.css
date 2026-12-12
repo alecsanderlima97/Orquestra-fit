@@ -968,13 +968,18 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .settings-section-heading h3 { margin: 5px 0 0; color: #f4f1ea; font-family: Georgia, serif; font-size: 21px; font-weight: 500; }
 .settings-section-heading small { color: var(--steel-500); font-size: 11px; }
 .controlid-settings-copy { margin: 0 0 14px; color: var(--steel-400); font-size: 11px; line-height: 1.55; }
+.controlid-settings-helper { margin: -5px 0 14px; color: var(--steel-500); font-size: 10px; line-height: 1.45; }
 .controlid-device-list { display: grid; gap: 8px; margin-bottom: 13px; }
-.controlid-device-list article { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 10px 12px; border: 1px solid #303536; background: #0e1213; }
+.controlid-device-list article, .controlid-last-device { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding: 14px 16px; border: 1px solid #303536; border-radius: 8px; background: #0e1213; }
 .controlid-device-list article > div { display: grid; gap: 4px; min-width: 0; }
-.controlid-device-list strong { color: var(--paper); font-size: 11px; }
-.controlid-device-list small, .controlid-empty { color: var(--steel-500); font-size: 10px; }
+.controlid-last-device > div { display: grid; gap: 5px; min-width: 0; }
+.controlid-device-list strong, .controlid-last-device strong { color: var(--paper); font-size: 13px; }
+.controlid-device-list small, .controlid-last-device small, .controlid-empty { color: var(--steel-500); font-size: 10px; }
 .controlid-device-list small { overflow-wrap: anywhere; }
+.controlid-device-address, .controlid-device-firmware { display: flex; gap: 6px; align-items: baseline; }
+.controlid-device-address span, .controlid-device-firmware span { color: var(--bronze-300); font-size: 9px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
 .controlid-device-status { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; border: 1px solid #40583d; padding: 5px 7px; color: #aacf8a; font-size: 9px; font-weight: 800; }
+.controlid-device-offline-note { flex: 0 0 auto; color: var(--steel-500); font-size: 10px; }
 .controlid-empty { margin: 0 0 13px; }
 .controlid-pairing-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .controlid-pairing-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; margin: 0; }
@@ -986,6 +991,11 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .controlid-pairing-result small { color: var(--steel-500); font-size: 9px; }
 .controlid-settings-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 13px; color: var(--steel-500); font-size: 10px; line-height: 1.45; }
 .controlid-settings-note svg { flex: 0 0 auto; color: var(--bronze-300); }
+
+/* A tela de configurações precisa de largura para não comprimir formulários e integrações. */
+.permissions-panel { width: min(1080px, calc(100vw - 32px)); max-height: min(860px, calc(100vh - 32px)); }
+.permissions-panel .settings-card { padding: 18px; }
+.permissions-panel .settings-section-heading h3 { font-size: 21px; }
 .developer-console-section { overflow: hidden; }
 .developer-console-launch p { margin: 0 0 12px; color: var(--steel-500); font-size: 12px; line-height: 1.5; }
 .developer-console-launch button { width: 100%; }
@@ -3657,6 +3667,8 @@ input, select, textarea { border-radius: 10px; }
 
 /* Refinamento da tela de configurações: cartões mais finos e leitura mais elegante. */
 .permissions-panel {
+  width: min(1080px, calc(100vw - 32px));
+  max-height: min(860px, calc(100vh - 32px));
   padding: 22px;
   background: #101415;
 }
