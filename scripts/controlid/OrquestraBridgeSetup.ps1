@@ -62,12 +62,12 @@ $existing = Invoke-ControlIdJsonPost $DeviceUrl "/load_objects.fcgi" @{
   limit = 1
 } $session
 
-$serverId = 0
-if ($existing.devices -and $existing.devices.Count -gt 0) { $serverId = [int]$existing.devices[0].id }
-if ($serverId -le 0) {
+$serverId = ""
+if ($existing.devices -and $existing.devices.Count -gt 0) { $serverId = [string]$existing.devices[0].id }
+if ([string]::IsNullOrWhiteSpace($serverId)) {
   $created = Invoke-ControlIdJsonPost $DeviceUrl "/create_objects.fcgi" @{ object = "devices"; values = @(@{ name = "Orquestra Fit"; ip = [string]$pairing.onlineEndpoint; public_key = "" }) } $session
   if (-not $created.ids -or $created.ids.Count -lt 1) { throw "A Control iD nao retornou o ID do servidor online." }
-  $serverId = [int]$created.ids[0]
+  $serverId = [string]$created.ids[0]
 }
 
 $configuration = @{
