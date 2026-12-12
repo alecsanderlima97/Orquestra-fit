@@ -9,6 +9,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# A API da Control iD recomenda desativar o Expect: 100-continue em clientes Windows.
+[System.Net.ServicePointManager]::Expect100Continue = $false
+
 function ConvertTo-PlainText([Security.SecureString]$SecureValue) {
   $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($SecureValue)
   try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
@@ -19,7 +22,13 @@ function Invoke-ControlIdJsonPost([string]$BaseUrl, [string]$Path, [hashtable]$P
   $uri = "$($BaseUrl.TrimEnd('/'))/$($Path.TrimStart('/'))"
   if ($Session) { $uri += "?session=$([Uri]::EscapeDataString($Session))" }
   $json = $Payload | ConvertTo-Json -Depth 12 -Compress
-  return Invoke-RestMethod -Method Post -Uri $uri -ContentType "application/json" -Body $json -TimeoutSec 20
+  return Invoke-RestMethod -Method Post -Uri $uri -ContentType "application/json; charset=utf-8" -Body $json -TimeoutSec 20
+}
+
+function New-ControlIdSession([string]$BaseUrl, [string]$Login, [string]$Password) {
+  $response = Invoke-ControlIdJsonPost $BaseUrl "/login.fcgi" @{ login = $Login; password = $Password } ""
+  if ([string]::IsNullOrWhiteSpace($response.session)) { throw "A Control iD recusou o login ou nao retornou uma sessao." }
+  return [string]$response.session
 }
 
 Write-Host "Orquestra Bridge Setup - Control iD Online Pro + Push" -ForegroundColor Cyan
@@ -41,12 +50,10 @@ $pairPayload = @{
   model = $Model
   firmware = $Firmware
 }
-$pairing = Invoke-RestMethod -Method Post -Uri $PairingEndpoint -ContentType "application/json" -Body ($pairPayload | ConvertTo-Json -Depth 8) -TimeoutSec 30
+$pairing = Invoke-RestMethod -Method Post -Uri $PairingEndpoint -ContentType "application/json; charset=utf-8" -Body ($pairPayload | ConvertTo-Json -Depth 8) -TimeoutSec 30
 if (-not $pairing.ok -or [string]::IsNullOrWhiteSpace($pairing.onlineEndpoint)) { throw "O pareamento nao retornou um endpoint online valido." }
 
-$loginResponse = Invoke-ControlIdJsonPost $DeviceUrl "/login.fcgi" @{ login = $login; password = $password } ""
-if ([string]::IsNullOrWhiteSpace($loginResponse.session)) { throw "A Control iD recusou o login." }
-$session = [string]$loginResponse.session
+$session = New-ControlIdSession $DeviceUrl $login $password
 
 $existing = Invoke-ControlIdJsonPost $DeviceUrl "/load_objects.fcgi" @{
   object = "devices"
@@ -63,11 +70,20 @@ if ($serverId -le 0) {
   $serverId = [int]$created.ids[0]
 }
 
-Invoke-ControlIdJsonPost $DeviceUrl "/set_configuration.fcgi" @{
+$configuration = @{
   online_client = @{ server_id = [string]$serverId; extract_template = "0"; max_request_attempts = "3" }
   general = @{ online = "1"; local_identification = "1"; ihm_enterprise_mode = "0" }
   push_server = @{ push_remote_address = [string]$pairing.onlineEndpoint; push_request_timeout = "5000"; push_request_period = "5" }
-} $session | Out-Null
+}
+
+try {
+  Invoke-ControlIdJsonPost $DeviceUrl "/set_configuration.fcgi" $configuration $session | Out-Null
+} catch {
+  if ($_.Exception.Message -notmatch "Invalid session|sessao invalida") { throw }
+  Write-Host "A sessao da catraca expirou; fazendo login novamente e tentando a configuracao outra vez..." -ForegroundColor Yellow
+  $session = New-ControlIdSession $DeviceUrl $login $password
+  Invoke-ControlIdJsonPost $DeviceUrl "/set_configuration.fcgi" $configuration $session | Out-Null
+}
 
 Write-Host "" 
 Write-Host "Conexao online configurada com sucesso." -ForegroundColor Green
