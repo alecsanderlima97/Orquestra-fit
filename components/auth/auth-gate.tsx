@@ -1,8 +1,9 @@
 "use client";
 
-import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { FacebookAuthProvider, GoogleAuthProvider, OAuthProvider, browserLocalPersistence, inMemoryPersistence, signOut, createUserWithEmailAndPassword, getRedirectResult, onAuthStateChanged, sendPasswordResetEmail, setPersistence, signInWithEmailAndPassword, signInWithPopup, signInWithRedirect, updateProfile, User } from "firebase/auth";
-import { Activity, ArrowRight, Dumbbell, Eye, EyeOff, HeartPulse, LockKeyhole, LogIn, Mail, PersonStanding, Trophy } from "lucide-react";
+import { Activity, ArrowRight, Dumbbell, Eye, EyeOff, HeartPulse, LockKeyhole, LogIn, Mail, PersonStanding, Trophy, Volume2, VolumeX } from "lucide-react";
+import { loginSoundEnabled, playPlateClang, setLoginSoundEnabled, startLoginMusic, stopLoginMusic } from "@/lib/audio/login-soundtrack";
 import { auth, isFirebaseConfigured } from "@/lib/firebase/client";
 import { AcademyGate } from "./academy-gate";
 import { AccessProvider } from "./access-context";
@@ -16,6 +17,17 @@ export function AuthGate({ children, kiosk = false }: AuthGateProps) {
   const [loading, setLoading] = useState(isFirebaseConfigured);
   const [redirectError, setRedirectError] = useState<string | null>(null);
   const [localLoggedOut, setLocalLoggedOut] = useState(false);
+  const loginScreenShown = useRef(false);
+
+  useEffect(() => {
+    if (kiosk || loading || !isFirebaseConfigured) return;
+    if (!user) { loginScreenShown.current = true; return; }
+    if (!loginScreenShown.current) return;
+    // Entrou pela tela de login nesta visita: encerra a trilha e toca as anilhas.
+    loginScreenShown.current = false;
+    stopLoginMusic(0.35);
+    playPlateClang();
+  }, [user, kiosk, loading]);
 
   useEffect(() => {
     if (isFirebaseConfigured) return;
@@ -122,6 +134,25 @@ function LoginPanel({ initialStatus, kiosk = false, unavailable = false }: { ini
   const [status, setStatus] = useState<string | null>(initialStatus ?? null);
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const withSoundtrack = !kiosk && !unavailable;
+  const [soundOn, setSoundOn] = useState(() => typeof window === "undefined" ? true : loginSoundEnabled());
+
+  useEffect(() => {
+    if (!withSoundtrack || !soundOn) return;
+    // Navegadores só liberam som depois de um gesto: a trilha começa no primeiro toque ou tecla.
+    const start = () => startLoginMusic();
+    window.addEventListener("pointerdown", start, { once: true });
+    window.addEventListener("keydown", start, { once: true });
+    return () => { window.removeEventListener("pointerdown", start); window.removeEventListener("keydown", start); };
+  }, [withSoundtrack, soundOn]);
+  useEffect(() => () => stopLoginMusic(0.35), []);
+
+  function toggleSound() {
+    const next = !soundOn;
+    setSoundOn(next);
+    setLoginSoundEnabled(next);
+    if (next) startLoginMusic();
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -267,6 +298,7 @@ function LoginPanel({ initialStatus, kiosk = false, unavailable = false }: { ini
 
   return (
     <main className={kiosk ? "auth-page kiosk-login" : "auth-page"}>
+      {withSoundtrack && <button type="button" className="auth-sound-toggle" aria-pressed={soundOn} aria-label={soundOn ? "Desligar música" : "Ligar música"} title={soundOn ? "Desligar música" : "Ligar música"} onPointerDown={(event) => event.stopPropagation()} onClick={toggleSound}>{soundOn ? <Volume2 size={18} /> : <VolumeX size={18} />}</button>}
       <div className="auth-shell">
         <aside className="auth-visual" aria-label="Orquestra.cs, tecnologia para o esporte">
           <header className="auth-platform-brand">

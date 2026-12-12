@@ -6050,3 +6050,8 @@ button:not(:disabled):active {
 .plans-list-panel .finance-account-filters { padding: 12px 16px 0; }
 .plans-list-panel .finance-account-filters:not(:has(label)) { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 .plans-list-panel .finance-account-filters :is(input, select) { width: 100%; min-width: 0; font-size: 13px; }
+
+/* Botão de música da tela de login */
+.auth-sound-toggle { position: fixed; z-index: 30; top: max(14px, env(safe-area-inset-top)); right: 14px; display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid #4a3d2a; border-radius: 14px; background: rgba(14, 16, 18, .82); color: var(--bronze-300); backdrop-filter: blur(8px); cursor: pointer; }
+.auth-sound-toggle[aria-pressed="false"] { color: var(--steel-500); }
+.auth-sound-toggle:focus-visible { outline: 2px solid var(--neon); outline-offset: 3px; }
