@@ -571,6 +571,13 @@ async function queueControlIdStudentSyncForDevices(academyId: string, studentId:
     batch.set(device.ref, { accessSyncStatus: "queued", accessSyncQueuedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   }
   await batch.commit();
+  // O comando só foi colocado na fila neste ponto. O vínculo não pode ser
+  // tratado como confirmado até o gateway devolver o ID criado/atualizado no
+  // equipamento (o retorno é processado nas rotas de resultado acima).
+  await firestore.doc(`academies/${academyId}/students/${studentId}`).set({
+    controlIdSyncStatus: "queued",
+    controlIdSyncQueuedAt: FieldValue.serverTimestamp(),
+  }, { merge: true });
   return { queued: devices.length, registration };
 }
 
