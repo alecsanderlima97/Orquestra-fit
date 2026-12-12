@@ -79,7 +79,7 @@ const MovementDemo = memo(function MovementDemo({ src, name }: { src: string; na
         <span className="workout-demo-copy"><strong><Play size={12} aria-hidden="true" /> Demonstração</strong><small>Toque para ver em tela cheia</small></span>
       </button>
     </figure>
-    {expanded && <div className="workout-demo-full" role="dialog" aria-modal="true" aria-label={`Demonstração de ${name}`} onClick={() => setExpanded(false)}>
+    {expanded && <div className="workout-demo-full" data-own-escape role="dialog" aria-modal="true" aria-label={`Demonstração de ${name}`} onClick={() => setExpanded(false)}>
       <img src={src} alt={`Como executar ${name}`} />
       <button type="button" aria-label="Fechar demonstração" autoFocus onClick={() => setExpanded(false)}><X size={20} /></button>
     </div>}
