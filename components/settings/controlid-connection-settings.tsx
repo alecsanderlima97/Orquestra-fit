@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Download, Link2, RefreshCw, ShieldCheck } from "lucide-react";
 import { httpsCallable } from "firebase/functions";
-import { collection, onSnapshot } from "firebase/firestore";
+import { collection, getDocs, onSnapshot } from "firebase/firestore";
 import { useAccess } from "@/components/auth/access-context";
 import { db, functions } from "@/lib/firebase/client";
 
@@ -89,6 +89,7 @@ export function ControlIdConnectionSettings({ onFeedback }: Props) {
   const [pairingCode, setPairingCode] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const canManage = access.role === "admin";
   const onlineDevices = devices.filter(isControlIdOnline);
   const latestDevice = devices.reduce<Device | null>((latest, device) => !latest || deviceTimestamp(device) >= deviceTimestamp(latest) ? device : latest, null);
@@ -130,14 +131,31 @@ export function ControlIdConnectionSettings({ onFeedback }: Props) {
     onFeedback("Endereço online copiado. Use-o somente no computador de configuração da catraca.");
   };
 
+  const refreshStatus = async () => {
+    if (!db) {
+      onFeedback("O status da catraca só pode ser atualizado com o Firebase conectado.");
+      return;
+    }
+    setRefreshing(true);
+    try {
+      const snapshot = await getDocs(collection(db, "academies", access.academyId, "accessDevices"));
+      setDevices(snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<Device, "id">) })));
+      onFeedback("Status da catraca atualizado. O botão não gera um novo código.");
+    } catch {
+      onFeedback("Não foi possível atualizar o status da catraca agora.");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   if (!canManage) return null;
 
   return <section className="settings-section settings-card controlid-settings-section">
     <div className="settings-section-heading"><div><span>CONTROLE DE ACESSO</span><h3>Conexão com a catraca</h3></div><small>Control iD · pareamento local</small></div>
     <p className="controlid-settings-copy">Gere um código temporário nesta tela e use-o uma vez no computador conectado à mesma rede da catraca. O pareamento entrega também um endereço exclusivo para ativar o modo Online Pro + Push. Depois da configuração inicial, a catraca conversa diretamente com o Orquestra Fit, sem Codex ou processo local permanente.</p>
-    <p className="controlid-settings-helper">O IP abaixo é apenas a identificação do último equipamento configurado. A etiqueta verde só aparece quando a catraca confirma comunicação online recente.</p>
+    <p className="controlid-settings-helper">O IP abaixo é apenas a identificação do último equipamento configurado. A etiqueta verde só aparece quando a catraca confirma comunicação online recente. Se ela já estiver configurada, use “Atualizar status”; gere um novo pareamento apenas se a configuração do aparelho tiver sido substituída.</p>
     {onlineDevices.length > 0 ? <div className="controlid-device-list">{onlineDevices.map((device) => <article key={device.id}><div><strong>{device.model || "Control iD"}</strong><small className="controlid-device-address"><span>IP local</span> {device.deviceUrl || "não informado"}{device.devicePort ? `:${device.devicePort}` : ""}</small><small className="controlid-device-firmware"><span>Firmware</span> {device.firmware || "não informado"}</small>{device.controlIdOnlineEndpoint && <small className="controlid-online-endpoint">Online: {device.controlIdOnlineEndpoint} <button type="button" onClick={() => void copyOnlineEndpoint(device.controlIdOnlineEndpoint!)}>Copiar</button></small>}</div><span className="controlid-device-status"><Check size={13} /> {deviceStatus(device)}</span></article>)}</div> : latestDevice ? <article className="controlid-last-device"><div><strong>{latestDevice.model || "Control iD"}</strong><small className="controlid-device-address"><span>IP local</span> {latestDevice.deviceUrl || "não informado"}{latestDevice.devicePort ? `:${latestDevice.devicePort}` : ""}</small><small className="controlid-device-firmware"><span>Firmware</span> {latestDevice.firmware || "não informado"}</small></div><small className="controlid-device-offline-note">Sem comunicação confirmada agora</small></article> : <p className="controlid-empty">Nenhuma catraca configurada ainda.</p>}
-    <div className="controlid-pairing-actions"><button className="detail-save" type="button" onClick={() => void createPairing()} disabled={loading}><RefreshCw size={15} /> {loading ? "Gerando código…" : "Gerar código de pareamento"}</button>{pairingCode && <button className="detail-secondary" type="button" onClick={() => void copyCode()}><Copy size={15} /> Copiar código</button>}<a className="detail-secondary controlid-bridge-download" href={bridgeDownloadUrl} download="OrquestraBridgeSetup.cmd"><Download size={15} /> Baixar configurador Windows</a></div>
+    <div className="controlid-pairing-actions"><button className="detail-secondary" type="button" onClick={() => void refreshStatus()} disabled={refreshing}><RefreshCw size={15} /> {refreshing ? "Atualizando…" : "Atualizar status"}</button><button className="detail-save" type="button" onClick={() => void createPairing()} disabled={loading}><Link2 size={15} /> {loading ? "Gerando código…" : "Gerar novo pareamento"}</button>{pairingCode && <button className="detail-secondary" type="button" onClick={() => void copyCode()}><Copy size={15} /> Copiar código</button>}<a className="detail-secondary controlid-bridge-download" href={bridgeDownloadUrl} download="OrquestraBridgeSetup.cmd"><Download size={15} /> Baixar configurador Windows</a></div>
     {pairingCode && <div className="controlid-pairing-result"><div><span>CÓDIGO DE USO ÚNICO</span><code>{pairingCode}</code><small>Expira em {new Date(expiresAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. Baixe o configurador Windows, dê duplo clique no arquivo e informe este código; não é necessário instalar Codex nem usar comandos.</small></div><Link2 size={19} /></div>}
     <div className="controlid-settings-note"><ShieldCheck size={16} /><span>O pareamento vincula a academia e o equipamento. O modo Online Pro + Push deve ser ativado uma vez no computador local; depois o Fit poderá autorizar ou bloquear acessos conforme o status financeiro.</span></div>
   </section>;

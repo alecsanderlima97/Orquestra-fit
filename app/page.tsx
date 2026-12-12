@@ -4554,25 +4554,6 @@ function ControlAccessPolicySettings({ onFeedback }: { onFeedback: (message: str
   return <section className="workspace-panel access-policy-panel"><header><div><span>CONTROLE DE ACESSO</span><h3>Regras da catraca por plano</h3><p>A decisão é feita no Orquestra Fit; a catraca apenas executa a liberação.</p></div></header><div className="access-policy-form"><label>Plano<select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}><option value="">Selecione um plano</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.price.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</option>)}</select></label><label>Entradas por dia<small>Saída não consome este limite.</small><input type="number" min={1} max={10} value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value)} /></label><label>Entradas por semana<small>Deixe vazio para não limitar.</small><input type="number" min={1} max={7} value={weeklyLimit} onChange={(event) => setWeeklyLimit(event.target.value)} placeholder="Sem limite" /></label></div><fieldset className="academy-hours-days access-policy-days"><legend>Dias permitidos para entrada</legend><div>{controlAccessWeekdays.map(([value, label]) => <button type="button" key={value} className={allowedWeekdays.includes(value) ? "active" : ""} aria-pressed={allowedWeekdays.includes(value)} onClick={() => setAllowedWeekdays((current) => current.includes(value) ? current.filter((day) => day !== value) : [...current, value])}>{label}</button>)}</div><small>Nenhum dia marcado = qualquer dia em que a academia esteja aberta.</small></fieldset><button type="button" className="detail-save" onClick={() => void savePolicy()} disabled={saving || !selectedPlan}>{saving ? "Salvando..." : "Salvar regra de acesso"}</button></section>;
 }
 
-function ControlIdLinkSummary({ students, academyId, onFeedback }: { students: RegisteredStudent[]; academyId: string; onFeedback: (message: string) => void }) {
-  const [syncingAll, setSyncingAll] = useState(false);
-  const linked = students.filter((student) => Number.isInteger(student.controlIdUserId) && (student.controlIdSyncStatus === "synced" || student.controlIdSyncStatus === "linked"));
-  const pending = students.filter((student) => !student.pendingActivation && (student.controlIdSyncStatus === "queued" || student.controlIdSyncStatus === "pending_confirmation"));
-  const missing = students.filter((student) => !student.pendingActivation && !student.controlIdUserId && student.controlIdSyncStatus !== "queued");
-  async function syncAll() {
-    if (!functions) { onFeedback("O conector seguro da catraca ainda não está configurado."); return; }
-    setSyncingAll(true);
-    try {
-      const result = await httpsCallable<{ academyId: string }, { ok: boolean; students: number; queued: number }>(functions, "queueControlIdAllStudentsSync")({ academyId });
-      onFeedback(`${result.data.students} aluno(s) enviados para sincronização. O status será atualizado quando a catraca confirmar.`);
-    } catch (error) {
-      const code = (error as { code?: string }).code;
-      onFeedback(code === "functions/failed-precondition" ? "Pareie primeiro o computador conectado à catraca." : "Não foi possível sincronizar os alunos agora.");
-    } finally { setSyncingAll(false); }
-  }
-  return <section className="workspace-panel controlid-link-summary"><header><div><span>CONTROLE DE ACESSO</span><h3>Vínculo dos alunos com a catraca</h3><p>{linked.length} vinculados · {pending.length} aguardando confirmação · {missing.length} sem vínculo</p></div><button type="button" className="secondary-action" onClick={() => void syncAll()} disabled={syncingAll || students.length === 0}>{syncingAll ? "Sincronizando..." : "Sincronizar todos"}</button></header><div className="controlid-link-summary-list">{students.length === 0 ? <p>Nenhum aluno cadastrado.</p> : students.map((student) => { const isLinked = Number.isInteger(student.controlIdUserId) && (student.controlIdSyncStatus === "synced" || student.controlIdSyncStatus === "linked"); const isPending = !student.pendingActivation && (student.controlIdSyncStatus === "queued" || student.controlIdSyncStatus === "pending_confirmation"); return <div key={student.id} className="controlid-link-row"><span><strong>{student.name}</strong><small>{student.pendingActivation ? "Convite pendente — ative o acesso antes de sincronizar" : isLinked ? `ID Control iD: ${student.controlIdUserId}` : isPending ? `ID Control iD: ${student.controlIdUserId ?? "aguardando"} · confirmação pendente` : "Ainda não vinculado"}</small></span><em className={student.pendingActivation || !isLinked ? "pending" : "linked"}>{student.pendingActivation ? "Aguardando ativação" : isLinked ? "Vinculado" : isPending ? "Pendente" : "Não vinculado"}</em></div>; })}</div></section>;
-}
-
 function PlansModule({ onFeedback }: { onFeedback: (message: string) => void }) {
   const access = useAccess();
   const [plans, setPlans] = useState<AcademyPlan[]>([]);
@@ -5100,6 +5081,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   const [releasingAccess, setReleasingAccess] = useState(false);
   const [approvingRank, setApprovingRank] = useState(false);
   const [syncingControlId, setSyncingControlId] = useState(false);
+  const [selectedControlIdStudents, setSelectedControlIdStudents] = useState<string[]>([]);
+  const [syncingControlIdSelection, setSyncingControlIdSelection] = useState(false);
   const [presenceNow, setPresenceNow] = useState(() => Date.now());
 
   useEffect(() => setSearch(initialSearch), [initialSearch]);
@@ -5532,6 +5515,41 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     }
   }
 
+  function toggleControlIdStudent(student: RegisteredStudent) {
+    if (student.pendingActivation) return;
+    setSelectedControlIdStudents((current) => current.includes(student.id) ? current.filter((id) => id !== student.id) : [...current, student.id]);
+  }
+
+  async function syncSelectedStudentsWithControlId() {
+    if (!functions) { onFeedback("O conector seguro da catraca ainda não está configurado."); return; }
+    const selected = visibleDirectoryStudents.filter((student) => selectedControlIdStudents.includes(student.id) && !student.pendingActivation);
+    if (selected.length === 0) { onFeedback("Selecione ao menos um aluno ativo para sincronizar."); return; }
+    setSyncingControlIdSelection(true);
+    try {
+      const sync = httpsCallable<{ academyId: string; studentId: string }, { ok: boolean; queued: number; registration: string }>(functions, "queueControlIdStudentSync");
+      const results = await Promise.all(selected.map((student) => sync({ academyId: access.academyId, studentId: student.id })));
+      const queued = results.filter((result) => result.data.queued > 0).length;
+      setSelectedControlIdStudents([]);
+      onFeedback(`${queued} aluno(s) enviados para sincronização. O status será atualizado quando a catraca confirmar.`);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      onFeedback(code === "functions/failed-precondition" ? "Pareie primeiro o computador conectado à catraca." : "Não foi possível sincronizar os alunos selecionados.");
+    } finally { setSyncingControlIdSelection(false); }
+  }
+
+  async function syncAllStudentsWithControlId() {
+    if (!functions) { onFeedback("O conector seguro da catraca ainda não está configurado."); return; }
+    setSyncingControlIdSelection(true);
+    try {
+      const result = await httpsCallable<{ academyId: string }, { ok: boolean; students: number; queued: number }>(functions, "queueControlIdAllStudentsSync")({ academyId: access.academyId });
+      setSelectedControlIdStudents([]);
+      onFeedback(`${result.data.students} aluno(s) enviados para sincronização. O status será atualizado quando a catraca confirmar.`);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      onFeedback(code === "functions/failed-precondition" ? "Pareie primeiro o computador conectado à catraca." : "Não foi possível sincronizar os alunos agora.");
+    } finally { setSyncingControlIdSelection(false); }
+  }
+
   async function syncStudentWithControlId() {
     if (!selectedStudent || access.role !== "admin") return;
     if (!functions) { onFeedback("O conector seguro da catraca ainda não está configurado."); return; }
@@ -5577,10 +5595,9 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
         <div><span>RELACIONAMENTO · GESTÃO</span><h2>Alunos</h2><p>Cadastros, planos e status de acesso da academia.</p></div>
         {onNewStudent && <button onClick={onNewStudent}><Plus /> Novo aluno</button>}
       </section>
-      {access.role === "admin" && <ControlIdLinkSummary students={visibleDirectoryStudents} academyId={access.academyId} onFeedback={onFeedback} />}
       <section className="directory-layout">
         <article className="workspace-panel directory-panel">
-          <header><div><span>CADASTROS DA ACADEMIA</span><h3>{filteredStudents.length} de {visibleDirectoryStudents.length} alunos</h3><p>Alunos ativos e convites aguardando primeiro acesso.</p></div></header>
+          <header><div><span>CADASTROS DA ACADEMIA</span><h3>{filteredStudents.length} de {visibleDirectoryStudents.length} alunos</h3><p>Alunos ativos e convites aguardando primeiro acesso.</p></div>{access.role === "admin" && <div className="directory-controlid-actions"><small>{selectedControlIdStudents.length ? `${selectedControlIdStudents.length} selecionado(s)` : "Selecione alunos para sincronizar"}</small><button type="button" className="secondary-action" onClick={() => void syncSelectedStudentsWithControlId()} disabled={syncingControlIdSelection || selectedControlIdStudents.length === 0}>{syncingControlIdSelection ? "Sincronizando..." : "Sincronizar selecionados"}</button><button type="button" className="detail-secondary" onClick={() => void syncAllStudentsWithControlId()} disabled={syncingControlIdSelection || visibleDirectoryStudents.every((student) => student.pendingActivation)}>{syncingControlIdSelection ? "Aguarde..." : "Sincronizar todos"}</button></div>}</header>
           <div className="workspace-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} type="search" aria-label="Buscar por nome, e-mail, CPF ou telefone" placeholder="Nome, e-mail, CPF ou telefone" /></div>
           {access.role === "admin" && <>
             <div className="student-program-counts" aria-label="Quantidade de alunos por programa">
@@ -5597,8 +5614,9 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
           {access.role === "admin" && waitingStudents.length > 0 && <PendingStudentsPanel items={waitingStudents} academyId={access.academyId} onFeedback={onFeedback} onCancel={(item) => void cancelInvitation(item)} />}
           <div className="directory-list">
             {filteredStudents.length === 0 ? <div className="directory-empty"><Users /><p>{visibleDirectoryStudents.length === 0 ? "Nenhum aluno cadastrado ainda." : "Nenhum aluno encontrado."}</p>{visibleDirectoryStudents.length === 0 && <><small className="directory-empty-hint">Cadastre o primeiro aluno para montar treinos, cobranças e avaliações.</small>{onNewStudent && <button type="button" className="directory-empty-cta" onClick={onNewStudent}><Plus /> Cadastrar primeiro aluno</button>}</>}</div> : filteredStudents.map((student) => (
-              <button className={`${selectedId === student.id ? "directory-row selected" : "directory-row"}${student.pendingActivation ? " directory-row-pending" : ""}`} key={student.id} onClick={() => { if (student.pendingActivation) { onFeedback("Este aluno ainda não ativou o acesso. O cadastro ficará disponível para treinos e catraca após o primeiro acesso."); return; } setSelectedId(student.id); scrollToContent(".student-detail-panel", true); }}>
-                <i>{student.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</i><span className="directory-row-main"><strong>{student.name}</strong><small>{student.email || "E-mail ainda não informado"}</small><small>{student.plan || "Sem plano"} · Programa {studentProgram(student)}</small><small>{student.pendingActivation ? "Convite criado · aguardando primeiro acesso" : (() => { const workout = nextWorkoutForStudent(student); return workout ? `Próximo treino: ${displayWorkoutName(workout.name)}${workout.recommendedDay && workout.recommendedDay !== "Flexível" ? ` · ${workout.recommendedDay}` : ""}` : "Próximo treino: nenhum publicado"; })()}</small></span><span className="directory-row-meta"><em className={student.pendingActivation || student.active === false || student.accessBlocked ? "inactive" : ""}>{student.pendingActivation ? "Convite pendente" : student.active === false ? "Suspenso" : student.accessBlocked ? "Bloqueado" : "Ativo"}</em>{access.role === "admin" && <><small className={`directory-billing-status ${paymentForStudent(student)}`}>{(() => { const payment = paymentForStudent(student); const next = chargesForStudent(student).filter((charge) => charge.status !== "paid").sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0]; return payment === "none" ? "Sem cobrança" : `${payment === "overdue" ? "Vencida" : payment === "dueSoon" ? "Vence em breve" : payment === "paid" ? "Em dia" : "Pendente"}${next ? ` · ${formatDate(next.dueDate)}` : ""}`; })()}</small><small className="directory-online"><Users size={11} />{visitsForStudent(student)} visitas · {student.pendingActivation ? "aguardando acesso" : isStudentOnline(student) ? "online" : "offline"}</small></>}</span><ChevronRight />
+              <button className={`${selectedId === student.id ? "directory-row selected" : "directory-row"}${access.role === "admin" ? " directory-row-admin" : ""}${student.pendingActivation ? " directory-row-pending" : ""}`} key={student.id} onClick={() => { if (student.pendingActivation) { onFeedback("Este aluno ainda não ativou o acesso. O cadastro ficará disponível para treinos e catraca após o primeiro acesso."); return; } setSelectedId(student.id); scrollToContent(".student-detail-panel", true); }}>
+                {access.role === "admin" && <input className="directory-controlid-check" type="checkbox" checked={selectedControlIdStudents.includes(student.id)} disabled={student.pendingActivation} aria-label={`Selecionar ${student.name} para sincronização`} onClick={(event) => event.stopPropagation()} onChange={() => toggleControlIdStudent(student)} />}
+                <i>{student.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</i><span className="directory-row-main"><strong>{student.name}</strong><small>{student.email || "E-mail ainda não informado"}</small><small>{student.plan || "Sem plano"} · Programa {studentProgram(student)}</small><small>{student.pendingActivation ? "Convite criado · aguardando primeiro acesso" : (() => { const workout = nextWorkoutForStudent(student); return workout ? `Próximo treino: ${displayWorkoutName(workout.name)}${workout.recommendedDay && workout.recommendedDay !== "Flexível" ? ` · ${workout.recommendedDay}` : ""}` : "Próximo treino: nenhum publicado"; })()}</small>{access.role === "admin" && <small className="directory-controlid-status">{student.pendingActivation ? "Catraca: aguardando ativação" : Number.isInteger(student.controlIdUserId) && (student.controlIdSyncStatus === "synced" || student.controlIdSyncStatus === "linked") ? `Catraca: vinculada · ID ${student.controlIdUserId}` : student.controlIdSyncStatus === "queued" || student.controlIdSyncStatus === "pending_confirmation" ? "Catraca: aguardando confirmação" : "Catraca: não vinculada"}</small>}</span><span className="directory-row-meta"><em className={student.pendingActivation || student.active === false || student.accessBlocked ? "inactive" : ""}>{student.pendingActivation ? "Convite pendente" : student.active === false ? "Suspenso" : student.accessBlocked ? "Bloqueado" : "Ativo"}</em>{access.role === "admin" && <><small className={`directory-billing-status ${paymentForStudent(student)}`}>{(() => { const payment = paymentForStudent(student); const next = chargesForStudent(student).filter((charge) => charge.status !== "paid").sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0]; return payment === "none" ? "Sem cobrança" : `${payment === "overdue" ? "Vencida" : payment === "dueSoon" ? "Vence em breve" : payment === "paid" ? "Em dia" : "Pendente"}${next ? ` · ${formatDate(next.dueDate)}` : ""}`; })()}</small><small className="directory-online"><Users size={11} />{visitsForStudent(student)} visitas · {student.pendingActivation ? "aguardando acesso" : isStudentOnline(student) ? "online" : "offline"}</small></>}</span><ChevronRight />
               </button>
             ))}
           </div>
