@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  controlIdAccessDate,
+  evaluateControlIdAccess,
+  normalizeAllowedWeekdays,
+} from "../lib/controlid-access-policy.js";
+
+test("normaliza dias permitidos sem duplicidade e fora do intervalo", () => {
+  assert.deepEqual(normalizeAllowedWeekdays([5, 1, 1, 9, -1, "3"]), [1, 5]);
+});
+
+test("calcula a data no fuso da academia e inicia a semana na segunda", () => {
+  const date = controlIdAccessDate(new Date("2026-12-14T12:00:00.000Z"));
+  assert.deepEqual(date, { dateKey: "2026-12-14", weekKey: "2026-12-14", weekday: 1 });
+});
+
+test("permite a primeira entrada do dia dentro dos dias do plano", () => {
+  const date = controlIdAccessDate(new Date("2026-12-14T12:00:00.000Z"));
+  const decision = evaluateControlIdAccess(
+    { active: true, accessBlocked: false, dailyEntryLimit: 1, weeklyVisitLimit: 3, allowedWeekdays: [1, 3, 5] },
+    { dailyCount: 0, weeklyCount: 0 },
+    date,
+  );
+  assert.equal(decision.allowed, true);
+  assert.equal(decision.reason, "allowed");
+});
+
+test("bloqueia repetição no mesmo dia e respeita o limite semanal", () => {
+  const date = controlIdAccessDate(new Date("2026-12-14T12:00:00.000Z"));
+  const daily = evaluateControlIdAccess({ active: true }, { dailyCount: 1, weeklyCount: 1 }, date);
+  assert.equal(daily.reason, "daily_limit_reached");
+  const weekly = evaluateControlIdAccess({ active: true, weeklyVisitLimit: 3 }, { dailyCount: 0, weeklyCount: 3 }, date);
+  assert.equal(weekly.reason, "weekly_limit_reached");
+});
+
+test("bloqueia aluno sem vínculo, inativo e dia não permitido", () => {
+  const date = controlIdAccessDate(new Date("2026-12-15T12:00:00.000Z"));
+  assert.equal(evaluateControlIdAccess(null, { dailyCount: 0, weeklyCount: 0 }, date).reason, "student_not_linked");
+  assert.equal(evaluateControlIdAccess({ active: false }, { dailyCount: 0, weeklyCount: 0 }, date).reason, "student_inactive");
+  assert.equal(evaluateControlIdAccess({ allowedWeekdays: [1] }, { dailyCount: 0, weeklyCount: 0 }, date).reason, "weekday_not_allowed");
+});

@@ -8,6 +8,7 @@ import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { buildFitPortalSnapshot } from "./portal-sync.js";
+import { controlIdAccessDate, evaluateControlIdAccess, normalizeAllowedWeekdays } from "./controlid-access-policy.js";
 
 initializeApp({ storageBucket: "orquestra-fit.firebasestorage.app" });
 
@@ -42,6 +43,8 @@ type CounterSalePayload = {
 type AddAiCreditsPayload = { academyId?: unknown; credits?: unknown; reason?: unknown };
 type ControlIdPairingPayload = { academyId?: unknown; expiresInMinutes?: unknown };
 type ControlIdStudentSyncPayload = { academyId?: unknown; studentId?: unknown };
+type ControlIdStudentLinkPayload = { academyId?: unknown; studentId?: unknown; controlIdUserId?: unknown };
+type PendingStudentInvitesPayload = { academyId?: unknown };
 
 type PortalSyncResponse = {
   ok: boolean;
@@ -520,6 +523,9 @@ type ControlIdStudentData = {
   controlIdUserId?: unknown;
   active?: unknown;
   accessBlocked?: unknown;
+  dailyEntryLimit?: unknown;
+  weeklyVisitLimit?: unknown;
+  allowedWeekdays?: unknown;
 };
 
 function controlIdRegistration(studentId: string, student: ControlIdStudentData) {
@@ -662,19 +668,75 @@ async function claimControlIdOnlineCommand(deviceRef: FirebaseFirestore.Document
   return null;
 }
 
+const controlIdAccessMessages: Record<string, string> = {
+  allowed: "Acesso autorizado.",
+  student_not_linked: "Acesso bloqueado. Vincule este usuário ao cadastro do Orquestra Fit.",
+  student_inactive: "Acesso bloqueado. Cadastro do aluno inativo.",
+  access_blocked: "Acesso bloqueado. Regularize a situação do aluno.",
+  weekday_not_allowed: "Acesso bloqueado. Este não é um dia permitido para o plano.",
+  daily_limit_reached: "Acesso bloqueado. O limite diário de entrada já foi utilizado.",
+  weekly_limit_reached: "Acesso bloqueado. O limite semanal de entradas já foi atingido.",
+};
+
 async function respondToControlIdIdentification(gateway: { academyId: string; gatewayId: string }, body: Record<string, unknown>) {
   const userId = Number(body.user_id);
   const studentSnapshot = Number.isInteger(userId) ? await firestore.collection(`academies/${gateway.academyId}/students`).where("controlIdUserId", "==", userId).limit(1).get() : null;
-  const student = studentSnapshot?.docs[0];
-  const studentData = student?.data() ?? {};
-  const allowed = Boolean(student) && studentData.active !== false && studentData.accessBlocked !== true;
-  const studentName = commandText(studentData.name) || commandText(body.user_name) || "Aluno";
+  const student = studentSnapshot?.docs[0] ?? null;
+  const studentName = commandText(student?.data()?.name) || commandText(body.user_name) || "Aluno";
   const direction = commandText((await gatewayDeviceData(gateway.academyId, gateway.gatewayId)).controlIdTurnstileDirection) === "anticlockwise" ? "anticlockwise" : "clockwise";
   const uuid = commandText(body.uuid);
-  const eventId = `online-${gateway.gatewayId}-${(uuid || `${userId}-${Number(body.time) || Date.now()}`).replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, 120)}`;
-  await firestore.doc(`academies/${gateway.academyId}/accessEvents/${eventId}`).set({ gatewayId: gateway.gatewayId, deviceLogId: eventId, event: allowed ? 7 : 6, userId: Number.isInteger(userId) ? userId : null, studentId: student?.id ?? null, studentName, occurredAt: Number.isFinite(Number(body.time)) ? new Date(Number(body.time) * 1000).toISOString() : new Date().toISOString(), source: "controlid-online", receivedAt: FieldValue.serverTimestamp(), identifierId: Number.isInteger(Number(body.identifier_id)) ? Number(body.identifier_id) : null }, { merge: true });
-  if (student && allowed) await student.ref.set({ lastAccessAt: Number.isFinite(Number(body.time)) ? new Date(Number(body.time) * 1000).toISOString() : FieldValue.serverTimestamp(), lastAccessSource: "controlid-online", lastAccessEvent: "granted" }, { merge: true });
-  return { result: { event: allowed ? 7 : 6, user_id: Number.isInteger(userId) ? userId : null, user_name: studentName, user_image: false, portal_id: 1, actions: allowed ? [{ action: "catra", parameters: `allow=${direction}` }] : [], message: allowed ? "Acesso autorizado." : "Acesso bloqueado. Regularize com a administração." } };
+  const eventId = `online-${gateway.gatewayId}-${(uuid || `${userId}-${Date.now()}`).replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, 120)}`;
+  const now = new Date();
+  const date = controlIdAccessDate(now);
+  const eventRef = firestore.doc(`academies/${gateway.academyId}/accessEvents/${eventId}`);
+  const decision = await firestore.runTransaction(async (transaction) => {
+    const existingEvent = await transaction.get(eventRef);
+    if (existingEvent.exists) {
+      const existing = existingEvent.data() ?? {};
+      const existingReason = commandText(existing.accessReason) || (Number(existing.event) === 7 ? "allowed" : "student_not_linked");
+      return { allowed: Number(existing.event) === 7, reason: existingReason, dailyEntryLimit: Number(existing.dailyEntryLimit ?? 1), weeklyVisitLimit: typeof existing.weeklyVisitLimit === "number" ? existing.weeklyVisitLimit : null, allowedWeekdays: normalizeAllowedWeekdays(existing.allowedWeekdays) };
+    }
+
+    const studentInTransaction = student ? await transaction.get(student.ref) : null;
+    const studentData = studentInTransaction?.exists ? studentInTransaction.data() ?? {} : null;
+    const dailyRef = student ? student.ref.collection("accessDays").doc(date.dateKey) : null;
+    const weeklyRef = student ? student.ref.collection("accessWeeks").doc(date.weekKey) : null;
+    const dailySnapshot = dailyRef ? await transaction.get(dailyRef) : null;
+    const weeklySnapshot = weeklyRef ? await transaction.get(weeklyRef) : null;
+    const dailyCount = Number(dailySnapshot?.data()?.entries ?? 0);
+    const weeklyCount = Number(weeklySnapshot?.data()?.entries ?? 0);
+    const result = evaluateControlIdAccess(studentData, { dailyCount, weeklyCount }, date);
+    const occurredAt = now.toISOString();
+    transaction.set(eventRef, {
+      gatewayId: gateway.gatewayId,
+      deviceLogId: eventId,
+      event: result.allowed ? 7 : 6,
+      accessReason: result.reason,
+      dailyEntryLimit: result.dailyEntryLimit,
+      weeklyVisitLimit: result.weeklyVisitLimit,
+      allowedWeekdays: result.allowedWeekdays,
+      dateKey: date.dateKey,
+      weekKey: date.weekKey,
+      dailyEntryCount: dailyCount,
+      weeklyEntryCount: weeklyCount,
+      userId: Number.isInteger(userId) ? userId : null,
+      studentId: student?.id ?? null,
+      studentName,
+      occurredAt,
+      deviceOccurredAt: Number.isFinite(Number(body.time)) ? new Date(Number(body.time) * 1000).toISOString() : null,
+      source: "controlid-online",
+      receivedAt: FieldValue.serverTimestamp(),
+      identifierId: Number.isInteger(Number(body.identifier_id)) ? Number(body.identifier_id) : null,
+    }, { merge: true });
+    if (result.allowed && student && dailyRef && weeklyRef) {
+      transaction.set(dailyRef, { dateKey: date.dateKey, entries: dailyCount + 1, lastAccessAt: FieldValue.serverTimestamp(), gatewayId: gateway.gatewayId }, { merge: true });
+      transaction.set(weeklyRef, { weekKey: date.weekKey, entries: weeklyCount + 1, lastAccessAt: FieldValue.serverTimestamp(), gatewayId: gateway.gatewayId }, { merge: true });
+      transaction.set(student.ref, { lastAccessAt: FieldValue.serverTimestamp(), lastAccessSource: "controlid-online", lastAccessEvent: "granted", lastAccessDateKey: date.dateKey, lastAccessWeekKey: date.weekKey }, { merge: true });
+    }
+    return result;
+  });
+  const message = controlIdAccessMessages[decision.reason] ?? "Acesso bloqueado. Regularize com a administração.";
+  return { result: { event: decision.allowed ? 7 : 6, user_id: Number.isInteger(userId) ? userId : null, user_name: studentName, user_image: false, portal_id: 1, actions: decision.allowed ? [{ action: "catra", parameters: `allow=${direction}` }] : [], message } };
 }
 
 async function gatewayDeviceData(academyId: string, gatewayId: string) {
@@ -842,6 +904,95 @@ export const queueControlIdStudentSync = onCall({ region }, async (request) => {
   const result = await queueControlIdStudentSyncForDevices(academyId, studentId, studentSnapshot.data() ?? {});
   if (result.queued === 0) throw new HttpsError("failed-precondition", "Pareie primeiro o computador conectado à catraca.");
   return { ok: true, ...result };
+});
+
+/**
+ * Reenvia todos os cadastros já existentes para a catraca pareada. O Fit é
+ * a origem dos dados; o equipamento recebe apenas o nome, a matrícula
+ * interna e o estado ativo. A operação é idempotente no Control iD porque
+ * usa create_or_modify_objects quando o ID numérico já foi associado.
+ */
+export const queueControlIdAllStudentsSync = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para sincronizar os alunos.");
+  const payload = (request.data ?? {}) as ControlIdStudentSyncPayload;
+  const academyId = readString(payload.academyId, "a academia");
+  const membership = await activeMembership(academyId, request.auth.uid);
+  if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode sincronizar alunos com a catraca.");
+  const deviceSnapshot = await firestore.collection(`academies/${academyId}/accessDevices`).where("status", "==", "paired").limit(1).get();
+  if (deviceSnapshot.empty) throw new HttpsError("failed-precondition", "Pareie primeiro o computador conectado à catraca.");
+  const studentsSnapshot = await firestore.collection(`academies/${academyId}/students`).get();
+  const results = await Promise.all(studentsSnapshot.docs.map((student) => queueControlIdStudentSyncForDevices(academyId, student.id, student.data())));
+  return { ok: true, students: studentsSnapshot.size, queued: results.reduce((total, result) => total + result.queued, 0) };
+});
+
+/**
+ * Associa, uma única vez, um usuário que já existia no Control iD ao aluno
+ * do Fit. Não fazemos correspondência automática por nome, pois isso poderia
+ * vincular a pessoa errada em academias com homônimos.
+ */
+export const linkControlIdStudent = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para vincular o aluno.");
+  const payload = (request.data ?? {}) as ControlIdStudentLinkPayload;
+  const academyId = readString(payload.academyId, "a academia");
+  const studentId = readString(payload.studentId, "o aluno");
+  const controlIdUserId = Number(payload.controlIdUserId);
+  if (!Number.isInteger(controlIdUserId) || controlIdUserId < 1 || controlIdUserId > 2_147_483_647) {
+    throw new HttpsError("invalid-argument", "Informe o ID numérico do usuário no Control iD.");
+  }
+  const membership = await activeMembership(academyId, request.auth.uid);
+  if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode vincular usuários da catraca.");
+  const studentRef = firestore.doc(`academies/${academyId}/students/${studentId}`);
+  const [studentSnapshot, existingSnapshot] = await Promise.all([
+    studentRef.get(),
+    firestore.collection(`academies/${academyId}/students`).where("controlIdUserId", "==", controlIdUserId).limit(2).get(),
+  ]);
+  if (!studentSnapshot.exists) throw new HttpsError("not-found", "Aluno não encontrado nesta academia.");
+  if (existingSnapshot.docs.some((item) => item.id !== studentId)) throw new HttpsError("already-exists", "Esse ID do Control iD já está vinculado a outro aluno.");
+  await studentRef.set({ controlIdUserId, controlIdSyncStatus: "linked", controlIdLinkedAt: FieldValue.serverTimestamp(), controlIdLinkedBy: request.auth.uid }, { merge: true });
+  return { ok: true, controlIdUserId };
+});
+
+/**
+ * Convites ainda não ativados também precisam aparecer para a gestão.
+ * Eles não são membros/alunos ativos e, portanto, não entram na coleção
+ * `students` até que o convidado conclua o primeiro acesso.
+ */
+export const listPendingStudentInvites = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para consultar os convites.");
+  const payload = (request.data ?? {}) as PendingStudentInvitesPayload;
+  const academyId = readString(payload.academyId, "a academia");
+  const membership = await activeMembership(academyId, request.auth.uid);
+  if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode consultar convites pendentes.");
+
+  const snapshot = await firestore.collection("accessCodes").where("academyId", "==", academyId).get();
+  const invites = snapshot.docs
+    .filter((item) => item.data().active === true && item.data().role === "student")
+    .map((item) => {
+      const data = item.data();
+      return {
+        id: item.id,
+        name: typeof data.invitedName === "string" ? data.invitedName : "Aluno sem nome",
+        email: typeof data.invitedEmail === "string" ? data.invitedEmail : null,
+        phone: typeof data.phone === "string" ? data.phone : null,
+        cpf: typeof data.cpf === "string" ? data.cpf : null,
+        birthDate: typeof data.birthDate === "string" ? data.birthDate : null,
+        plan: typeof data.plan === "string" ? data.plan : "Sem plano",
+        planId: typeof data.planId === "string" ? data.planId : null,
+        planPrice: typeof data.planPrice === "number" ? data.planPrice : null,
+        weeklyVisitLimit: typeof data.weeklyVisitLimit === "number" ? data.weeklyVisitLimit : null,
+        dailyEntryLimit: typeof data.dailyEntryLimit === "number" ? data.dailyEntryLimit : 1,
+        allowedWeekdays: normalizeAllowedWeekdays(data.allowedWeekdays),
+        planInterval: typeof data.planInterval === "string" ? data.planInterval : null,
+        initialDueDate: typeof data.initialDueDate === "string" ? data.initialDueDate : null,
+        anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" : "masculino",
+        active: true,
+        pendingActivation: true,
+        activationCodeId: item.id,
+        createdAt: data.createdAt ?? null,
+      };
+    });
+
+  return { ok: true, invites };
 });
 
 /** Enfileira atualizações futuras sem carregar dados biométricos para a nuvem. */

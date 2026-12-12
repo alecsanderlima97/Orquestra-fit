@@ -6083,7 +6083,6 @@ button:not(:disabled):active {
 .print-workouts-list small { color: var(--steel-500); font-size: 12px; }
 .print-workouts-list .directory-empty-cta { flex: 0 0 auto; margin-top: 0; }
 .print-workouts-search { margin: 12px; }
-
 /* Alunos pré-cadastrados que ainda não ativaram o acesso */
 .pending-students { margin: 4px 0 14px; padding: 12px; border: 1px dashed var(--bronze-300); border-radius: 14px; background: rgba(194, 154, 66, 0.06); }
 .pending-students h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--steel-300); }
@@ -6119,3 +6118,28 @@ button:not(:disabled):active {
 .pending-form .pending-check { display: flex; align-items: center; gap: 8px; }
 .pending-form-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
 @media (max-width: 560px) { .pending-actions { width: 100%; } .pending-btn { flex: 1 1 auto; justify-content: center; } }
+.access-policy-panel,
+.controlid-link-summary { margin-top: 18px; }
+.access-policy-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.access-policy-form label { display: grid; gap: 6px; color: var(--steel-200, #d9e0e2); font-size: 12px; }
+.access-policy-form label small { color: var(--steel-500, #8ea0a7); font-size: 11px; }
+.access-policy-form input,
+.access-policy-form select { min-height: 40px; border: 1px solid var(--line, #2c3437); background: #111315; color: #f1eee8; padding: 0 10px; }
+.access-policy-days { margin: 16px 0; border: 1px solid var(--line, #2c3437); padding: 12px; }
+.access-policy-days legend { color: var(--bronze-400, #d7ae66); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; padding: 0 5px; }
+.access-policy-days > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.access-policy-days button { border: 1px solid var(--line, #2c3437); background: #111315; color: #b7c1c4; padding: 8px 11px; border-radius: 4px; cursor: pointer; }
+.access-policy-days button.active { border-color: var(--bronze-400, #d7ae66); color: #fff4d8; background: #2a2117; }
+.access-policy-days small { display: block; margin-top: 9px; color: var(--steel-500, #8ea0a7); font-size: 11px; }
+.controlid-link-summary-list { display: grid; gap: 0; margin-top: 8px; }
+.controlid-link-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line, #2c3437); }
+.controlid-link-row span { display: grid; gap: 3px; min-width: 0; }
+.controlid-link-row strong { color: #f1eee8; font-size: 13px; }
+.controlid-link-row small { color: var(--steel-500, #8ea0a7); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.controlid-link-row em { border: 1px solid var(--line, #2c3437); padding: 5px 8px; color: #e6e2db; font-size: 10px; font-style: normal; white-space: nowrap; }
+.controlid-link-row em.linked { border-color: #5d9b79; color: #a8e0bd; }
+.controlid-link-row em.pending { border-color: #9d7841; color: #edc685; }
+@media (max-width: 760px) {
+  .access-policy-form { grid-template-columns: 1fr; }
+  .controlid-link-row { align-items: flex-start; flex-direction: column; }
+}

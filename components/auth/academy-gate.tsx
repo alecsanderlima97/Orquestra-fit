@@ -242,6 +242,8 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         planInterval?: string | null;
         planPrice?: number | null;
         weeklyVisitLimit?: number | null;
+        dailyEntryLimit?: number | null;
+        allowedWeekdays?: number[] | null;
         registrationFee?: number | null;
         initialDueDate?: string | null;
         anatomyProfile?: "masculino" | "feminino";
@@ -292,6 +294,8 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
           planInterval: invitation.planInterval ?? null,
           planPrice: invitation.planPrice ?? null,
           weeklyVisitLimit: typeof invitation.weeklyVisitLimit === "number" && Number.isInteger(invitation.weeklyVisitLimit) ? invitation.weeklyVisitLimit : null,
+          dailyEntryLimit: typeof invitation.dailyEntryLimit === "number" && Number.isInteger(invitation.dailyEntryLimit) ? invitation.dailyEntryLimit : 1,
+          allowedWeekdays: Array.isArray(invitation.allowedWeekdays) ? invitation.allowedWeekdays.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6) : [],
           registrationFee: invitation.registrationFee ?? 0,
           initialDueDate: invitation.initialDueDate ?? null,
           nextBillingDate: invitation.initialDueDate ?? null,

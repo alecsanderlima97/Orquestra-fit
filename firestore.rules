@@ -78,6 +78,17 @@ service cloud.firestore {
         (data.weeklyVisitLimit is int && data.weeklyVisitLimit >= 1 && data.weeklyVisitLimit <= 7);
     }
 
+    function validDailyLimit(data) {
+      return data.get('dailyEntryLimit', 1) is int &&
+        data.dailyEntryLimit >= 1 && data.dailyEntryLimit <= 10;
+    }
+
+    function validAllowedWeekdays(data) {
+      return data.get('allowedWeekdays', []) is list &&
+        data.allowedWeekdays.size() <= 7 &&
+        data.allowedWeekdays.hasOnly([0, 1, 2, 3, 4, 5, 6]);
+    }
+
     function invitedStudentData() {
       let invitation = get(/databases/$(database)/documents/accessCodes/$(request.resource.data.activationCodeId)).data;
       return request.resource.data.get('planId', null) == invitation.get('planId', null) &&
@@ -85,6 +96,8 @@ service cloud.firestore {
         request.resource.data.get('plan', null) == invitation.get('plan', null) &&
         request.resource.data.get('planInterval', null) == invitation.get('planInterval', null) &&
         request.resource.data.get('weeklyVisitLimit', null) == invitation.get('weeklyVisitLimit', null) &&
+        request.resource.data.get('dailyEntryLimit', 1) == invitation.get('dailyEntryLimit', 1) &&
+        request.resource.data.get('allowedWeekdays', []) == invitation.get('allowedWeekdays', []) &&
         request.resource.data.get('registrationFee', 0) == invitation.get('registrationFee', 0) &&
         request.resource.data.get('approvedRank', 'Bronze') == 'Bronze' &&
         request.resource.data.active == true && request.resource.data.accessBlocked == false;
@@ -204,7 +217,7 @@ service cloud.firestore {
 
     match /academies/{academyId}/plans/{planId} {
       allow read: if isAdmin(academyId);
-      allow create, update: if isAdmin(academyId) && validWeeklyLimit(request.resource.data);
+      allow create, update: if isAdmin(academyId) && validWeeklyLimit(request.resource.data) && validDailyLimit(request.resource.data) && validAllowedWeekdays(request.resource.data);
       allow delete: if false;
     }
 
