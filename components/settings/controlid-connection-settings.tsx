@@ -20,20 +20,57 @@ type Device = {
   accessSyncStatus?: string;
   controlIdOnlineEndpoint?: string;
   controlIdPushEnabled?: boolean;
-  lastSeenAt?: string;
+  controlIdOnlineStatus?: string;
+  controlIdOnlineLastSeenAt?: unknown;
+  controlIdOnlineLastPushAt?: unknown;
 };
 
 type Props = { onFeedback: (message: string) => void };
 
 const bridgeDownloadUrl = "/OrquestraBridgeSetup.cmd";
+const CONTROL_ID_ONLINE_WINDOW_MS = 2 * 60 * 1000;
+
+function timestampMillis(value: unknown) {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as { toMillis?: unknown; toDate?: unknown; seconds?: unknown; _seconds?: unknown };
+  if (typeof candidate.toMillis === "function") {
+    const millis = Number(candidate.toMillis());
+    return Number.isFinite(millis) ? millis : null;
+  }
+  if (typeof candidate.toDate === "function") {
+    const date = candidate.toDate();
+    return date instanceof Date ? date.getTime() : null;
+  }
+  const seconds = Number(candidate.seconds ?? candidate._seconds);
+  return Number.isFinite(seconds) ? seconds * 1000 : null;
+}
+
+function isRecent(value: unknown) {
+  const millis = timestampMillis(value);
+  return millis !== null && millis >= Date.now() - CONTROL_ID_ONLINE_WINDOW_MS;
+}
+
+function hasRecentControlIdActivity(device: Device) {
+  const activity = [device.controlIdOnlineLastSeenAt, device.controlIdOnlineLastPushAt]
+    .map(timestampMillis)
+    .filter((value): value is number => value !== null);
+  return activity.length > 0 && Math.max(...activity) >= Date.now() - CONTROL_ID_ONLINE_WINDOW_MS;
+}
+
+function isControlIdOnline(device: Device) {
+  return device.controlIdOnlineStatus === "online" && hasRecentControlIdActivity(device);
+}
 
 function deviceStatus(device: Device) {
-  if (device.status === "paired" && !device.gatewaySecretHash) return "Pareamento antigo · pareie novamente";
-  if (device.controlIdPushEnabled) return "Online + Push ativo";
-  if (device.controlIdOnlineEndpoint) return "Pareada · ativar Online Pro uma vez";
-  if (device.accessSyncStatus === "queued") return "Sincronização pendente";
-  if (device.status === "paired") return "Pareada";
-  return "Preparada";
+  if (!isControlIdOnline(device)) return null;
+  if (device.controlIdPushEnabled && isRecent(device.controlIdOnlineLastPushAt)) return "Online + Push ativo";
+  return "Conectada";
 }
 
 export function ControlIdConnectionSettings({ onFeedback }: Props) {
@@ -86,7 +123,7 @@ export function ControlIdConnectionSettings({ onFeedback }: Props) {
   return <section className="settings-section settings-card controlid-settings-section">
     <div className="settings-section-heading"><div><span>CONTROLE DE ACESSO</span><h3>Conexão com a catraca</h3></div><small>Control iD · pareamento local</small></div>
     <p className="controlid-settings-copy">Gere um código temporário nesta tela e use-o uma vez no computador conectado à mesma rede da catraca. O pareamento entrega também um endereço exclusivo para ativar o modo Online Pro + Push. Depois da configuração inicial, a catraca conversa diretamente com o Orquestra Fit, sem Codex ou processo local permanente.</p>
-    {devices.length > 0 ? <div className="controlid-device-list">{devices.map((device) => <article key={device.id}><div><strong>{device.model || "Control iD"}</strong><small>{device.deviceUrl || "Endereço local não informado"}{device.devicePort ? `:${device.devicePort}` : ""} · firmware {device.firmware || "não informado"}</small>{device.controlIdOnlineEndpoint && <small className="controlid-online-endpoint">Online: {device.controlIdOnlineEndpoint} <button type="button" onClick={() => void copyOnlineEndpoint(device.controlIdOnlineEndpoint!)}>Copiar</button></small>}</div><span className="controlid-device-status"><Check size={13} /> {deviceStatus(device)}</span></article>)}</div> : <p className="controlid-empty">Nenhum computador foi pareado ainda.</p>}
+    {devices.length > 0 ? <div className="controlid-device-list">{devices.map((device) => { const online = isControlIdOnline(device); const status = deviceStatus(device); return <article key={device.id}><div><strong>{device.model || "Control iD"}</strong><small>{device.deviceUrl || "Endereço local não informado"}{device.devicePort ? `:${device.devicePort}` : ""} · firmware {device.firmware || "não informado"}</small>{online && device.controlIdOnlineEndpoint && <small className="controlid-online-endpoint">Online: {device.controlIdOnlineEndpoint} <button type="button" onClick={() => void copyOnlineEndpoint(device.controlIdOnlineEndpoint!)}>Copiar</button></small>}</div>{status && <span className="controlid-device-status"><Check size={13} /> {status}</span>}</article>; })}</div> : <p className="controlid-empty">Nenhum computador foi pareado ainda.</p>}
     <div className="controlid-pairing-actions"><button className="detail-save" type="button" onClick={() => void createPairing()} disabled={loading}><RefreshCw size={15} /> {loading ? "Gerando código…" : "Gerar código de pareamento"}</button>{pairingCode && <button className="detail-secondary" type="button" onClick={() => void copyCode()}><Copy size={15} /> Copiar código</button>}<a className="detail-secondary controlid-bridge-download" href={bridgeDownloadUrl} download="OrquestraBridgeSetup.cmd"><Download size={15} /> Baixar configurador Windows</a></div>
     {pairingCode && <div className="controlid-pairing-result"><div><span>CÓDIGO DE USO ÚNICO</span><code>{pairingCode}</code><small>Expira em {new Date(expiresAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}. Baixe o configurador Windows, dê duplo clique no arquivo e informe este código; não é necessário instalar Codex nem usar comandos.</small></div><Link2 size={19} /></div>}
     <div className="controlid-settings-note"><ShieldCheck size={16} /><span>O pareamento vincula a academia e o equipamento. O modo Online Pro + Push deve ser ativado uma vez no computador local; depois o Fit poderá autorizar ou bloquear acessos conforme o status financeiro.</span></div>
