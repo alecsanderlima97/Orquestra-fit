@@ -2401,6 +2401,7 @@ function WorkoutCompletionSummary({ workoutId, name, summary, onClose }: { worko
   ["Financeiro", WalletCards],
   ["Estoque", Package],
   ["Treinos", Dumbbell],
+  ["Imprimir treino", Printer],
   ["Aulas e reservas", CalendarDays],
   ["Avaliações", BarChart3],
 ] as const;
@@ -2500,7 +2501,7 @@ function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent 
     announceScreen({ role: profile === "Professor" ? "professor" : "gestao", screen: activeModule });
   }, [activeModule, profile]);
   const visibleNav = profile === "Professor"
-    ? workspaceNav.filter(([label]) => ["Visão geral", "Alunos", "Treinos", "Aulas e reservas", "Avaliações"].includes(label))
+    ? workspaceNav.filter(([label]) => ["Visão geral", "Alunos", "Treinos", "Imprimir treino", "Aulas e reservas", "Avaliações"].includes(label))
     : workspaceNav;
   return (
     <section className="workspace-shell" data-access-role={access.role}>
@@ -2524,7 +2525,7 @@ function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent 
             <button className="operator" type="button" onClick={() => setProfileOpen(true)} title="Abrir perfil"><span>{registeredProfile?.photoUrl ? <img src={registeredProfile.photoUrl} alt="" /> : operatorInitials}</span><div><strong>{operatorName}</strong><small>{profile}</small></div></button>
           </div>
         </header>
-        {activeModule === "Visão geral" ? children : activeModule === "Alunos" ? <StudentsModule onNewStudent={onNewStudent} onFeedback={feedback} onNavigate={navigateToModule} initialSearch={focusSearch} initialStudentId={focusStudentId ?? ""} /> : activeModule === "Professores" ? <TeachersModule onFeedback={feedback} /> : activeModule === "Financeiro" ? <FinanceModule onFeedback={feedback} billing={<BillingModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} />} /> : activeModule === "Estoque" ? <StockModule onFeedback={feedback} /> : activeModule === "Treinos" ? <TrainingModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} /> : activeModule === "Aulas e reservas" ? <ClassesModule onFeedback={feedback} /> : activeModule === "Avaliações" ? <AssessmentsModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} /> : <WorkspaceModule title={activeModule} profile={profile} onFeedback={feedback} />}
+        {activeModule === "Visão geral" ? children : activeModule === "Alunos" ? <StudentsModule onNewStudent={onNewStudent} onFeedback={feedback} onNavigate={navigateToModule} initialSearch={focusSearch} initialStudentId={focusStudentId ?? ""} /> : activeModule === "Professores" ? <TeachersModule onFeedback={feedback} /> : activeModule === "Financeiro" ? <FinanceModule onFeedback={feedback} billing={<BillingModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} />} /> : activeModule === "Estoque" ? <StockModule onFeedback={feedback} /> : activeModule === "Treinos" ? <TrainingModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} /> : activeModule === "Imprimir treino" ? <PrintWorkoutsModule /> : activeModule === "Aulas e reservas" ? <ClassesModule onFeedback={feedback} /> : activeModule === "Avaliações" ? <AssessmentsModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} /> : <WorkspaceModule title={activeModule} profile={profile} onFeedback={feedback} />}
         <AcademyFooter />
       </div>
       <WorkspaceMobileNav profile={profile} activeModule={activeModule} onNavigate={navigateToModule} onMore={() => setMobileMenuOpen(true)} />
@@ -3602,6 +3603,63 @@ function GifLibraryImporter({ onFeedback }: { onFeedback: (message: string) => v
   }
   if (access.accountType !== "developer") return null;
   return <section className="workspace-panel gif-library-importer gif-library-importer-footer"><header><div><span>BIBLIOTECA GLOBAL</span><h3>Importação única dos GIFs</h3><p>Ferramenta técnica do desenvolvedor. O pacote fica no Firebase Storage e poderá ser usado por todas as academias. A gestora não precisará repetir esse envio.</p></div></header><div className="gif-library-import-actions"><label className="detail-secondary">Escolher pasta ou arquivos GIF<input type="file" accept="image/gif,.gif" multiple {...({ webkitdirectory: "", directory: "" } as Record<string, string>)} onChange={selectFolder} disabled={running} /></label><button className="detail-save" type="button" onClick={() => void importLibrary()} disabled={running}>{running ? "Importando biblioteca..." : files.length ? "Importar uma vez" : "Selecionar GIFs primeiro"}</button></div>{notice && <small className="gif-library-notice" role="status">{notice}</small>}{files.length > 0 && <small className="panel-helper">{files.length} GIFs selecionados. Os arquivos já enviados serão ignorados.</small>}{progress && <div className="gif-library-progress"><div><strong>{progress.done + progress.skipped} de {progress.total}</strong><span>{progress.status === "running" ? `${progress.failed} falhas · ${progress.current}` : progress.status === "completed" ? `${progress.done} enviados · ${progress.skipped} já existentes · ${progress.failed} falhas` : `interrompido · ${progress.failed} falhas`}</span></div><div className="gif-library-progress-track"><i style={{ width: `${Math.round(((progress.done + progress.skipped) / Math.max(progress.total, 1)) * 100)}%` }} /></div></div>}</section>;
+}
+
+/** Recepção/professor: escolhe o aluno, vê as fichas publicadas dele e imprime na térmica. */
+function PrintWorkoutsModule() {
+  const access = useAccess();
+  const [students, setStudents] = useState<BillingStudent[]>([]);
+  const [workouts, setWorkouts] = useState<WorkoutRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!db) {
+      setStudents(readLocalCollection<BillingStudent>(access.academyId, "students"));
+      setWorkouts(readLocalCollection<WorkoutRecord>(access.academyId, "workouts"));
+      setLoading(false);
+      return;
+    }
+    const unsubscribeStudents = onSnapshot(collection(db, "academies", access.academyId, "students"), (snapshot) => {
+      setStudents(snapshot.docs.map((student) => { const data = student.data() as { name?: string; active?: boolean; userId?: string | null; authUid?: string | null; uid?: string | null }; return { id: student.id, userId: data.userId ?? data.authUid ?? data.uid ?? student.id, name: data.name ?? "Aluno sem nome", active: data.active !== false }; }));
+      setLoading(false);
+    }, () => setLoading(false));
+    const unsubscribeWorkouts = onSnapshot(collection(db, "academies", access.academyId, "workouts"), (snapshot) => {
+      setWorkouts(snapshot.docs.map((workout) => { const data = workout.data() as Omit<WorkoutRecord, "id">; return { id: workout.id, ...data, exerciseIds: data.exerciseIds ?? [], exerciseDetails: data.exerciseDetails ?? [], status: data.status === "draft" ? "draft" : "published" }; }));
+    });
+    return () => { unsubscribeStudents(); unsubscribeWorkouts(); };
+  }, [access.academyId]);
+
+  const visibleStudents = students
+    .filter((student) => student.active && matchesSearch(search, student.name))
+    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  const selected = students.find((student) => student.id === selectedId) ?? null;
+  const studentWorkouts = selected
+    ? workouts.filter((workout) => workout.status !== "draft" && (workout.studentRecordId === selected.id || workout.studentId === selected.id || (selected.userId && (workout.studentId === selected.userId || workout.studentUserId === selected.userId))))
+    : [];
+
+  return <>
+    <section className="workspace-intro"><div><span>RECEPÇÃO · {access.role === "teacher" ? "PROFESSOR" : "GESTÃO"}</span><h2>Imprimir treino</h2><p>Escolha o aluno e imprima a ficha na impressora térmica.</p></div></section>
+    <section className="directory-layout print-workouts-layout">
+      <article className="workspace-panel directory-panel">
+        <header><div><span>ALUNOS ATIVOS</span><h3>{visibleStudents.length} {visibleStudents.length === 1 ? "aluno" : "alunos"}</h3></div></header>
+        <label className="workspace-search print-workouts-search"><Search /><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar pelo nome" aria-label="Buscar aluno pelo nome" autoFocus /></label>
+        <div className="directory-list print-workouts-students">
+          {loading ? <div className="directory-empty"><Users /><p>Carregando alunos…</p></div>
+            : visibleStudents.length === 0 ? <div className="directory-empty"><Users /><p>{students.length ? "Nenhum aluno encontrado." : "Nenhum aluno cadastrado ainda."}</p></div>
+            : visibleStudents.map((student) => <button type="button" key={student.id} className={`print-workouts-student${selectedId === student.id ? " active" : ""}`} aria-pressed={selectedId === student.id} onClick={() => setSelectedId(student.id)}><span aria-hidden="true">{student.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><strong>{student.name}</strong><ChevronRight /></button>)}
+        </div>
+      </article>
+      <aside className="workspace-panel student-detail-panel print-workouts-sheets" aria-live="polite">
+        {!selected ? <div className="directory-empty detail-empty"><Printer /><h3>Selecione um aluno</h3><p>As fichas vinculadas a ele aparecem aqui para imprimir.</p></div> : <>
+          <header><div><span>FICHAS DE</span><h3>{selected.name}</h3></div></header>
+          {studentWorkouts.length === 0 ? <div className="directory-empty"><Dumbbell /><p>Nenhuma ficha publicada para este aluno.</p></div>
+            : <ul className="print-workouts-list">{studentWorkouts.map((workout) => <li key={workout.id}><div><strong>{displayWorkoutName(workout.name)}</strong><small>{(() => { const total = workout.exerciseDetails?.length || workout.exerciseIds.length; return `${total} ${total === 1 ? "exercício" : "exercícios"}`; })()}{workout.level ? ` · ${workout.level}` : ""}</small></div><button type="button" className="directory-empty-cta" onClick={() => printWorkoutSheet(workout)}><Printer /> Imprimir</button></li>)}</ul>}
+        </>}
+      </aside>
+    </section>
+  </>;
 }
 
 function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (message: string) => void; initialStudentId?: string }) {
