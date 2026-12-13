@@ -6160,3 +6160,9 @@ button:not(:disabled):active {
   .access-policy-form { grid-template-columns: 1fr; }
   .controlid-link-row { align-items: flex-start; flex-direction: column; }
 }
+
+/* Opção de boas-vindas no cadastro do aluno */
+.student-form .welcome-toggle { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--bronze-300); border-radius: 12px; background: rgba(194, 154, 66, 0.08); cursor: pointer; }
+.student-form .welcome-toggle input { width: 18px; height: 18px; min-height: 0; margin-top: 2px; accent-color: #c29a42; }
+.student-form .welcome-toggle span { display: grid; gap: 3px; font-weight: 700; }
+.student-form .welcome-toggle small { font-weight: 400; color: var(--steel-500); }

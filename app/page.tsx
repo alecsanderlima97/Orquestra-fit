@@ -162,6 +162,37 @@ function whatsappMessageHref(phone: string | null | undefined, message: string) 
   return `https://wa.me/${destination}?text=${encodeURIComponent(message)}`;
 }
 
+function welcomeStudentMessage({ name, academyName, code, appUrl }: { name: string; academyName: string; code: string; appUrl: string }) {
+  const firstName = name.trim().split(/\s+/)[0] || "";
+  return [
+    `Olá${firstName ? `, ${firstName}` : ""}! Boas-vindas à ${academyName}!`,
+    "",
+    "Parabéns por começar seu ciclo com a gente na nossa inauguração. Estamos muito felizes em ter você conosco e agradecemos pela confiança.",
+    "",
+    "Baixe o aplicativo da academia para acompanhar seus treinos, avaliações e mensalidades na área do aluno:",
+    appUrl,
+    "",
+    "1. Abra o link no celular e toque em “Instalar” ou “Adicionar à tela inicial”.",
+    "2. Toque em “Ativar minha conta” e informe o seu código:",
+    code,
+    "",
+    "Qualquer dúvida, é só responder esta mensagem. Bons treinos!",
+    `Equipe ${academyName}`,
+  ].join("\n");
+}
+
+function useAcademyDisplayName(academyId: string) {
+  const [academyName, setAcademyName] = useState("nossa academia");
+  useEffect(() => {
+    if (!db) { setAcademyName("Dama de Ferro Academia"); return; }
+    getDoc(doc(db, "academies", academyId)).then((snapshot) => {
+      const name = snapshot.data()?.name;
+      if (typeof name === "string" && name.trim()) setAcademyName(name.trim());
+    }).catch(() => undefined);
+  }, [academyId]);
+  return academyName;
+}
+
 type AuditEventInput = {
   academyId: string;
   userId: string;
@@ -4967,6 +4998,7 @@ function PendingStudentsPanel({ items, academyId, onFeedback, onCancel }: { item
   const [form, setForm] = useState({ phone: "", email: "", cpf: "", birthDate: "", address: "", controlIdUserId: "", faceEnrolled: false });
   const [saving, setSaving] = useState(false);
   const origin = typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com";
+  const academyName = useAcademyDisplayName(academyId);
 
   function toggle(item: PendingStudent) {
     if (openId === item.id) { setOpenId(null); return; }
@@ -5007,7 +5039,7 @@ function PendingStudentsPanel({ items, academyId, onFeedback, onCancel }: { item
     <h4>Aguardando acesso <b>{items.length}</b></h4>
     <ul>{items.map((item) => {
       const missing = pendingMissing(item);
-      const whatsapp = whatsappMessageHref(item.phone, `Olá ${item.name.split(/\s+/)[0]}! Seu acesso à academia foi criado. Use o código ${item.id} em ${origin} e toque em “Ativar minha conta” para começar.`);
+      const whatsapp = whatsappMessageHref(item.phone, welcomeStudentMessage({ name: item.name, academyName, code: item.id, appUrl: origin }));
       const open = openId === item.id;
       return <li key={item.id} className={open ? "open" : undefined}>
         <div className="pending-row">
@@ -6394,6 +6426,8 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   const [code, setCode] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sendWelcome, setSendWelcome] = useState(true);
+  const academyName = useAcademyDisplayName(access.academyId);
 
   useEffect(() => {
     if (!db) {
@@ -6513,7 +6547,9 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   }
   const inviteWhatsappHref = phone ? whatsappMessageHref(phone, role === "teacher"
     ? `Olá ${name.trim() || "!"}. Seu acesso de professor à Orquestra Fit foi criado pela academia. Crie seu acesso com o e-mail do convite (${email.trim()}) e uma senha pessoal, ou use Google com o mesmo e-mail. Depois informe o código ${code ?? ""} em ${typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com"}.`
-    : `Olá ${name.trim() || "!"}. Seu acesso à Orquestra Fit foi criado pela academia. Use o código ${code ?? ""} em ${typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com"} e toque em “Ativar minha conta” para começar.`) : "";
+    : sendWelcome
+      ? welcomeStudentMessage({ name, academyName, code: code ?? "", appUrl: typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com" })
+      : `Olá ${name.trim() || "!"}. Seu acesso à Orquestra Fit foi criado pela academia. Use o código ${code ?? ""} em ${typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com"} e toque em “Ativar minha conta” para começar.`) : "";
   return (
     <div className="permissions-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-student-title">
       <section className="student-modal">
@@ -6522,7 +6558,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
           <form className="student-form" onSubmit={submit}>
             <label>Nome completo<input value={name} onChange={(event) => setName(capitalizeName(event.target.value))} autoComplete="name" required /></label>
             <label>E-mail de acesso <small>{role === "teacher" ? "obrigatório — pode ser Gmail, Hotmail/Outlook ou outro endereço" : "opcional — pode ser Gmail, Hotmail/Outlook ou outro endereço"}</small><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="nome@exemplo.com" required={role === "teacher"} /></label>
-            {role === "student" && <><label>Telefone / WhatsApp<input value={phone} onChange={(event) => setPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /></label><label>CPF<input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label><label>Endereço<input value={address} onChange={(event) => setAddress(event.target.value)} autoComplete="street-address" placeholder="Rua, número, bairro e cidade" /></label></>}
+            {role === "student" && <><label>Telefone / WhatsApp<input value={phone} onChange={(event) => setPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /></label>{phone.replace(/\D/g, "").length >= 10 && <label className="welcome-toggle"><input type="checkbox" checked={sendWelcome} onChange={(event) => setSendWelcome(event.target.checked)} /><span>Enviar mensagem de boas-vindas da inauguração<small>Agradece em nome da academia e envia o link do app com o código de acesso.</small></span></label>}<label>CPF<input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label><label>Endereço<input value={address} onChange={(event) => setAddress(event.target.value)} autoComplete="street-address" placeholder="Rua, número, bairro e cidade" /></label></>}
             {role === "teacher" && <><label>Telefone<input value={phone} onChange={(event) => setPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /></label><label>CPF<input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label><label>Data de nascimento<input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} max={todayIso()} /></label><label>CREF<input value={cref} onChange={(event) => setCref(event.target.value.toUpperCase())} placeholder="Ex.: 012345-G/SP" /></label><label>Especialidade<input value={specialty} onChange={(event) => setSpecialty(capitalizeName(event.target.value))} placeholder="Ex.: Musculação" /></label></>}
             {role === "student" && (availablePlans.length > 0 ? <label>Plano da academia<select value={planId} onChange={(event) => setPlanId(event.target.value)} required><option value="">Selecione um plano</option>{availablePlans.map((item) => <option key={item.id} value={item.id}>{item.name} · mensalidade {item.price.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}{(item.registrationFee ?? 0) > 0 ? ` · inscrição ${item.registrationFee!.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}` : ""} · {item.interval}</option>)}</select><small>{selectedPlan && (selectedPlan.registrationFee ?? 0) > 0 ? `Taxa única de inscrição: ${selectedPlan.registrationFee!.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}, lançada para hoje. ` : ""}A primeira mensalidade será lançada para o vencimento escolhido.</small></label> : <label>Plano<select value={plan} onChange={(event) => setPlan(event.target.value)}><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select><small>Nenhum plano com valor foi cadastrado ainda. A cobrança poderá ser criada depois.</small></label>)}
             {role === "student" && selectedPlan && <label>Primeiro vencimento<input type="date" value={firstDueDate} onChange={(event) => setFirstDueDate(event.target.value)} min={todayIso()} required /></label>}
@@ -6532,7 +6568,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             <div className="student-modal-actions"><button type="button" className="modal-secondary" onClick={onClose}>Cancelar</button><button type="submit" disabled={saving}>{saving ? "Salvando..." : "Cadastrar e gerar código"}</button></div>
           </form>
         ) : (
-          <div className="student-invite-result"><span>CADASTRO CRIADO</span><h3>{name}</h3><p>{role === "teacher" ? `Envie este código para ${name}. No primeiro acesso, crie uma conta com ${email.trim()} e senha pessoal, ou use Google com o mesmo e-mail. Depois informe o código do convite.` : "Envie este código para a pessoa. No primeiro acesso, ela pode continuar com Google ou criar acesso com e-mail e senha, sempre usando o e-mail autorizado no convite. Sem um código válido, o acesso não é liberado."}{selectedPlan ? ` Mensalidade de ${selectedPlan.price.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} lançada para ${formatDate(firstDueDate)}${(selectedPlan.registrationFee ?? 0) > 0 ? `; taxa única de inscrição de ${selectedPlan.registrationFee!.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} lançada para hoje` : ""}.` : role === "student" ? " Nenhuma cobrança automática foi lançada porque não há um plano com valor selecionado." : ""}</p><div className="generated-code"><code>{code}</code><button onClick={() => navigator.clipboard?.writeText(code).then(() => onFeedback("Código copiado."))}>Copiar</button></div>{inviteWhatsappHref && <a className="whatsapp-invite-action" href={inviteWhatsappHref} target="_blank" rel="noreferrer"><MessageCircle size={17} /> Enviar código pelo WhatsApp</a>}<button className="student-modal-close" onClick={onClose}>Concluir</button></div>
+          <div className="student-invite-result"><span>CADASTRO CRIADO</span><h3>{name}</h3><p>{role === "teacher" ? `Envie este código para ${name}. No primeiro acesso, crie uma conta com ${email.trim()} e senha pessoal, ou use Google com o mesmo e-mail. Depois informe o código do convite.` : "Envie este código para a pessoa. No primeiro acesso, ela pode continuar com Google ou criar acesso com e-mail e senha, sempre usando o e-mail autorizado no convite. Sem um código válido, o acesso não é liberado."}{selectedPlan ? ` Mensalidade de ${selectedPlan.price.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} lançada para ${formatDate(firstDueDate)}${(selectedPlan.registrationFee ?? 0) > 0 ? `; taxa única de inscrição de ${selectedPlan.registrationFee!.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} lançada para hoje` : ""}.` : role === "student" ? " Nenhuma cobrança automática foi lançada porque não há um plano com valor selecionado." : ""}</p><div className="generated-code"><code>{code}</code><button onClick={() => navigator.clipboard?.writeText(code).then(() => onFeedback("Código copiado."))}>Copiar</button></div>{inviteWhatsappHref && <a className="whatsapp-invite-action" href={inviteWhatsappHref} target="_blank" rel="noreferrer"><MessageCircle size={17} /> {role === "student" && sendWelcome ? "Enviar boas-vindas pelo WhatsApp" : "Enviar código pelo WhatsApp"}</a>}<button className="student-modal-close" onClick={onClose}>Concluir</button></div>
         )}
       </section>
     </div>
