@@ -3,6 +3,7 @@ import {
   SRGBColorSpace, Texture, TextureLoader, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { deformBody, type BodyMeasurements } from "./proportions";
 
 export type AnatomyProfile = "masculino" | "feminino";
 export type AnatomyCameraView = "front" | "side" | "back";
@@ -19,9 +20,10 @@ const VIEW_DIRECTION: Record<AnatomyCameraView, Vector3> = {
 };
 
 const vertexShader = /* glsl */`
+  attribute vec3 aOrig;
   varying vec3 vPos; varying vec3 vNormal; varying vec3 vViewNormal;
   void main() {
-    vPos = position; vNormal = normal; vViewNormal = normalize(normalMatrix * normal);
+    vPos = aOrig; vNormal = normal; vViewNormal = normalize(normalMatrix * normal);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }`;
 
@@ -65,6 +67,8 @@ async function loadMesh(profile: AnatomyProfile) {
   const index = indexBits === 16 ? new Uint16Array(buffer.slice(indexOffset, indexOffset + indexCount * 2)) : new Uint32Array(buffer.slice(indexOffset, indexOffset + indexCount * 4));
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  // Posições originais: a textura continua alinhada mesmo com o corpo deformado pelas medidas.
+  geometry.setAttribute("aOrig", new BufferAttribute(positions.slice(), 3));
   geometry.setIndex(new BufferAttribute(index, 1));
   geometry.computeVertexNormals();
   return geometry;
@@ -100,6 +104,7 @@ export type AnatomyStage = {
   setView: (view: AnatomyCameraView) => void;
   zoomBy: (factor: number) => void;
   reset: () => void;
+  setMeasurements: (measurements: BodyMeasurements) => void;
   dispose: () => void;
 };
 
@@ -164,6 +169,11 @@ export async function createAnatomyStage(container: HTMLElement, options: { prof
       const offset = camera.position.clone().sub(controls.target);
       const distance = Math.min(controls.maxDistance, Math.max(controls.minDistance, offset.length() / factor));
       camera.position.copy(controls.target).add(offset.normalize().multiplyScalar(distance)); controls.update(); needsRender = true; reportZoom();
+    },
+    setMeasurements: (measurements) => {
+      const position = geometry.getAttribute("position") as BufferAttribute; const original = geometry.getAttribute("aOrig") as BufferAttribute;
+      deformBody(original.array as Float32Array, position.array as Float32Array, options.profile, measurements);
+      position.needsUpdate = true; geometry.computeVertexNormals(); geometry.computeBoundingSphere(); needsRender = true;
     },
     reset: () => animateTo(camera.position.clone().sub(controls.target).setY(0.04 * CAMERA_DISTANCE), CAMERA_DISTANCE),
     dispose: () => {
