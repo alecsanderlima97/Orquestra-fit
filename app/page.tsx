@@ -3742,6 +3742,13 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
   const [assistSize, setAssistSize] = useState<AssistantSize>("Padrão");
   const [assistRound, setAssistRound] = useState(0);
   const [lastAssistName, setLastAssistName] = useState("");
+  const [builderStep, setBuilderStep] = useState(0);
+  const builderStepMounted = useRef(false);
+  useEffect(() => {
+    if (!builderStepMounted.current) { builderStepMounted.current = true; return; }
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.querySelector(".workout-wizard")?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+  }, [builderStep]);
 
   useEffect(() => {
     if (!db) {
@@ -4032,6 +4039,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
     if (!workoutName.trim() || workoutName === lastAssistName) setWorkoutName(plan.name);
     setLastAssistName(plan.name);
     setAssistRound((round) => round + 1);
+    setBuilderStep(1);
     onFeedback(`Ficha pronta: ${plan.exerciseIds.length} exercícios, cerca de ${plan.minutes} min. Troque ou ajuste o que quiser.`);
   }
 
@@ -4074,7 +4082,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
       const nextWorkouts = editingWorkoutId ? workouts.map((item) => item.id === editingWorkoutId ? localWorkout : item) : [...workouts, localWorkout];
       setWorkouts(nextWorkouts);
       writeLocalCollection(access.academyId, "workouts", nextWorkouts);
-      setWorkoutName(""); setWorkoutLevel("Fundação"); setStudentId(""); setSelectedExercises([]); setExerciseDetails({}); setEditingWorkoutId(null);
+      setWorkoutName(""); setWorkoutLevel("Fundação"); setStudentId(""); setSelectedExercises([]); setExerciseDetails({}); setEditingWorkoutId(null); setBuilderStep(0);
       onFeedback(editingWorkoutId ? "Treino atualizado no modo local." : "Treino publicado no modo local.");
       return;
     }
@@ -4089,7 +4097,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
         await addDoc(collection(db, "academies", access.academyId, "workouts"), { ...workoutData, createdBy: access.userId, createdAt: serverTimestamp(), publishedAt: serverTimestamp() });
         onFeedback("Treino publicado para o aluno.");
       }
-      setWorkoutName(""); setWorkoutLevel("Fundação"); setStudentId(""); setSelectedExercises([]); setExerciseDetails({}); setEditingWorkoutId(null);
+      setWorkoutName(""); setWorkoutLevel("Fundação"); setStudentId(""); setSelectedExercises([]); setExerciseDetails({}); setEditingWorkoutId(null); setBuilderStep(0);
     } catch { onFeedback("Não foi possível publicar o treino."); }
     finally { setSaving(false); }
   }
@@ -4263,20 +4271,21 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
     setStudentId(template.audience === "Personalizado" ? template.targetStudentId ?? "" : "");
     setSelectedExercises(template.exerciseIds);
     setExerciseDetails(Object.fromEntries(template.exerciseDetails.map((detail) => [detail.exerciseId, { sets: detail.sets, reps: detail.reps, load: detail.load, rest: detail.rest }])));
+    setBuilderStep(1);
     openTrainingCard("details.workout-builder-panel");
-    onFeedback("Modelo carregado. Adapte os dados antes de publicar.");
+    onFeedback("Modelo carregado. Ajuste os exercícios e continue.");
   }
 
   function beginTemplateEdit(template: WorkoutTemplateRecord) {
     setEditingTemplateId(template.id); setEditingWorkoutId(null); setWorkoutName(template.name); setWorkoutLevel(template.level ?? "Fundação"); setTemplateAudience(template.audience ?? "Geral"); setStudentId(template.audience === "Personalizado" ? template.targetStudentId ?? "" : ""); setSelectedExercises(template.exerciseIds);
     setExerciseDetails(Object.fromEntries(template.exerciseDetails.map((detail) => [detail.exerciseId, { sets: detail.sets, reps: detail.reps, load: detail.load, rest: detail.rest }])));
-    openTrainingCard("details.workout-builder-panel"); onFeedback("Modelo carregado para edição.");
+    setBuilderStep(1); openTrainingCard("details.workout-builder-panel"); onFeedback("Modelo carregado para edição.");
   }
 
   function beginWorkoutEdit(workout: WorkoutRecord) {
     setEditingWorkoutId(workout.id); setEditingTemplateId(null); setWorkoutName(workout.name); setWorkoutLevel(workout.level ?? "Fundação"); setTemplateAudience("Personalizado"); setStudentId(workout.studentRecordId ?? workout.studentId); setSelectedExercises(workout.exerciseIds);
     setExerciseDetails(Object.fromEntries((workout.exerciseDetails ?? []).map((detail) => [detail.exerciseId, { sets: detail.sets, reps: detail.reps, load: detail.load, rest: detail.rest }])));
-    openTrainingCard("details.workout-builder-panel"); onFeedback("Treino carregado para edição.");
+    setBuilderStep(1); openTrainingCard("details.workout-builder-panel"); onFeedback("Treino carregado para edição.");
   }
 
   function previewTemplate(template: WorkoutTemplateRecord) {
@@ -4323,24 +4332,32 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
       <details className="workspace-panel training-form-panel workout-builder-panel training-collapsible-card">
         <summary className="training-card-summary"><span><small>1 · MONTAR FICHA</small><strong>Montar treino</strong><em>Escolha os exercícios, salve como modelo ou envie para o aluno.</em></span><ChevronDown /></summary>
         <div className="training-card-content">
-        <form className="student-detail-form" onSubmit={createWorkout}>
-          <section className="workout-assistant" aria-label="Assistente de montagem">
-            <header><Sparkles size={18} /><div><strong>Montar pra mim</strong><small>Escolha 3 coisas e receba a ficha pronta para ajustar.</small></div></header>
-            <fieldset><legend>Objetivo</legend><div className="assist-chips">{assistantGoals.map((goal) => <button key={goal} type="button" aria-pressed={assistGoal === goal} onClick={() => setAssistGoal(goal)}>{goal}</button>)}</div></fieldset>
-            <fieldset><legend>Foco</legend><div className="assist-chips">{assistantFocuses.map((focus) => <button key={focus} type="button" aria-pressed={assistFocus === focus} onClick={() => setAssistFocus(focus)}>{focus}</button>)}</div></fieldset>
-            <fieldset><legend>Duração</legend><div className="assist-chips">{assistantSizes.map((size) => <button key={size.value} type="button" aria-pressed={assistSize === size.value} onClick={() => setAssistSize(size.value)}>{size.value} · ~{size.minutes} min</button>)}</div></fieldset>
-            <button className="detail-save assist-generate" type="button" onClick={generateAssistedWorkout}>{assistRound ? <><Dices size={16} /> Gerar outra opção</> : <><Sparkles size={16} /> Montar treino</>}</button>
-          </section>
-          <div className="workout-builder-fields">
-        <label>Começar com programa-base<select defaultValue="" onChange={(event) => loadTemplate(event.target.value)}><option value="">Novo programa do zero</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.audience ?? "Geral"} · {template.level ?? "Fundação"} · {displayWorkoutCardName(template.name)}</option>)}</select></label>
-            <label>Nível do programa<select value={workoutLevel} onChange={(event) => setWorkoutLevel(event.target.value as WorkoutLevel)}><option>Fundação</option><option>Evolução</option><option>Performance</option><option>Elite</option></select></label>
-            <label>Uso do programa<select value={templateAudience} onChange={(event) => setTemplateAudience(event.target.value as WorkoutTemplateAudience)}><option value="Geral">Geral · vários alunos</option><option value="Personalizado">Personalizado · um aluno</option></select></label>
-            <label>Nome do programa<input value={workoutName} onChange={(event) => setWorkoutName(event.target.value)} placeholder="Ex.: Fundamentos · Corpo inteiro A" required /></label>
-            <label>{templateAudience === "Personalizado" ? "Aluno do programa personalizado" : "Enviar para aluno"} <span className="optional-label">{templateAudience === "Personalizado" ? "obrigatório" : "opcional"}</span><select value={studentId} required={templateAudience === "Personalizado"} onChange={(event) => setStudentId(event.target.value)}><option value="">{templateAudience === "Personalizado" ? "Selecione o aluno" : "Nenhum aluno · apenas salvar"}</option>{students.filter((student) => student.active).map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select></label>
-          </div>
-          <WorkoutComposition exercises={exercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={assistRound} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} />
-          <ExercisePicker exercises={exercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} workoutLevel={workoutLevel} onToggle={toggleExercise} onParameterChange={updateExerciseParameter} onEdit={editExercise} onRemove={(exercise) => void removeExercise(exercise)} onPreview={(exercise) => setExercisePreview({ exercise, detail: exerciseDetails[exercise.id] })} accessRole={access.role} />
-          <div className="training-actions training-actions-final"><button className="detail-secondary" type="button" onClick={saveTemplate} disabled={saving}>{editingTemplateId ? "Atualizar programa-base" : "Salvar programa-base"}</button><button className="detail-save" type="submit" disabled={saving}>{saving ? "Publicando..." : "Enviar para aluno"}</button></div>
+        <form className="student-detail-form workout-wizard" onSubmit={(event) => { if (builderStep < 2) { event.preventDefault(); return; } void createWorkout(event); }}>
+          <ol className="wizard-steps" aria-label="Etapas da montagem">{["Começar", "Exercícios", "Enviar"].map((label, index) => <li key={label} className={index === builderStep ? "current" : index < builderStep ? "done" : ""} aria-current={index === builderStep ? "step" : undefined}><button type="button" disabled={index > builderStep} onClick={() => setBuilderStep(index)}><span>{index < builderStep ? <Check size={12} /> : index + 1}</span>{label}</button></li>)}</ol>
+          {builderStep === 0 && <div className="wizard-panel builder-start">
+            <section className="workout-assistant" aria-label="Assistente de montagem">
+              <header><Sparkles size={18} /><div><strong>Montar pra mim</strong><small>Escolha 3 opções e receba a ficha pronta.</small></div></header>
+              <fieldset><legend>Objetivo</legend><div className="assist-chips">{assistantGoals.map((goal) => <button key={goal} type="button" aria-pressed={assistGoal === goal} onClick={() => setAssistGoal(goal)}>{goal}</button>)}</div></fieldset>
+              <fieldset><legend>Foco</legend><div className="assist-chips">{assistantFocuses.map((focus) => <button key={focus} type="button" aria-pressed={assistFocus === focus} onClick={() => setAssistFocus(focus)}>{focus}</button>)}</div></fieldset>
+              <fieldset><legend>Duração</legend><div className="assist-chips">{assistantSizes.map((size) => <button key={size.value} type="button" aria-pressed={assistSize === size.value} onClick={() => setAssistSize(size.value)}>{size.value} · ~{size.minutes} min</button>)}</div></fieldset>
+              <button className="detail-save assist-generate" type="button" onClick={generateAssistedWorkout}>{assistRound ? <><Dices size={16} /> Gerar outra opção</> : <><Sparkles size={16} /> Montar treino</>}</button>
+            </section>
+            <div className="builder-alternatives">{templates.length > 0 && <label>Usar um modelo pronto<select defaultValue="" onChange={(event) => loadTemplate(event.target.value)}><option value="">Escolha um modelo</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.audience ?? "Geral"} · {template.level ?? "Fundação"} · {displayWorkoutCardName(template.name)}</option>)}</select></label>}<button className="detail-secondary" type="button" onClick={() => setBuilderStep(1)}><Plus size={15} /> {selectedExercises.length ? `Continuar ficha (${selectedExercises.length})` : "Montar do zero"}</button></div>
+          </div>}
+          {builderStep === 1 && <div className="wizard-panel">
+            <WorkoutComposition exercises={exercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={assistRound} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} />
+            <ExercisePicker exercises={exercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} workoutLevel={workoutLevel} onToggle={toggleExercise} onParameterChange={updateExerciseParameter} onEdit={editExercise} onRemove={(exercise) => void removeExercise(exercise)} onPreview={(exercise) => setExercisePreview({ exercise, detail: exerciseDetails[exercise.id] })} accessRole={access.role} />
+            <div className="training-actions builder-nav"><button className="modal-secondary" type="button" onClick={() => setBuilderStep(0)}>Voltar</button><button className="detail-save" type="button" onClick={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício."); return; } setBuilderStep(2); }}>Continuar · {selectedExercises.length} {selectedExercises.length === 1 ? "exercício" : "exercícios"}</button></div>
+          </div>}
+          {builderStep === 2 && <div className="wizard-panel">
+            <div className="workout-builder-fields">
+              <label>Nome do programa<input value={workoutName} onChange={(event) => setWorkoutName(event.target.value)} placeholder="Ex.: Fundamentos · Corpo inteiro A" required /></label>
+              <label>{templateAudience === "Personalizado" ? "Aluno do programa personalizado" : "Enviar para aluno"} <span className="optional-label">{templateAudience === "Personalizado" ? "obrigatório" : "opcional"}</span><select value={studentId} required={templateAudience === "Personalizado"} onChange={(event) => setStudentId(event.target.value)}><option value="">{templateAudience === "Personalizado" ? "Selecione o aluno" : "Nenhum aluno · apenas salvar"}</option>{students.filter((student) => student.active).map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select></label>
+              <label>Nível do programa<select value={workoutLevel} onChange={(event) => setWorkoutLevel(event.target.value as WorkoutLevel)}><option>Fundação</option><option>Evolução</option><option>Performance</option><option>Elite</option></select></label>
+              <label>Uso do programa<select value={templateAudience} onChange={(event) => setTemplateAudience(event.target.value as WorkoutTemplateAudience)}><option value="Geral">Geral · vários alunos</option><option value="Personalizado">Personalizado · um aluno</option></select></label>
+            </div>
+            <div className="training-actions training-actions-final"><button className="modal-secondary" type="button" onClick={() => setBuilderStep(1)}>Voltar</button><button className="detail-secondary" type="button" onClick={saveTemplate} disabled={saving}>{editingTemplateId ? "Atualizar programa-base" : "Salvar programa-base"}</button><button className="detail-save" type="submit" disabled={saving}>{saving ? "Publicando..." : "Enviar para aluno"}</button></div>
+          </div>}
         </form>
         </div>
       </details>

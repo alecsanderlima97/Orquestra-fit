@@ -6228,3 +6228,16 @@ button:not(:disabled):active {
 @media (prefers-reduced-motion: reduce) { .wizard-panel { animation: none; } }
 .wizard-done { display: grid; gap: 12px; }
 .wizard-done .student-modal-close { min-height: 44px; border: 1px solid var(--line); background: transparent; color: var(--paper); }
+
+/* Montagem de treino em etapas */
+.workout-wizard .wizard-steps button { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.workout-wizard .wizard-steps button:disabled { cursor: default; }
+.workout-wizard .wizard-steps button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 3px; }
+.builder-start .workout-assistant { margin-bottom: 0; }
+.builder-alternatives { display: grid; gap: 10px; }
+.builder-alternatives .detail-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; margin: 0; }
+.builder-nav { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; }
+.builder-nav button, .workout-wizard .training-actions-final button { min-height: 46px; margin: 0; }
+.workout-wizard .training-actions-final { display: grid; grid-template-columns: auto 1fr 1fr; gap: 10px; }
+@media (max-width: 640px) { .workout-wizard .training-actions-final { grid-template-columns: 1fr 1fr; } .workout-wizard .training-actions-final .modal-secondary { grid-column: 1 / -1; order: 3; } }
+.workout-wizard .modal-secondary { min-height: 46px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--paper); font-weight: 600; cursor: pointer; }
