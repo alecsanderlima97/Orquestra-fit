@@ -6264,3 +6264,11 @@ button:not(:disabled):active {
 .student-more-options .published-actions-popover { min-width: max-content; }
 .student-more-options .published-actions-popover button { white-space: nowrap; }
 .directory-panel > header .compact-actions .compact-actions-note { justify-self: center; text-align: center; }
+/* Atalhos da Visão geral: grade alinhada, botões compactos. */
+.dashboard-shortcuts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 12px 0 16px; }
+.dashboard-shortcuts button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 6px 10px; border: 1px solid var(--bronze-500); border-radius: 8px; background: linear-gradient(135deg, rgba(191, 133, 65, .18), rgba(24, 20, 17, .9)); color: var(--bronze-300); font-size: 12px; font-weight: 800; cursor: pointer; }
+.dashboard-shortcuts button svg { width: 15px; height: 15px; flex: 0 0 auto; color: var(--neon); }
+.dashboard-shortcuts button:hover { border-color: var(--bronze-300); color: #ffe0ab; }
+.dashboard-shortcuts button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px; }
+@media (max-width: 1100px) { .dashboard-shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .dashboard-shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dashboard-shortcuts button { font-size: 11px; } }
