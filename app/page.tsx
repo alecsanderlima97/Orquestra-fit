@@ -163,7 +163,7 @@ function whatsappMessageHref(phone: string | null | undefined, message: string) 
   return `https://wa.me/${destination}?text=${encodeURIComponent(message)}`;
 }
 
-function welcomeStudentMessage({ name, academyName, code, appUrl }: { name: string; academyName: string; code: string; appUrl: string }) {
+function welcomeStudentMessage({ name, academyName, code, appUrl, email }: { name: string; academyName: string; code: string; appUrl: string; email?: string }) {
   const firstName = name.trim().split(/\s+/)[0] || "";
   return [
     `Olá${firstName ? `, ${firstName}` : ""}! Boas-vindas à ${academyName}!`,
@@ -174,7 +174,7 @@ function welcomeStudentMessage({ name, academyName, code, appUrl }: { name: stri
     appUrl,
     "",
     "1. Abra o link no celular e toque em “Instalar” ou “Adicionar à tela inicial”.",
-    "2. Toque em “Ativar minha conta” e informe o seu código:",
+    email ? `2. Toque em “Ativar minha conta”, entre com o e-mail ${email} e informe o seu código:` : "2. Toque em “Ativar minha conta”, crie um usuário e uma senha (não precisa de e-mail) e informe o seu código:",
     code,
     "",
     "Qualquer dúvida, é só responder esta mensagem. Bons treinos!",
@@ -5095,7 +5095,7 @@ function PendingStudentsPanel({ items, academyId, onFeedback, onCancel }: { item
     <h4>Aguardando acesso <b>{items.length}</b></h4>
     <ul>{items.map((item) => {
       const missing = pendingMissing(item);
-      const whatsapp = whatsappMessageHref(item.phone, welcomeStudentMessage({ name: item.name, academyName, code: item.id, appUrl: origin }));
+      const whatsapp = whatsappMessageHref(item.phone, welcomeStudentMessage({ name: item.name, academyName, code: item.id, appUrl: origin, email: item.email || undefined }));
       const open = openId === item.id;
       return <li key={item.id} className={open ? "open" : undefined}>
         <div className="pending-row">
@@ -5990,12 +5990,14 @@ function PermissionsPanel({ theme, onThemeChange, onClose, onFeedback }: { theme
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [developerConsoleOpen, setDeveloperConsoleOpen] = useState(false);
+  const [memberWizardRole, setMemberWizardRole] = useState<"teacher" | "student" | null>(null);
   const roles = [
     ...(access.accountType === "developer" ? [{ id: "admin", label: "Dono / administrador", tone: "admin", description: "Crie um ambiente isolado e libere a gestão para o dono da academia.", access: "Nova academia" }] : []),
     { id: "teacher", label: "Professor", tone: "teacher", description: "Acompanha alunos vinculados e monta ou publica treinos.", access: "Professor + alunos" },
     { id: "student", label: "Aluno", tone: "student", description: "Acessa apenas seus treinos, evolução, agenda e perfil.", access: "Área do aluno" },
   ];
   function chooseInviteRole(role: "admin" | "teacher" | "student") {
+    if (role !== "admin") { setRoleToAdd(null); setMemberWizardRole(role); return; }
     setRoleToAdd(role);
     setGeneratedCode(null);
     if (role !== "admin") setInviteEmail("");
@@ -6096,6 +6098,7 @@ function PermissionsPanel({ theme, onThemeChange, onClose, onFeedback }: { theme
         <div className="permissions-note"><ShieldCheck size={18} /><span>O acesso é protegido pelo Firebase. Usuários sem vínculo ativo com esta academia não conseguem abrir os dados.</span></div>
       </section>
       {access.accountType === "developer" && developerConsoleOpen && <DeveloperConsolePanel fullScreen onClose={() => setDeveloperConsoleOpen(false)} onFeedback={onFeedback} />}
+      {memberWizardRole && <NewMemberModal role={memberWizardRole} onClose={() => setMemberWizardRole(null)} onFeedback={onFeedback} />}
     </div>
   );
 }
@@ -6483,6 +6486,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sendWelcome, setSendWelcome] = useState(true);
+  const [step, setStep] = useState(0);
   const academyName = useAcademyDisplayName(access.academyId);
 
   useEffect(() => {
@@ -6503,6 +6507,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     if (!name.trim()) {
       setError("Informe o nome completo.");
       return;
@@ -6601,30 +6606,89 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
       setSaving(false);
     }
   }
+  const appUrl = typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com";
+  const firstName = name.trim().split(" ")[0] || "";
+  const accessHint = email.trim()
+    ? `entre com Google ou crie uma senha usando o e-mail ${email.trim()}`
+    : "toque em “Ativar minha conta”, crie um usuário e uma senha (não precisa de e-mail)";
   const inviteWhatsappHref = phone ? whatsappMessageHref(phone, role === "teacher"
-    ? `Olá ${name.trim() || "!"}. Seu acesso de professor à Orquestra Fit foi criado pela academia. Crie seu acesso com o e-mail do convite (${email.trim()}) e uma senha pessoal, ou use Google com o mesmo e-mail. Depois informe o código ${code ?? ""} em ${typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com"}.`
+    ? `Olá, ${firstName}! Seu acesso de professor à ${academyName} foi criado. Abra ${appUrl}, ${accessHint} e informe o código ${code ?? ""}.`
     : sendWelcome
-      ? welcomeStudentMessage({ name, academyName, code: code ?? "", appUrl: typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com" })
-      : `Olá ${name.trim() || "!"}. Seu acesso à Orquestra Fit foi criado pela academia. Use o código ${code ?? ""} em ${typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com"} e toque em “Ativar minha conta” para começar.`) : "";
+      ? welcomeStudentMessage({ name, academyName, code: code ?? "", appUrl, email: email.trim() || undefined })
+      : `Olá, ${firstName}! Seu acesso à ${academyName} foi criado. Abra ${appUrl}, ${accessHint} e informe o código ${code ?? ""}.`) : "";
+  const steps = role === "student" ? ["Quem é", "Plano", "Dados", "Enviar"] : ["Quem é", "Acesso", "Perfil"];
+  const lastStep = steps.length - 1;
+  const phoneReady = phone.replace(/\D/g, "").length >= 10;
+  const money = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+  function stepError(current: number) {
+    if (current === 0 && !name.trim()) return "Informe o nome completo.";
+    if (current === 0 && phone && !phoneReady) return "Confira o número de WhatsApp com DDD.";
+    if (role === "student" && current === 1 && availablePlans.length > 0 && !planId) return "Escolha o plano.";
+    if (role === "student" && current === 2 && !birthDate) return "Informe a data de nascimento.";
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return current >= (role === "student" ? 2 : 1) ? "Confira o e-mail ou deixe em branco." : null;
+    return null;
+  }
+
+  function goNext(event: React.FormEvent<HTMLFormElement>) {
+    if (step < lastStep) {
+      event.preventDefault();
+      const problem = stepError(step);
+      if (problem) { setError(problem); return; }
+      setError(null);
+      setStep(step + 1);
+      return;
+    }
+    const problem = [0, 1, 2].map(stepError).find(Boolean);
+    if (problem) { event.preventDefault(); setError(problem); return; }
+    void submit(event);
+  }
+
   return (
     <div className="permissions-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-student-title">
-      <section className="student-modal">
-        <header><div><span>NOVO CADASTRO</span><h2 id="new-student-title">Cadastrar {role === "student" ? "aluno" : "professor"}</h2><p>Crie o convite para o primeiro acesso.</p></div><button aria-label="Fechar cadastro" onClick={onClose}><X /></button></header>
+      <section className="student-modal member-wizard">
+        <header><div><span>{code ? "PRONTO" : `ETAPA ${step + 1} DE ${steps.length}`}</span><h2 id="new-student-title">{code ? "Cadastro criado" : `Novo ${role === "student" ? "aluno" : "professor"}`}</h2></div><button aria-label="Fechar cadastro" onClick={onClose}><X /></button></header>
+        {!code && <ol className="wizard-steps" aria-label="Etapas do cadastro">{steps.map((label, index) => <li key={label} className={index === step ? "current" : index < step ? "done" : ""} aria-current={index === step ? "step" : undefined}><span>{index < step ? <Check size={12} /> : index + 1}</span>{label}</li>)}</ol>}
         {!code ? (
-          <form className="student-form" onSubmit={submit}>
-            <label>Nome completo<input value={name} onChange={(event) => setName(capitalizeName(event.target.value))} autoComplete="name" required /></label>
-            <label>E-mail de acesso <small>{role === "teacher" ? "obrigatório — pode ser Gmail, Hotmail/Outlook ou outro endereço" : "opcional — pode ser Gmail, Hotmail/Outlook ou outro endereço"}</small><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="nome@exemplo.com" required={role === "teacher"} /></label>
-            {role === "student" && <><label>Telefone / WhatsApp<input value={phone} onChange={(event) => setPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /></label>{phone.replace(/\D/g, "").length >= 10 && <label className="welcome-toggle"><input type="checkbox" checked={sendWelcome} onChange={(event) => setSendWelcome(event.target.checked)} /><span>Enviar mensagem de boas-vindas<small>Agradece em nome da academia e envia o link do app com o código de acesso.</small></span></label>}<label>CPF<input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label><label>Endereço<input value={address} onChange={(event) => setAddress(event.target.value)} autoComplete="street-address" placeholder="Rua, número, bairro e cidade" /></label></>}
-            {role === "teacher" && <><label>Telefone<input value={phone} onChange={(event) => setPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /></label><label>CPF<input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label><label>Data de nascimento<input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} max={todayIso()} /></label><label>CREF<input value={cref} onChange={(event) => setCref(event.target.value.toUpperCase())} placeholder="Ex.: 012345-G/SP" /></label><label>Especialidade<input value={specialty} onChange={(event) => setSpecialty(capitalizeName(event.target.value))} placeholder="Ex.: Musculação" /></label></>}
-            {role === "student" && (availablePlans.length > 0 ? <label>Plano da academia<select value={planId} onChange={(event) => setPlanId(event.target.value)} required><option value="">Selecione um plano</option>{availablePlans.map((item) => <option key={item.id} value={item.id}>{item.name} · mensalidade {item.price.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}{(item.registrationFee ?? 0) > 0 ? ` · inscrição ${item.registrationFee!.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}` : ""} · {item.interval}</option>)}</select><small>{selectedPlan && (selectedPlan.registrationFee ?? 0) > 0 ? `Taxa única de inscrição: ${selectedPlan.registrationFee!.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}, lançada para hoje. ` : ""}A primeira mensalidade será lançada para o vencimento escolhido.</small></label> : <label>Plano<select value={plan} onChange={(event) => setPlan(event.target.value)}><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select><small>Nenhum plano com valor foi cadastrado ainda. A cobrança poderá ser criada depois.</small></label>)}
-            {role === "student" && selectedPlan && <label>Primeiro vencimento<input type="date" value={firstDueDate} onChange={(event) => setFirstDueDate(event.target.value)} min={todayIso()} required /></label>}
-            {role === "student" && <label>Data de nascimento<input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} max={todayIso()} required /><small>Usada para calcular a idade e felicitar o aluno no aniversário.</small></label>}
-            {role === "student" && <label>Perfil anatômico<select value={anatomyProfile} onChange={(event) => setAnatomyProfile(event.target.value === "feminino" ? "feminino" : "masculino")}><option value="masculino">Masculino</option><option value="feminino">Feminino</option></select><small>Define o modelo exibido durante o treino.</small></label>}
-            {error && <p className="auth-status" role="status">{error}</p>}
-            <div className="student-modal-actions"><button type="button" className="modal-secondary" onClick={onClose}>Cancelar</button><button type="submit" disabled={saving}>{saving ? "Salvando..." : "Cadastrar e gerar código"}</button></div>
+          <form className="student-form wizard-form" onSubmit={goNext} onChange={() => { if (error) setError(null); }} noValidate>
+            {step === 0 && <div className="wizard-panel" key="s0">
+              <label>Nome completo<input value={name} onChange={(event) => setName(capitalizeName(event.target.value))} autoComplete="name" autoFocus /></label>
+              <label>WhatsApp<input value={phone} onChange={(event) => setPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /><small>O código de acesso vai por aqui.</small></label>
+            </div>}
+            {role === "student" && step === 1 && <div className="wizard-panel" key="s1">
+              {availablePlans.length > 0 ? <div className="plan-choices" role="radiogroup" aria-label="Plano">{availablePlans.map((item) => <button key={item.id} type="button" role="radio" aria-checked={planId === item.id} className={planId === item.id ? "selected" : ""} onClick={() => setPlanId(item.id)}><strong>{item.name}</strong><span>{money(item.price)} · {item.interval}</span>{(item.registrationFee ?? 0) > 0 && <small>+ inscrição {money(item.registrationFee!)}</small>}</button>)}</div>
+                : <label>Plano<select value={plan} onChange={(event) => setPlan(event.target.value)}><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select><small>Sem planos com valor cadastrados. A cobrança pode ser criada depois.</small></label>}
+              {selectedPlan && <label>Primeiro vencimento<input type="date" value={firstDueDate} onChange={(event) => setFirstDueDate(event.target.value)} min={todayIso()} /></label>}
+            </div>}
+            {role === "student" && step === 2 && <div className="wizard-panel" key="s2">
+              <label>Data de nascimento<input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} max={todayIso()} autoFocus /></label>
+              <fieldset className="wizard-toggle"><legend>Modelo do corpo no treino</legend><div>{(["feminino", "masculino"] as const).map((option) => <button key={option} type="button" aria-pressed={anatomyProfile === option} onClick={() => setAnatomyProfile(option)}>{option === "feminino" ? "Feminino" : "Masculino"}</button>)}</div></fieldset>
+              <details className="wizard-more"><summary>Mais dados (opcional): e-mail, CPF, endereço</summary>
+                <label>E-mail<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="Deixe em branco se não tiver" /></label>
+                <label>CPF<input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label>
+                <label>Endereço<input value={address} onChange={(event) => setAddress(event.target.value)} autoComplete="street-address" placeholder="Rua, número, bairro e cidade" /></label>
+              </details>
+            </div>}
+            {role === "student" && step === 3 && <div className="wizard-panel wizard-review" key="s3">
+              <dl><div><dt>Aluno</dt><dd>{name}</dd></div><div><dt>WhatsApp</dt><dd>{phone || "não informado"}</dd></div><div><dt>Plano</dt><dd>{selectedPlanName}{selectedPlan ? ` · ${money(selectedPlan.price)}` : ""}</dd></div>{selectedPlan && <div><dt>1º vencimento</dt><dd>{formatDate(firstDueDate)}</dd></div>}{selectedPlan && (selectedPlan.registrationFee ?? 0) > 0 && <div><dt>Inscrição</dt><dd>{money(selectedPlan.registrationFee!)} hoje</dd></div>}<div><dt>Acesso</dt><dd>{email.trim() || "usuário e senha (sem e-mail)"}</dd></div></dl>
+              {phoneReady && <label className="welcome-toggle"><input type="checkbox" checked={sendWelcome} onChange={(event) => setSendWelcome(event.target.checked)} /><span>Mensagem de boas-vindas<small>Agradece em nome da academia e envia o link do app com o código.</small></span></label>}
+            </div>}
+            {role === "teacher" && step === 1 && <div className="wizard-panel" key="t1">
+              <label>E-mail <small>opcional</small><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="Deixe em branco se não tiver" autoFocus /><small>{email.trim() ? "O professor entra com este e-mail (Google ou senha)." : "Sem e-mail, ele cria um usuário e uma senha no primeiro acesso."}</small></label>
+            </div>}
+            {role === "teacher" && step === 2 && <div className="wizard-panel" key="t2">
+              <label>Especialidade <small>opcional</small><input value={specialty} onChange={(event) => setSpecialty(capitalizeName(event.target.value))} placeholder="Ex.: Musculação" autoFocus /></label>
+              <label>CREF <small>opcional</small><input value={cref} onChange={(event) => setCref(event.target.value.toUpperCase())} placeholder="Ex.: 012345-G/SP" /></label>
+              <details className="wizard-more"><summary>Mais dados (opcional): CPF, nascimento</summary>
+                <label>CPF<input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label>
+                <label>Data de nascimento<input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} max={todayIso()} /></label>
+              </details>
+            </div>}
+            {error && <p className="auth-status" role="alert">{error}</p>}
+            <div className="student-modal-actions">{step > 0 ? <button type="button" className="modal-secondary" onClick={() => { setError(null); setStep(step - 1); }}>Voltar</button> : <button type="button" className="modal-secondary" onClick={onClose}>Cancelar</button>}<button type="submit" disabled={saving}>{step < lastStep ? "Continuar" : saving ? "Salvando..." : "Cadastrar e gerar código"}</button></div>
           </form>
         ) : (
-          <div className="student-invite-result"><span>CADASTRO CRIADO</span><h3>{name}</h3><p>{role === "teacher" ? `Envie este código para ${name}. No primeiro acesso, crie uma conta com ${email.trim()} e senha pessoal, ou use Google com o mesmo e-mail. Depois informe o código do convite.` : "Envie este código para a pessoa. No primeiro acesso, ela pode continuar com Google ou criar acesso com e-mail e senha, sempre usando o e-mail autorizado no convite. Sem um código válido, o acesso não é liberado."}{selectedPlan ? ` Mensalidade de ${selectedPlan.price.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} lançada para ${formatDate(firstDueDate)}${(selectedPlan.registrationFee ?? 0) > 0 ? `; taxa única de inscrição de ${selectedPlan.registrationFee!.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} lançada para hoje` : ""}.` : role === "student" ? " Nenhuma cobrança automática foi lançada porque não há um plano com valor selecionado." : ""}</p><div className="generated-code"><code>{code}</code><button onClick={() => navigator.clipboard?.writeText(code).then(() => onFeedback("Código copiado."))}>Copiar</button></div>{inviteWhatsappHref && <a className="whatsapp-invite-action" href={inviteWhatsappHref} target="_blank" rel="noreferrer"><MessageCircle size={17} /> {role === "student" && sendWelcome ? "Enviar boas-vindas pelo WhatsApp" : "Enviar código pelo WhatsApp"}</a>}<button className="student-modal-close" onClick={onClose}>Concluir</button></div>
+          <div className="student-invite-result wizard-done"><h3>{name}</h3><div className="generated-code"><code>{code}</code><button onClick={() => navigator.clipboard?.writeText(code).then(() => onFeedback("Código copiado."))}>Copiar</button></div>{inviteWhatsappHref ? <a className="whatsapp-invite-action" href={inviteWhatsappHref} target="_blank" rel="noreferrer"><MessageCircle size={17} /> {role === "student" && sendWelcome ? "Enviar boas-vindas pelo WhatsApp" : "Enviar código pelo WhatsApp"}</a> : <p>Sem WhatsApp informado: copie o código e entregue para a pessoa.</p>}<p className="wizard-done-hint">No app, a pessoa toca em “Ativar minha conta”, {email.trim() ? `entra com ${email.trim()}` : "cria um usuário e uma senha"} e informa o código.{selectedPlan ? ` Mensalidade de ${money(selectedPlan.price)} lançada para ${formatDate(firstDueDate)}.` : ""}</p><button className="student-modal-close" onClick={onClose}>Concluir</button></div>
         )}
       </section>
     </div>
