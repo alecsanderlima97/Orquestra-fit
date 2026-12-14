@@ -584,7 +584,7 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 @container (max-width: 700px) {
   .workout-composition > header { align-items: stretch; flex-direction: column; }
   .workout-composition > header > div:first-child { flex: 0 1 auto; min-width: 0; }
-  .workout-composition-header-actions { display: grid !important; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-content: stretch; }
+  .workout-composition-header-actions { display: grid !important; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-content: stretch; flex: 0 0 auto; }
   .workout-composition-header-actions > span { grid-column: 1 / -1; text-align: left; }
   .workout-composition-header-actions .detail-secondary, .workout-composition-header-actions .detail-save { width: 100%; justify-content: center; overflow-wrap: anywhere; }
 }
@@ -6166,3 +6166,27 @@ button:not(:disabled):active {
 .student-form .welcome-toggle input { width: 18px; height: 18px; min-height: 0; margin-top: 2px; accent-color: #c29a42; }
 .student-form .welcome-toggle span { display: grid; gap: 3px; font-weight: 700; }
 .student-form .welcome-toggle small { font-weight: 400; color: var(--steel-500); }
+
+/* Assistente de montagem de treino */
+.workout-assistant { display: grid; gap: 12px; margin: 0 0 16px; padding: 16px; border: 1px solid rgba(194, 154, 66, 0.45); border-radius: 14px; background: linear-gradient(180deg, rgba(194, 154, 66, 0.1), rgba(194, 154, 66, 0.02)); }
+.workout-assistant > header { display: flex; align-items: center; gap: 10px; color: var(--bronze-300); }
+.workout-assistant > header div { display: grid; gap: 2px; }
+.workout-assistant > header strong { color: var(--paper); font-size: 15px; }
+.workout-assistant > header small { color: var(--steel-300); font-size: 12px; }
+.workout-assistant fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.workout-assistant legend { margin-bottom: 6px; color: var(--steel-300); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.assist-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.assist-chips button { min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, 0.03); color: var(--paper); font-size: 12px; font-weight: 600; cursor: pointer; transition: background .15s ease, border-color .15s ease, transform .15s ease; }
+.assist-chips button:hover { border-color: var(--bronze-400); }
+.assist-chips button[aria-pressed="true"] { border-color: var(--bronze-300); background: var(--bronze-400); color: #17120a; }
+.assist-chips button:active { transform: scale(.96); }
+.assist-chips button:focus-visible, .workout-swap-button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px; }
+.workout-assistant .assist-generate { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 46px; margin: 4px 0 0; font-size: 14px; }
+.workout-swap-button { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--bronze-300); cursor: pointer; }
+.workout-swap-button:hover { border-color: var(--bronze-400); }
+.assist-reveal > article { animation: assist-pop .35s ease both; animation-delay: calc(var(--i, 0) * 60ms); }
+@keyframes assist-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+.gif-first-box { display: grid; gap: 6px; grid-column: 1 / -1; margin-bottom: 4px; padding: 12px; border: 1px dashed var(--bronze-400); border-radius: 12px; }
+.gif-first-box .detail-save { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin: 0; }
+.gif-first-box small { color: var(--steel-300); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .assist-reveal > article { animation: none; } .assist-chips button { transition: none; } }
