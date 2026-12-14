@@ -5733,24 +5733,25 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   return (
     <div className="workspace-content module-view">
       <section className="workspace-intro">
-        <div><span>RELACIONAMENTO · GESTÃO</span><h2>Alunos</h2><p>Cadastros, planos e status de acesso da academia.</p></div>
+        <div><span>RELACIONAMENTO · GESTÃO</span><h2>Alunos</h2></div>
         {onNewStudent && <button onClick={onNewStudent}><Plus /> Novo aluno</button>}
       </section>
       <section className="directory-layout">
         <article className="workspace-panel directory-panel">
-          <header><div><span>CADASTROS DA ACADEMIA</span><h3>{filteredStudents.length} de {visibleDirectoryStudents.length} alunos</h3><p>Alunos ativos e convites aguardando primeiro acesso.</p></div>{access.role === "admin" && <div className="directory-controlid-actions"><small>{selectedControlIdStudents.length ? `${selectedControlIdStudents.length} selecionado(s)` : "Selecione alunos para sincronizar"}</small><button type="button" className="secondary-action" onClick={() => void syncSelectedStudentsWithControlId()} disabled={syncingControlIdSelection || selectedControlIdStudents.length === 0}>{syncingControlIdSelection ? "Sincronizando..." : "Sincronizar selecionados"}</button><button type="button" className="detail-secondary" onClick={() => void syncAllStudentsWithControlId()} disabled={syncingControlIdSelection || visibleDirectoryStudents.every((student) => student.pendingActivation)}>{syncingControlIdSelection ? "Aguarde..." : "Sincronizar todos"}</button></div>}</header>
+          <header><div><span>CADASTROS DA ACADEMIA</span><h3>{filteredStudents.length} de {visibleDirectoryStudents.length} alunos</h3></div>{access.role === "admin" && <div className="directory-controlid-actions compact-actions"><small>{selectedControlIdStudents.length ? `${selectedControlIdStudents.length} selecionado(s)` : "Marque alunos para sincronizar"}</small><button type="button" onClick={() => void syncSelectedStudentsWithControlId()} disabled={syncingControlIdSelection || selectedControlIdStudents.length === 0}>{syncingControlIdSelection ? "Sincronizando..." : "Sincronizar selecionados"}</button><button type="button" onClick={() => void syncAllStudentsWithControlId()} disabled={syncingControlIdSelection || visibleDirectoryStudents.every((student) => student.pendingActivation)}>{syncingControlIdSelection ? "Aguarde..." : "Sincronizar todos"}</button></div>}</header>
           <div className="workspace-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} type="search" aria-label="Buscar por nome, e-mail, CPF ou telefone" placeholder="Nome, e-mail, CPF ou telefone" /></div>
           {access.role === "admin" && <>
             <div className="student-program-counts" aria-label="Quantidade de alunos por programa">
               {studentRankOrder.map((rank) => { const program = studentRankProgram[rank]; return <button type="button" key={program} className={programFilter === program ? "active" : ""} onClick={() => setProgramFilter((current) => current === program ? "Todos" : program)}><span>{program}</span><b>{programCounts[program] ?? 0}</b></button>; })}
             </div>
+            <details className="student-filters-toggle" open={programFilter !== "Todos" || planFilter !== "Todos" || billingFilter !== "Todos" || accessFilter !== "Todos" || undefined}><summary>Filtros{[planFilter, billingFilter, accessFilter].filter((value) => value !== "Todos").length ? ` · ${[planFilter, billingFilter, accessFilter].filter((value) => value !== "Todos").length} ativo(s)` : ""}</summary>
             <div className="student-directory-filters" aria-label="Filtros da lista de alunos">
               <label>Programa<select value={programFilter} onChange={(event) => setProgramFilter(event.target.value)}><option>Todos</option>{Object.values(studentRankProgram).filter((value, index, all) => all.indexOf(value) === index).map((program) => <option key={program}>{program}</option>)}</select></label>
               <label>Plano<select value={planFilter} onChange={(event) => setPlanFilter(event.target.value)}><option>Todos</option>{directoryPlans.map((plan) => <option key={plan}>{plan}</option>)}</select></label>
               <label>Mensalidade<select value={billingFilter} onChange={(event) => setBillingFilter(event.target.value)}><option value="Todos">Todas</option><option value="overdue">Vencida</option><option value="dueSoon">Vence em até 7 dias</option><option value="pending">Pendente</option><option value="paid">Em dia</option><option value="none">Sem cobrança</option></select></label>
               <label>Situação<select value={accessFilter} onChange={(event) => setAccessFilter(event.target.value)}><option value="Todos">Todas</option><option value="active">Ativo</option><option value="blocked">Bloqueado</option><option value="inactive">Suspenso</option><option value="archived">Arquivado</option></select></label>
               {(programFilter !== "Todos" || planFilter !== "Todos" || billingFilter !== "Todos" || accessFilter !== "Todos" || search) && <button type="button" className="student-filter-clear" onClick={() => { setProgramFilter("Todos"); setPlanFilter("Todos"); setBillingFilter("Todos"); setAccessFilter("Todos"); setSearch(""); }}>Limpar filtros</button>}
-            </div>
+            </div></details>
           </>}
           {access.role === "admin" && waitingStudents.length > 0 && <PendingStudentsPanel items={waitingStudents} academyId={access.academyId} onFeedback={onFeedback} onCancel={(item) => void cancelInvitation(item)} />}
           <div className="directory-list">
