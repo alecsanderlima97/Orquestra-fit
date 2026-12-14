@@ -6190,3 +6190,54 @@ button:not(:disabled):active {
 .gif-first-box .detail-save { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin: 0; }
 .gif-first-box small { color: var(--steel-300); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .assist-reveal > article { animation: none; } .assist-chips button { transition: none; } }
+
+/* Cadastro em etapas (aluno e professor) */
+.member-wizard { max-width: 520px; }
+.wizard-steps { display: flex; gap: 6px; margin: 0 0 16px; padding: 0; list-style: none; }
+.wizard-steps li { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; padding-top: 8px; border-top: 3px solid var(--line); color: var(--steel-500); font-size: 11px; font-weight: 600; }
+.wizard-steps li span { display: inline-grid; flex: none; place-items: center; width: 20px; height: 20px; border: 1px solid currentColor; border-radius: 50%; font-size: 10px; }
+.wizard-steps li.done { border-top-color: var(--bronze-500); color: var(--steel-300); }
+.wizard-steps li.current { border-top-color: var(--bronze-300); color: var(--paper); }
+.wizard-steps li.current span { border-color: var(--bronze-300); background: var(--bronze-400); color: #17120a; }
+.wizard-panel { display: grid; gap: 14px; animation: wizard-in .2s ease both; }
+@keyframes wizard-in { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
+.plan-choices { display: grid; gap: 8px; }
+.plan-choices button { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.03); color: var(--paper); text-align: left; cursor: pointer; }
+.plan-choices button strong { font-size: 15px; }
+.plan-choices button span { color: var(--steel-300); font-size: 13px; }
+.plan-choices button small { color: var(--bronze-300); font-size: 12px; }
+.plan-choices button.selected { border-color: var(--bronze-300); background: rgba(194, 154, 66, 0.14); box-shadow: inset 0 0 0 1px var(--bronze-300); }
+.plan-choices button:focus-visible, .wizard-toggle button:focus-visible, .wizard-more summary:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px; }
+.wizard-toggle { margin: 0; padding: 0; border: 0; }
+.wizard-toggle legend { margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.wizard-toggle div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wizard-toggle button { min-height: 42px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--paper); font-weight: 600; cursor: pointer; }
+.wizard-toggle button[aria-pressed="true"] { border-color: var(--bronze-300); background: var(--bronze-400); color: #17120a; }
+.wizard-more { border: 1px dashed var(--line); border-radius: 10px; padding: 10px 12px; }
+.wizard-more summary { color: var(--steel-300); font-size: 13px; font-weight: 600; cursor: pointer; }
+.wizard-more[open] { display: grid; gap: 12px; }
+.wizard-more[open] summary { margin-bottom: 4px; }
+.wizard-review dl { display: grid; gap: 0; margin: 0; border: 1px solid var(--line); border-radius: 12px; }
+.wizard-review dl div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.wizard-review dl div:first-child { border-top: 0; }
+.wizard-review dt { color: var(--steel-300); font-size: 13px; }
+.wizard-review dd { margin: 0; font-size: 13px; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.wizard-done { text-align: center; }
+.wizard-done .whatsapp-invite-action { justify-content: center; min-height: 48px; font-size: 15px; }
+.wizard-done-hint { color: var(--steel-300); font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .wizard-panel { animation: none; } }
+.wizard-done { display: grid; gap: 12px; }
+.wizard-done .student-modal-close { min-height: 44px; border: 1px solid var(--line); background: transparent; color: var(--paper); }
+
+/* Montagem de treino em etapas */
+.workout-wizard .wizard-steps button { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.workout-wizard .wizard-steps button:disabled { cursor: default; }
+.workout-wizard .wizard-steps button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 3px; }
+.builder-start .workout-assistant { margin-bottom: 0; }
+.builder-alternatives { display: grid; gap: 10px; }
+.builder-alternatives .detail-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; margin: 0; }
+.builder-nav { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; }
+.builder-nav button, .workout-wizard .training-actions-final button { min-height: 46px; margin: 0; }
+.workout-wizard .training-actions-final { display: grid; grid-template-columns: auto 1fr 1fr; gap: 10px; }
+@media (max-width: 640px) { .workout-wizard .training-actions-final { grid-template-columns: 1fr 1fr; } .workout-wizard .training-actions-final .modal-secondary { grid-column: 1 / -1; order: 3; } }
+.workout-wizard .modal-secondary { min-height: 46px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--paper); font-weight: 600; cursor: pointer; }
