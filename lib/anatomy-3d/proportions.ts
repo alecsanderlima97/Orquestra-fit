@@ -12,12 +12,13 @@ export const MEASUREMENT_REFERENCE: Record<BodyProfile, Required<BodyMeasurement
   feminino: { biceps: 28, chest: 92, waist: 72, thigh: 56 },
 };
 
-export const SCALE_LIMITS = { min: 0.75, max: 1.3 };
+export const SCALE_LIMITS = { min: 0.8, max: 1.25 };
 
 /** Fator de escala (raio) a partir da circunferência; valor ausente ou inválido = 1. */
 export function measurementScale(value: number | undefined, reference: number) {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 1;
-  return Math.min(SCALE_LIMITS.max, Math.max(SCALE_LIMITS.min, value / reference));
+  // Raio acompanha a circunferência, com efeito visual atenuado (0,8) para não caricaturar.
+  return Math.min(SCALE_LIMITS.max, Math.max(SCALE_LIMITS.min, 1 + (value / reference - 1) * 0.8));
 }
 
 export function bodyScales(profile: BodyProfile, measurements: BodyMeasurements) {
@@ -53,6 +54,8 @@ const smooth = (edge0: number, edge1: number, x: number) => {
 /** 1 dentro de [lo, hi], cai suavemente até 0 em `feather` fora da faixa. */
 const band = (y: number, lo: number, hi: number, feather: number) => smooth(lo - feather, lo, y) * (1 - smooth(hi, hi + feather, y));
 
+const gauss = (y: number, mid: number, sigma: number) => Math.exp(-((y - mid) ** 2) / (2 * sigma * sigma));
+
 const ARM_TOP = 0.42, ARM_BOTTOM = -0.14, LEG_TOP = -0.17;
 const BIN = 0.01;
 
@@ -84,6 +87,14 @@ export function deformBody(orig: Float32Array, out: Float32Array, profile: BodyP
     else grow(entry.torso, x, z);
   }
 
+  // Centro médio de fatias vizinhas: contorno liso, sem degraus entre fatias.
+  type Part = "armL" | "armR" | "legL" | "legR" | "torso";
+  const smoothedCenter = (y: number, part: Part) => {
+    const key = binOf(y); let sx = 0, sz = 0, n = 0;
+    for (let k = key - 3; k <= key + 3; k++) { const e = bins.get(k); const c = e && center(e[part]); if (c) { sx += c.x; sz += c.z; n++; } }
+    return n ? { x: sx / n, z: sz / n } : null;
+  };
+
   for (let i = 0; i < count; i++) {
     const x = orig[i * 3], y = orig[i * 3 + 1], z = orig[i * 3 + 2];
     const entry = bins.get(binOf(y));
@@ -91,20 +102,23 @@ export function deformBody(orig: Float32Array, out: Float32Array, profile: BodyP
     let factor = 1; let pivot: { x: number; z: number } | null = null;
 
     if (y < LEG_TOP) {
-      const w = band(y, -0.52, -0.34, 0.1);
-      if (w > 0 && s.thigh !== 1) { factor = 1 + (s.thigh - 1) * w; pivot = center(x < 0 ? entry.legL : entry.legR); }
+      // Coxa: pico no meio da coxa, some suave até o quadril e o joelho; lado interno cresce menos (evita cruzar as pernas).
+      const c = smoothedCenter(y, x < 0 ? "legL" : "legR");
+      const w = gauss(y, -0.38, 0.09) * smooth(LEG_TOP, LEG_TOP - 0.1, y);
+      if (c && w > 0.001 && s.thigh !== 1) { const inner = Math.abs(x) < Math.abs(c.x); factor = 1 + (s.thigh - 1) * w * (inner && s.thigh > 1 ? 0.35 : 1); pivot = c; }
     } else {
       const boundary = armBoundary(profile, y);
       if (y <= ARM_TOP && y >= ARM_BOTTOM && Math.abs(x) > boundary) {
         // Braço inteiro acompanha o bíceps; antebraço com metade do efeito.
         const upper = band(y, 0.1, 0.33, 0.07), forearm = 0.5 * band(y, -0.08, 0.1, 0.06);
         const w = Math.max(upper, forearm);
-        if (w > 0 && s.biceps !== 1) { factor = 1 + (s.biceps - 1) * w; pivot = center(x < 0 ? entry.armL : entry.armR); }
+        if (w > 0 && s.biceps !== 1) { factor = 1 + (s.biceps - 1) * w; pivot = smoothedCenter(y, x < 0 ? "armL" : "armR"); }
       } else {
         const edge = 1 - smooth(boundary - 0.05, boundary, Math.abs(x)); // suaviza a junção com o ombro
-        const chest = band(y, 0.27, 0.4, 0.06) * edge, waist = band(y, 0.01, 0.13, 0.07) * edge;
+        // Cintura se espalha suavemente para abdômen e quadril (sem degrau).
+        const chest = gauss(y, 0.33, 0.06) * edge, waist = gauss(y, 0.1, 0.085) * edge;
         const delta = (s.chest - 1) * chest + (s.waist - 1) * waist;
-        if (delta !== 0) { factor = 1 + delta; const c = center(entry.torso); pivot = c ? { x: 0, z: c.z } : null; }
+        if (Math.abs(delta) > 0.0005) { factor = 1 + delta; const c = smoothedCenter(y, "torso"); pivot = c ? { x: 0, z: c.z } : null; }
       }
     }
     if (pivot && factor !== 1) {

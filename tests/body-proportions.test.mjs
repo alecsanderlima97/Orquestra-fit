@@ -16,9 +16,9 @@ test("measurementScale clamps and ignores invalid values", () => {
   assert.equal(measurementScale(0, 33), 1);
   assert.equal(measurementScale(Number.NaN, 33), 1);
   assert.equal(measurementScale(33, 33), 1);
-  assert.equal(measurementScale(100, 33), 1.3);
-  assert.equal(measurementScale(10, 33), 0.75);
-  assert.ok(Math.abs(bodyScales("feminino", { biceps: 35 }).biceps - 1.25) < 1e-9);
+  assert.equal(measurementScale(100, 33), 1.25);
+  assert.equal(measurementScale(10, 33), 0.8);
+  assert.ok(Math.abs(bodyScales("feminino", { biceps: 35 }).biceps - 1.2) < 1e-9);
 });
 
 test("deformBody grows the arm and keeps the head untouched", () => {
@@ -30,5 +30,5 @@ test("deformBody grows the arm and keeps the head untouched", () => {
   assert.ok(after > before * 1.1, `arm ${before} -> ${after}`);
   for (let i = 0; i < orig.length; i += 3) if (orig[i + 1] > 0.7) assert.equal(out[i], orig[i]);
   deformBody(orig, out, "masculino", { waist: 70 });
-  assert.ok(widthAt(out, 0.0, 0.05, -0.18, 0.18) < widthAt(orig, 0.0, 0.05, -0.18, 0.18));
+  assert.ok(widthAt(out, 0.08, 0.12, -0.24, 0.24) < widthAt(orig, 0.08, 0.12, -0.24, 0.24));
 });
