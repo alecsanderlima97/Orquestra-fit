@@ -1,6 +1,7 @@
 "use client";
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import type { BodyMeasurements } from "@/lib/anatomy-3d/proportions";
 import type { AnatomyCameraView, AnatomyHighlight, AnatomyProfile, AnatomyStage } from "@/lib/anatomy-3d/scene";
 
 export type Anatomy3DHandle = { setView: (view: AnatomyCameraView) => void; zoomBy: (factor: number) => void; reset: () => void };
@@ -13,14 +14,15 @@ function webglAvailable() {
 /** Corpo anatômico 3D (arrastar gira, pinça/roda dá zoom). Mostra `fallback` se o 3D não puder ser carregado. */
 export const Anatomy3DViewer = forwardRef<Anatomy3DHandle, {
   profile: AnatomyProfile; view?: AnatomyCameraView; highlight?: AnatomyHighlight; label: string; className?: string;
-  fallback: ReactNode; onZoom?: (percent: number) => void; onFailed?: () => void;
-}>(function Anatomy3DViewer({ profile, view = "front", highlight = EMPTY_HIGHLIGHT, label, className, fallback, onZoom, onFailed }, ref) {
+  fallback: ReactNode; onZoom?: (percent: number) => void; onFailed?: () => void; measurements?: BodyMeasurements;
+}>(function Anatomy3DViewer({ profile, view = "front", highlight = EMPTY_HIGHLIGHT, label, className, fallback, onZoom, onFailed, measurements }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const stage = useRef<AnatomyStage | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const highlightKey = JSON.stringify(highlight);
   const initialView = useRef(view); const zoomCallback = useRef(onZoom);
   const failedCallback = useRef(onFailed);
+  const measurementsKey = JSON.stringify(measurements ?? {});
   useEffect(() => { zoomCallback.current = onZoom; failedCallback.current = onFailed; }, [onZoom, onFailed]);
   useEffect(() => { if (state === "failed") failedCallback.current?.(); }, [state]);
 
@@ -41,6 +43,9 @@ export const Anatomy3DViewer = forwardRef<Anatomy3DHandle, {
       .catch(() => { if (!cancelled) setState("failed"); });
     return () => { cancelled = true; stage.current?.dispose(); stage.current = null; };
   }, [profile, highlightKey]);
+
+  // Aplica as medidas ao vivo (também logo depois que o corpo termina de carregar).
+  useEffect(() => { if (state === "ready") stage.current?.setMeasurements(JSON.parse(measurementsKey) as BodyMeasurements); }, [state, measurementsKey]);
 
   if (state === "failed") return <>{fallback}</>;
   return <div className={`anatomy-3d ${className ?? ""}`} role="img" aria-label={label} aria-busy={state === "loading"}>
