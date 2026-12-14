@@ -6242,15 +6242,25 @@ button:not(:disabled):active {
 @media (max-width: 640px) { .workout-wizard .training-actions-final { grid-template-columns: 1fr 1fr; } .workout-wizard .training-actions-final .modal-secondary { grid-column: 1 / -1; order: 3; } }
 .workout-wizard .modal-secondary { min-height: 46px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--paper); font-weight: 600; cursor: pointer; }
 .assessment-anatomy-note { display: block; padding: 8px 13px 0; color: var(--bronze-400); font-size: 11px; font-weight: 700; }
-/* Botões compactos na aba Alunos: todas as ações visíveis sem ocupar muito espaço. */
+/* Botões compactos na aba Alunos: grade alinhada; o excedente vai para "Mais opções". */
 .student-filters-toggle > summary { cursor: pointer; padding: 6px 2px; color: var(--bronze-300); font-size: 11px; font-weight: 800; letter-spacing: .04em; }
-.student-filters-toggle > summary:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px; }
-.student-profile-actions { display: flex !important; flex-wrap: wrap; gap: 6px !important; }
-.student-profile-actions button { flex: 0 0 auto; min-height: 32px !important; padding: 6px 11px !important; font-size: 11px !important; gap: 5px !important; }
-.student-profile-actions button svg { width: 14px; height: 14px; }
-.compact-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.compact-actions small { width: 100%; }
-.compact-actions button { min-height: 30px !important; padding: 5px 10px !important; font-size: 11px !important; }
+.student-filters-toggle > summary:focus-visible, .student-more-options > summary:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px; }
+.student-profile-actions { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 6px !important; }
+.student-profile-actions > button, .student-more-options > summary { min-height: 34px !important; padding: 6px 10px !important; font-size: 11px !important; gap: 5px !important; justify-content: center !important; text-align: center; }
+.student-profile-actions button svg, .student-more-options > summary svg { width: 14px; height: 14px; flex: 0 0 auto; }
+.student-more-options { position: relative; }
+.student-more-options > summary { display: flex; align-items: center; height: 100%; border: 1px solid var(--bronze-500); border-radius: 8px; background: linear-gradient(135deg, rgba(191, 133, 65, .2), rgba(24, 20, 17, .9)); color: var(--bronze-300); font-weight: 800; cursor: pointer; list-style: none; }
+.student-more-options > summary::-webkit-details-marker { display: none; }
+.student-more-options[open] > summary { border-color: var(--bronze-300); color: #ffe0ab; }
+.student-more-options .published-actions-popover { min-width: 100%; right: 0; }
+.student-more-options .published-actions-popover button { min-height: 0 !important; justify-content: flex-start !important; }
+.compact-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.compact-actions-note { grid-column: 1 / -1; text-align: center; }
+.compact-actions button { min-height: 32px !important; padding: 5px 10px !important; font-size: 11px !important; justify-content: center; }
 .directory-panel > header:has(.compact-actions) { flex-wrap: wrap; }
 .directory-panel > header .compact-actions { flex: 1 1 100%; }
-.compact-actions small { width: auto; margin-right: 4px; }
+.directory-panel > header .compact-actions { justify-items: stretch; text-align: center; }
+.directory-panel > header .compact-actions > button { width: 100%; margin: 0; }
+.student-more-options .published-actions-popover { min-width: max-content; }
+.student-more-options .published-actions-popover button { white-space: nowrap; }
+.directory-panel > header .compact-actions .compact-actions-note { justify-self: center; text-align: center; }
