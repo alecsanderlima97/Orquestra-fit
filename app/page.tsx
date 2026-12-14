@@ -6441,8 +6441,7 @@ function AdminWorkspace({ theme, onThemeChange }: { theme: Theme; onThemeChange:
     <WorkspaceShell profile="Gestão" theme={theme} onThemeChange={onThemeChange} onNewStudent={() => setNewMemberRole("student")}>
       <div className="workspace-content">
         <section className="workspace-intro">
-          <div><span>{brazilLongDate()}</span><h2>{brazilGreeting()}, {firstName(registeredProfile?.name || registeredProfile?.displayName || access.user.displayName, access.user.email)}.</h2><p>Uma leitura direta da operação para você decidir o que precisa de atenção hoje.</p><div className="manager-online-indicator" title="Alunos com sessão ativa e última atividade nos últimos 5 minutos"><i aria-hidden="true" /><span>Alunos presentes</span><strong>{presentStudentCount}</strong></div></div>
-          <button onClick={() => setNewMemberRole("student")}><Plus /> Novo aluno</button>
+          <div><span>{brazilLongDate()}</span><h2>{brazilGreeting()}, {firstName(registeredProfile?.name || registeredProfile?.displayName || access.user.displayName, access.user.email)}.</h2><div className="manager-online-indicator" title="Alunos com sessão ativa e última atividade nos últimos 5 minutos"><i aria-hidden="true" /><span>Alunos presentes</span><strong>{presentStudentCount}</strong></div></div>
         </section>
         <div className="dashboard-metrics-heading"><span>INDICADORES</span><button type="button" onClick={() => setMetricsVisible((visible) => !visible)} aria-label={metricsVisible ? "Ocultar indicadores" : "Mostrar indicadores"}>{metricsVisible ? <EyeOff /> : <Eye />}<span>{metricsVisible ? "Ocultar valores" : "Mostrar valores"}</span></button></div>
         <section className={metricsVisible ? "metric-grid" : "metric-grid metrics-hidden"}>
@@ -6451,10 +6450,18 @@ function AdminWorkspace({ theme, onThemeChange }: { theme: Theme; onThemeChange:
           <MetricCard icon={Banknote} label="Em aberto" value={metricsVisible ? money(dashboardOpen) : "R$ ••••"} note={metricsVisible ? `${dashboardCharges.filter((charge) => charge.status !== "paid").length} mensalidades` : "Valor protegido"} warning={dashboardOpen > 0} />
           <MetricCard icon={Activity} label="Frequência hoje" value={metricsVisible ? String(todayVisits.size) : "••••"} note={metricsVisible ? "alunos com visita registrada" : "Valor protegido"} />
         </section>
+        <nav className="dashboard-shortcuts" aria-label="Atalhos">
+          <button type="button" onClick={() => setNewMemberRole("student")}><Plus />Novo aluno</button>
+          <button type="button" onClick={() => navigateWorkspace("Treinos")}><ClipboardList />Montar treino</button>
+          <button type="button" onClick={() => navigateWorkspace("Avaliações")}><Activity />Nova avaliação</button>
+          <button type="button" onClick={() => navigateWorkspace("Financeiro")}><Banknote />Receber</button>
+          <button type="button" onClick={() => navigateWorkspace("Aulas e reservas")}><CalendarDays />Criar aula</button>
+          <button type="button" onClick={() => setNewMemberRole("teacher")}><UserRoundCheck />Novo professor</button>
+        </nav>
         {birthdayStudents.length > 0 && <section className="birthday-alert"><Sparkles /><div><small>ANIVERSARIANTE DO DIA</small><strong>{birthdayStudents.map((student) => student.name).join(", ")}</strong><span>{birthdayStudents.length === 1 ? "Hoje é aniversário deste aluno." : "Hoje é aniversário destes alunos."}</span></div><button type="button" onClick={() => navigateWorkspace("Alunos", birthdayStudents[0].id)}>Abrir cadastro <ChevronRight /></button></section>}
         <section className="operations-grid">
           <article className="workspace-panel student-table-panel">
-            <header><div><span>OPERAÇÃO</span><h3>Alunos para acompanhar</h3><p>Planos, frequência e próximos treinos.</p></div><button onClick={() => navigateWorkspace("Alunos")}>Ver todos <ArrowRight /></button></header>
+            <header><div><span>OPERAÇÃO</span><h3>Alunos para acompanhar</h3></div><button onClick={() => navigateWorkspace("Alunos")}>Ver todos <ArrowRight /></button></header>
             <div className="workspace-search"><Search /><input value={dashboardSearch} onChange={(event) => setDashboardSearch(event.target.value)} placeholder="Buscar aluno" aria-label="Buscar aluno" /></div>
             <div className="student-table">
               <div className="table-row table-head"><span>Aluno</span><span>Plano</span><span>Situação</span><span>Visitas</span><span>Próximo treino</span><span /></div>
@@ -6479,10 +6486,6 @@ function AdminWorkspace({ theme, onThemeChange }: { theme: Theme; onThemeChange:
             </div>
             <button className="outline-action" onClick={() => navigateWorkspace("Financeiro")}>Abrir financeiro <ArrowRight /></button>
           </aside>
-        </section>
-        <section className="admin-lower">
-          <article><span>AÇÕES RÁPIDAS</span><h3>O que precisa acontecer hoje</h3><div><button onClick={() => setNewMemberRole("teacher")}><UserRoundCheck />Cadastrar professor</button><button onClick={() => navigateWorkspace("Treinos")}><ClipboardList />Montar ficha de treino</button><button onClick={() => navigateWorkspace("Aulas e reservas")}><CalendarDays />Criar aula</button></div></article>
-          <article className="occupancy"><div><span>OCUPAÇÃO HOJE</span><strong>{todayVisits.size} {todayVisits.size === 1 ? "aluno" : "alunos"}</strong></div><div className="directory-empty"><p>{todayVisits.size > 0 ? "Visitas registradas em treinos concluídos ou aulas com presença." : "A frequência aparecerá aqui quando houver acessos registrados."}</p></div></article>
         </section>
       </div>
     </WorkspaceShell>
@@ -6738,7 +6741,7 @@ function ProfessorWorkspace({ theme, onThemeChange }: { theme: Theme; onThemeCha
     <WorkspaceShell profile="Professor" theme={theme} onThemeChange={onThemeChange}>
       {trainingOpen ? <TrainingModule onFeedback={feedback} /> : <div className="workspace-content">
         <section className="workspace-intro">
-          <div><span>{brazilLongDate()}</span><h2>{brazilGreeting()}, {firstName(registeredProfile?.name || registeredProfile?.displayName || access.user.displayName, access.user.email)}.</h2><p>Seus alunos, no ritmo certo. Acompanhe quem precisa de treino novo, revisão ou avaliação.</p></div>
+          <div><span>{brazilLongDate()}</span><h2>{brazilGreeting()}, {firstName(registeredProfile?.name || registeredProfile?.displayName || access.user.displayName, access.user.email)}.</h2></div>
           <button onClick={() => setTrainingOpen(true)}><Plus /> Criar treino</button>
         </section>
         <section className="professor-summary">
