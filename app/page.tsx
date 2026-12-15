@@ -3898,6 +3898,19 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
     setExerciseType(suggestion.exerciseType);
   }
 
+  const gifFromBuilderRef = useRef(false);
+
+  function openGifFromBuilder() {
+    gifFromBuilderRef.current = true;
+    setGifCatalogOpen(true);
+  }
+
+  function revealExerciseFormAfterGif() {
+    if (!gifFromBuilderRef.current) return;
+    gifFromBuilderRef.current = false;
+    openTrainingCard("details.exercise-library-panel");
+  }
+
   async function chooseGifFromCatalog(item: GifCatalogItem) {
     const autofill = !editingExerciseId;
     if (autofill) applyGifSuggestion(item);
@@ -3917,6 +3930,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
         setGifFile(null);
         setSelectedCatalogGif({ url: sourceUrl, path: globalPath, profile: selectedProfile });
         setGifCatalogOpen(false);
+        revealExerciseFormAfterGif();
         onFeedback(`GIF selecionado.${filledNote || " Salve o exercício para vincular sem novo envio."}`);
         return;
       }
@@ -3924,6 +3938,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
       setGifFile(file);
       setSelectedCatalogGif(null);
       setGifCatalogOpen(false);
+      revealExerciseFormAfterGif();
       onFeedback(`GIF selecionado.${filledNote || " Salve as alterações para vinculá-lo ao exercício."}`);
     } catch { onFeedback("Não foi possível selecionar o GIF da biblioteca."); }
   }
@@ -4367,6 +4382,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
           </div>}
           {builderStep === 1 && <div className="wizard-panel">
             <WorkoutComposition exercises={exercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={assistRound} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} />
+            {!editingExerciseId && <div className="builder-gif-shortcut"><small>Não achou o exercício?</small><button type="button" className="detail-secondary" onClick={openGifFromBuilder}><Images size={15} /> Novo exercício pelo GIF</button></div>}
             <ExercisePicker exercises={exercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} workoutLevel={workoutLevel} onToggle={toggleExercise} onParameterChange={updateExerciseParameter} onEdit={editExercise} onRemove={(exercise) => void removeExercise(exercise)} onPreview={(exercise) => setExercisePreview({ exercise, detail: exerciseDetails[exercise.id] })} accessRole={access.role} />
             <div className="training-actions builder-nav"><button className="modal-secondary" type="button" onClick={() => setBuilderStep(0)}>Voltar</button><button className="detail-save" type="button" onClick={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício."); return; } setBuilderStep(2); }}>Continuar · {selectedExercises.length} {selectedExercises.length === 1 ? "exercício" : "exercícios"}</button></div>
           </div>}
@@ -4389,7 +4405,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
     </section>
      <PublishedWorkouts templates={templates} workouts={workouts} targetStudentId={initialStudentId || undefined} targetStudentName={students.find((student) => student.id === (initialStudentId || studentId))?.name} onAssignTemplate={(template) => void addTemplateToStudent(template)} onEditTemplate={beginTemplateEdit} onRemoveTemplate={(template) => void removeTemplate(template)} onEditWorkout={beginWorkoutEdit} onRemoveWorkout={(workout) => void removeWorkout(workout)} onPreviewTemplate={previewTemplate} onPreviewWorkout={previewWorkout} onPrintTemplate={printWorkoutTemplate} onSeedGeneralPrograms={() => void seedGeneralPrograms()} />
     {editingExerciseId && <button className="gif-catalog-launcher" type="button" onClick={() => setGifCatalogOpen(true)}>Escolher GIF do catálogo</button>}
-    <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} usedGifPaths={usedGifPaths} onClose={() => setGifCatalogOpen(false)} onSelect={chooseGifFromCatalog} />
+    <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} usedGifPaths={usedGifPaths} onClose={() => { gifFromBuilderRef.current = false; setGifCatalogOpen(false); }} onSelect={chooseGifFromCatalog} />
     {exercisePreview && <ExercisePreviewModal exercise={exercisePreview.exercise} detail={exercisePreview.detail} onClose={() => setExercisePreview(null)} />}
     {workoutPreview && <WorkoutExecutionPreviewModal exercises={exercises} selectedExercises={workoutPreview.selectedExercises} exerciseDetails={workoutPreview.exerciseDetails} title={workoutPreview.title} onClose={() => setWorkoutPreview(null)} />}
     <button className="training-scroll-top" type="button" onClick={() => scrollToContent(".workspace-intro")}><ArrowUp size={15} /> Voltar ao topo</button>
