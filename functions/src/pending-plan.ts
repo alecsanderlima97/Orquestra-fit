@@ -5,7 +5,12 @@
  */
 
 export type PendingPlan = { id: string; name: string; price: number; registrationFee: number };
-export type ExistingCharge = { status?: unknown } | null;
+export type ExistingCharge = { status?: unknown; receivedAmount?: unknown; installmentGroupId?: unknown } | null;
+
+/** Cobrança que já teve pagamento (total ou parcial) ou foi parcelada. */
+export function chargeHasActivity(charge: ExistingCharge) {
+  return !!charge && (charge.status === "paid" || Number(charge.receivedAmount ?? 0) > 0 || typeof charge.installmentGroupId === "string");
+}
 
 export type ChargeOp =
   | { kind: "set"; id: string; data: Record<string, unknown> }
@@ -33,7 +38,7 @@ export function decidePendingPlanCharges(input: {
   fee: ExistingCharge;
 }): PendingPlanDecision {
   const { codeId, studentName, plan, firstDueDate, today, monthly, fee } = input;
-  if (monthly?.status === "paid" || fee?.status === "paid") {
+  if (chargeHasActivity(monthly) || chargeHasActivity(fee)) {
     return { ok: false, reason: "Já existe pagamento registrado no cadastro deste aluno. Ajuste o plano depois que ele ativar a conta." };
   }
   const base = { studentId: codeId, studentName, planId: plan.id, status: "pending", accessCodeId: codeId, origin: "student_registration" };

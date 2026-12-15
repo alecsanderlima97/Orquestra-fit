@@ -34,3 +34,10 @@ test("plano gratuito não gera mensalidade", () => {
   const result = decidePendingPlanCharges({ ...base, plan: { ...plan, price: 0, registrationFee: 0 }, monthly: null, fee: null });
   assert.deepEqual(result.ops, []);
 });
+
+test("recusa troca quando a cobrança teve pagamento parcial ou foi parcelada", async () => {
+  const { decidePendingPlanCharges } = await import("../lib/pending-plan.js");
+  const base = { codeId: "ABC", studentName: "Ana", plan: { id: "p", name: "Mensal", price: 100, registrationFee: 0 }, firstDueDate: "2026-12-20", today: "2026-12-15", fee: null };
+  assert.equal(decidePendingPlanCharges({ ...base, monthly: { status: "pending", receivedAmount: 50 } }).ok, false);
+  assert.equal(decidePendingPlanCharges({ ...base, monthly: { status: "pending", installmentGroupId: "registration-ABC" } }).ok, false);
+});

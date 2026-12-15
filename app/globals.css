@@ -6303,3 +6303,17 @@ button:not(:disabled):active {
 .student-finance-inline .student-finance-history { max-height: 360px; overflow-y: auto; }
 .signup-discount { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; align-items: end; }
 .signup-discount small { grid-column: 1 / -1; }
+.payment-mode-switch { display: inline-flex; gap: 4px; margin: 16px 0 4px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; }
+.payment-mode-switch button { min-height: 34px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-weight: 700; cursor: pointer; }
+.payment-mode-switch button.active { background: var(--bronze-300); color: #111; }
+.payment-amount { display: grid; gap: 6px; margin-top: 14px; }
+.payment-amount small { opacity: .75; }
+.split-parts { list-style: none; display: grid; gap: 8px; margin: 14px 0 0; padding: 0; max-height: 300px; overflow: auto; }
+.split-parts li { display: grid; grid-template-columns: 84px minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; }
+.split-parts span { font-size: 13px; opacity: .8; }
+.split-sum { margin: 10px 0 12px; font-size: 13px; color: #f2a65a; }
+.split-sum.ok { color: #7fd18b; }
+@media (max-width: 520px) { .split-parts li { grid-template-columns: 1fr 1fr; } .split-parts span { grid-column: 1 / -1; } }
+.pending-price { grid-column: 1 / -1; margin: 0; font-size: 13px; opacity: .85; }
+.payment-amount input, .payment-amount select, .split-parts input { min-width: 0; width: 100%; box-sizing: border-box; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: #0b0c0d; color: inherit; font: inherit; }
+.payment-amount input:focus-visible, .payment-amount select:focus-visible, .split-parts input:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 1px; }

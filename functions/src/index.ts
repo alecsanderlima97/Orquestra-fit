@@ -5,11 +5,12 @@ import { getStorage } from "firebase-admin/storage";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { defineSecret } from "firebase-functions/params";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
-import { onDocumentWritten } from "firebase-functions/v2/firestore";
+import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { buildFitPortalSnapshot } from "./portal-sync.js";
 import { controlIdAccessDate, evaluateControlIdAccess, normalizeAllowedWeekdays } from "./controlid-access-policy.js";
-import { decidePendingPlanCharges } from "./pending-plan.js";
+import { chargeHasActivity, decidePendingPlanCharges } from "./pending-plan.js";
+import { isPaymentMethod, planInstallments, planPartialPayment } from "./charge-payments.js";
 import { applyDiscount, normalizeDiscount } from "./discount.js";
 
 initializeApp({ storageBucket: "orquestra-fit.firebasestorage.app" });
@@ -1046,6 +1047,309 @@ export const updateStudentDiscount = onCall({ region }, async (request) => {
   });
 });
 
+function optionalText(value: unknown, max: number) {
+  if (value == null) return null;
+  if (typeof value !== "string") throw new HttpsError("invalid-argument", "Dado inválido no formulário.");
+  const trimmed = value.trim();
+  if (trimmed.length > max) throw new HttpsError("invalid-argument", "Um dos campos passou do tamanho permitido.");
+  return trimmed || null;
+}
+
+function optionalIsoDate(value: unknown) {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(`${value}T12:00:00Z`))) {
+    throw new HttpsError("invalid-argument", "Data inválida.");
+  }
+  return value;
+}
+
+function readRequestId(value: unknown) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(value)) throw new HttpsError("invalid-argument", "Identificador da operação inválido.");
+  return value;
+}
+
+async function requireAdmin(academyId: string, uid: string, message: string) {
+  const membership = await activeMembership(academyId, uid);
+  if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", message);
+}
+
+/** Edita o cadastro de um aluno que ainda não ativou o acesso (dados, plano, desconto e 1º vencimento). */
+export const updatePendingStudent = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para editar o cadastro.");
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const academyId = readString(payload.academyId, "a academia");
+  const codeId = readString(payload.codeId, "o código do convite");
+  const uid = request.auth.uid;
+  await requireAdmin(academyId, uid, "Somente a gestão pode editar o cadastro.");
+
+  const name = readString(payload.name, "o nome do aluno");
+  if (name.length < 2 || name.length > 120) throw new HttpsError("invalid-argument", "Informe o nome completo do aluno.");
+  const email = optionalText(payload.email, 160);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpsError("invalid-argument", "E-mail inválido.");
+  const phone = optionalText(payload.phone, 30);
+  const cpf = optionalText(payload.cpf, 20);
+  const address = optionalText(payload.address, 200);
+  const birthDate = optionalIsoDate(payload.birthDate);
+  const requestedPlanId = optionalText(payload.planId, 120);
+  const requestedDueDate = optionalIsoDate(payload.firstDueDate);
+  if (payload.discountType != null && payload.discountType !== "amount" && payload.discountType !== "percent") {
+    throw new HttpsError("invalid-argument", "Tipo de desconto inválido.");
+  }
+  const discount = normalizeDiscount(payload.discountType, payload.discountValue);
+
+  const codeRef = firestore.doc(`accessCodes/${codeId}`);
+  const pendingRef = firestore.doc(`academies/${academyId}/pendingStudents/${codeId}`);
+  const chargesQuery = firestore.collection(`academies/${academyId}/monthlyCharges`).where("accessCodeId", "==", codeId);
+
+  return firestore.runTransaction(async (transaction) => {
+    const [codeSnap, pendingSnap, chargesSnap] = await Promise.all([transaction.get(codeRef), transaction.get(pendingRef), transaction.get(chargesQuery)]);
+    const code = codeSnap.data();
+    if (!codeSnap.exists || code?.academyId !== academyId || code?.role !== "student" || code?.active !== true) {
+      throw new HttpsError("failed-precondition", "Convite não encontrado ou já ativado.");
+    }
+    const planId = requestedPlanId ?? (typeof code.planId === "string" ? code.planId : null);
+    const currentDiscount = normalizeDiscount(code.discountType, code.discountValue);
+    const firstDueDate = requestedDueDate ?? (typeof code.initialDueDate === "string" && code.initialDueDate ? code.initialDueDate : todayInSaoPaulo());
+    const billingChanged = planId !== (code.planId ?? null) ||
+      discount?.type !== currentDiscount?.type || discount?.value !== currentDiscount?.value ||
+      (planId !== null && requestedDueDate !== null && requestedDueDate !== code.initialDueDate);
+
+    const planSnap = billingChanged && planId ? await transaction.get(firestore.doc(`academies/${academyId}/plans/${planId}`)) : null;
+    const updates: Record<string, unknown> = { invitedName: name, invitedEmail: email, phone, cpf, address, birthDate };
+    const chargeOps: Array<{ kind: "set"; id: string; data: Record<string, unknown> } | { kind: "delete"; id: string }> = [];
+    let planName = typeof code.plan === "string" ? code.plan : "Sem plano";
+    let newPrice: number | null = typeof code.planPrice === "number" ? code.planPrice : null;
+
+    if (billingChanged) {
+      if (chargesSnap.docs.some((item) => chargeHasActivity(item.data()))) {
+        throw new HttpsError("failed-precondition", "Já existe pagamento ou parcelamento no cadastro deste aluno. Ajuste o plano depois que ele ativar a conta.");
+      }
+      if (!planId || !planSnap) throw new HttpsError("invalid-argument", "Selecione um plano.");
+      const planData = planSnap.data();
+      if (!planSnap.exists || planData?.active === false) throw new HttpsError("failed-precondition", "Plano não encontrado ou desativado.");
+      const plan = {
+        id: planSnap.id,
+        name: typeof planData?.name === "string" ? planData.name : "Plano",
+        price: Number.isFinite(Number(planData?.price)) ? Math.max(Number(planData?.price), 0) : 0,
+        registrationFee: Number.isFinite(Number(planData?.registrationFee)) ? Math.max(Number(planData?.registrationFee), 0) : 0,
+      };
+      const decision = decidePendingPlanCharges({
+        codeId, studentName: name, plan: { ...plan, price: applyDiscount(plan.price, discount?.type, discount?.value) }, firstDueDate, today: todayInSaoPaulo(),
+        monthly: chargesSnap.docs.find((item) => item.id === `registration-${codeId}`)?.data() ?? null,
+        fee: chargesSnap.docs.find((item) => item.id === `registration-fee-${codeId}`)?.data() ?? null,
+      });
+      if (!decision.ok) throw new HttpsError("failed-precondition", decision.reason);
+      chargeOps.push(...decision.ops);
+      planName = plan.name;
+      newPrice = plan.price;
+      Object.assign(updates, {
+        plan: plan.name,
+        planId: plan.id,
+        planInterval: typeof planData?.interval === "string" ? planData.interval : "Mensal",
+        planPrice: plan.price,
+        weeklyVisitLimit: Number.isInteger(planData?.weeklyVisitLimit) ? planData?.weeklyVisitLimit : null,
+        dailyEntryLimit: Number.isInteger(planData?.dailyEntryLimit) ? planData?.dailyEntryLimit : 1,
+        allowedWeekdays: normalizeAllowedWeekdays(planData?.allowedWeekdays),
+        registrationFee: plan.registrationFee,
+        initialDueDate: firstDueDate,
+        discountType: discount?.type ?? null,
+        discountValue: discount?.value ?? 0,
+      });
+    }
+
+    transaction.update(codeRef, updates);
+    const pendingData = {
+      name, email, phone, cpf, birthDate, address, plan: planName,
+      planId: billingChanged ? planId : (code.planId ?? null),
+      discountType: billingChanged ? (discount?.type ?? null) : (currentDiscount?.type ?? null),
+      discountValue: billingChanged ? (discount?.value ?? 0) : (currentDiscount?.value ?? 0),
+      firstDueDate: billingChanged ? firstDueDate : (code.initialDueDate ?? null),
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    if (pendingSnap.exists) transaction.update(pendingRef, pendingData);
+    else transaction.set(pendingRef, { ...pendingData, controlIdUserId: null, faceEnrolled: false, createdBy: uid, createdAt: FieldValue.serverTimestamp() });
+    const touched = new Set(chargeOps.map((op) => op.id));
+    for (const op of chargeOps) {
+      const ref = firestore.doc(`academies/${academyId}/monthlyCharges/${op.id}`);
+      if (op.kind === "delete") transaction.delete(ref);
+      else transaction.set(ref, { ...op.data, createdBy: uid, createdAt: FieldValue.serverTimestamp() });
+    }
+    for (const item of chargesSnap.docs) {
+      if (!touched.has(item.id) && item.data().studentName !== name) transaction.update(item.ref, { studentName: name, updatedAt: FieldValue.serverTimestamp() });
+    }
+    transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), {
+      type: "pending_student_updated",
+      actorId: uid,
+      targetUserId: codeId,
+      billingChanged,
+      previousPlan: typeof code.plan === "string" ? code.plan : null,
+      newPlan: planName,
+      previousPrice: typeof code.planPrice === "number" ? code.planPrice : null,
+      newPrice,
+      previousDiscount: currentDiscount,
+      newDiscount: billingChanged ? discount : currentDiscount,
+      previousFirstDueDate: typeof code.initialDueDate === "string" ? code.initialDueDate : null,
+      newFirstDueDate: billingChanged ? firstDueDate : (code.initialDueDate ?? null),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { ok: true, plan: planName, billingChanged };
+  });
+});
+
+/** Baixa total ou parcial de uma cobrança. Idempotente pelo requestId. */
+export const receiveChargePayment = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para registrar o pagamento.");
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const academyId = readString(payload.academyId, "a academia");
+  const chargeId = readString(payload.chargeId, "a cobrança");
+  const requestId = readRequestId(payload.requestId);
+  if (!isPaymentMethod(payload.method)) throw new HttpsError("invalid-argument", "Forma de pagamento inválida.");
+  const method = payload.method;
+  const received = Number(payload.amount);
+  const uid = request.auth.uid;
+  await requireAdmin(academyId, uid, "Somente a gestão pode registrar pagamentos.");
+
+  const chargeRef = firestore.doc(`academies/${academyId}/monthlyCharges/${chargeId}`);
+  const pieceRef = firestore.doc(`academies/${academyId}/monthlyCharges/${chargeId}-pg-${requestId}`);
+  return firestore.runTransaction(async (transaction) => {
+    const [chargeSnap, pieceSnap] = await Promise.all([transaction.get(chargeRef), transaction.get(pieceRef)]);
+    if (!chargeSnap.exists) throw new HttpsError("not-found", "Cobrança não encontrada.");
+    const charge = chargeSnap.data() ?? {};
+    if (pieceSnap.exists || charge.lastPaymentRequestId === requestId) return { ok: true, repeated: true };
+    if (charge.status === "paid") throw new HttpsError("failed-precondition", "Esta cobrança já está paga.");
+    const plan = planPartialPayment(Number(charge.amount ?? 0), received);
+    if (!plan.ok) throw new HttpsError("invalid-argument", plan.reason);
+    const cycleDate = charge.billingCycleDate ?? charge.dueDate ?? null;
+    if (plan.full) {
+      transaction.update(chargeRef, { status: "paid", paymentMethod: method, paidAt: FieldValue.serverTimestamp(), paidBy: uid, lastPaymentRequestId: requestId, billingCycleDate: cycleDate, updatedAt: FieldValue.serverTimestamp() });
+    } else {
+      const basePlanName = typeof charge.basePlanName === "string" ? charge.basePlanName : String(charge.planName ?? "Mensalidade");
+      transaction.create(pieceRef, {
+        studentId: charge.studentId ?? null,
+        studentName: charge.studentName ?? "Aluno",
+        planId: charge.planId ?? null,
+        planName: `${basePlanName} · pagamento parcial`,
+        amount: plan.paid,
+        dueDate: charge.dueDate ?? null,
+        billingCycleDate: cycleDate,
+        status: "paid",
+        paymentMethod: method,
+        paidAt: FieldValue.serverTimestamp(),
+        paidBy: uid,
+        chargeType: charge.chargeType ?? null,
+        accessCodeId: charge.accessCodeId ?? null,
+        origin: "partial_payment",
+        parentChargeId: chargeId,
+        createdBy: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      transaction.update(chargeRef, {
+        amount: plan.remaining,
+        originalAmount: charge.originalAmount ?? charge.amount,
+        receivedAmount: Math.round((Number(charge.receivedAmount ?? 0) + plan.paid) * 100) / 100,
+        basePlanName,
+        billingCycleDate: cycleDate,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), {
+      type: plan.full ? "charge_paid" : "charge_partially_paid",
+      actorId: uid,
+      chargeId,
+      studentId: charge.studentId ?? null,
+      amount: plan.paid,
+      remaining: plan.remaining,
+      method,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { ok: true, full: plan.full, remaining: plan.remaining };
+  });
+});
+
+/** Divide o saldo de uma cobrança em parcelas (entrada + resto, ou várias datas). */
+export const splitCharge = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para parcelar.");
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const academyId = readString(payload.academyId, "a academia");
+  const chargeId = readString(payload.chargeId, "a cobrança");
+  const requestId = readRequestId(payload.requestId);
+  const uid = request.auth.uid;
+  await requireAdmin(academyId, uid, "Somente a gestão pode parcelar cobranças.");
+
+  const chargeRef = firestore.doc(`academies/${academyId}/monthlyCharges/${chargeId}`);
+  return firestore.runTransaction(async (transaction) => {
+    const chargeSnap = await transaction.get(chargeRef);
+    if (!chargeSnap.exists) throw new HttpsError("not-found", "Cobrança não encontrada.");
+    const charge = chargeSnap.data() ?? {};
+    if (charge.lastSplitRequestId === requestId) return { ok: true, repeated: true };
+    if (charge.status === "paid") throw new HttpsError("failed-precondition", "Esta cobrança já está paga.");
+    const plan = planInstallments(Number(charge.amount ?? 0), payload.parts);
+    if (!plan.ok) throw new HttpsError("invalid-argument", plan.reason);
+    const count = plan.parts.length;
+    const basePlanName = typeof charge.basePlanName === "string" ? charge.basePlanName : String(charge.planName ?? "Mensalidade");
+    const groupId = typeof charge.installmentGroupId === "string" ? charge.installmentGroupId : chargeId;
+    const cycleDate = charge.billingCycleDate ?? charge.dueDate ?? null;
+    transaction.update(chargeRef, {
+      amount: plan.parts[0].amount,
+      dueDate: plan.parts[0].dueDate,
+      planName: `${basePlanName} · parcela 1/${count}`,
+      basePlanName,
+      originalAmount: charge.originalAmount ?? charge.amount,
+      installmentGroupId: groupId,
+      billingCycleDate: cycleDate,
+      lastSplitRequestId: requestId,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    plan.parts.slice(1).forEach((part, index) => {
+      transaction.create(firestore.doc(`academies/${academyId}/monthlyCharges/${chargeId}-${requestId}-${index + 2}`), {
+        studentId: charge.studentId ?? null,
+        studentName: charge.studentName ?? "Aluno",
+        planId: charge.planId ?? null,
+        planName: `${basePlanName} · parcela ${index + 2}/${count}`,
+        basePlanName,
+        amount: part.amount,
+        dueDate: part.dueDate,
+        billingCycleDate: cycleDate,
+        status: "pending",
+        chargeType: charge.chargeType ?? null,
+        accessCodeId: charge.accessCodeId ?? null,
+        origin: "installment",
+        installmentGroupId: groupId,
+        parentChargeId: chargeId,
+        createdBy: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    });
+    transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), {
+      type: "charge_split",
+      actorId: uid,
+      chargeId,
+      studentId: charge.studentId ?? null,
+      previousAmount: charge.amount ?? null,
+      parts: plan.parts,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { ok: true, parts: count };
+  });
+});
+
+/** Ao ativar a conta, leva para o aluno todas as cobranças criadas no convite (inclusive parcelas e pagamentos parciais). */
+export const linkActivatedStudentCharges = onDocumentCreated({ document: "academies/{academyId}/students/{studentId}", region }, async (event) => {
+  const data = event.data?.data();
+  const codeId = typeof data?.activationCodeId === "string" ? data.activationCodeId : "";
+  if (!codeId) return;
+  const { academyId, studentId } = event.params;
+  const charges = await firestore.collection(`academies/${academyId}/monthlyCharges`).where("accessCodeId", "==", codeId).get();
+  const batch = firestore.batch();
+  let count = 0;
+  for (const item of charges.docs) {
+    if (item.data().studentId !== codeId) continue;
+    batch.update(item.ref, { studentId, studentName: typeof data?.name === "string" ? data.name : item.data().studentName ?? "Aluno", updatedAt: FieldValue.serverTimestamp() });
+    count += 1;
+  }
+  if (count) await batch.commit();
+});
+
 export const updatePendingStudentPlan = onCall({ region }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para alterar o plano.");
   const payload = (request.data ?? {}) as { academyId?: unknown; codeId?: unknown; planId?: unknown };
@@ -1432,7 +1736,7 @@ export const generateRecurringCharges = onSchedule({ schedule: "15 3 * * *", tim
       let iterations = 0;
       while (isoDate(cursor)! <= today && iterations < 24) {
         const dueDate = isoDate(cursor)!;
-        const existing = studentCharges.some((charge) => isoDate(charge.dueDate) === dueDate && isMonthlyCharge(charge) && charge.planId === planId);
+        const existing = studentCharges.some((charge) => isoDate((charge as { billingCycleDate?: unknown }).billingCycleDate ?? charge.dueDate) === dueDate && isMonthlyCharge(charge) && charge.planId === planId);
         if (!existing) {
           const chargeId = recurringChargeId(studentSnapshot.id, planId, dueDate);
           batch.create(firestore.doc(`academies/${academyId}/monthlyCharges/${chargeId}`), {
