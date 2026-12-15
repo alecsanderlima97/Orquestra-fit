@@ -6297,3 +6297,7 @@ button:not(:disabled):active {
 .builder-gif-shortcut { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin: 4px 0 10px; }
 .builder-gif-shortcut small { color: var(--steel-500); font-size: 12px; }
 .builder-gif-shortcut button { display: inline-flex; align-items: center; gap: 6px; width: auto; min-height: 36px; margin: 0; padding: 0 14px; font-size: 13px; }
+
+/* Histórico financeiro completo do aluno */
+.student-finance-history-title { margin: 14px 0 6px; color: var(--steel-300); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.student-finance-inline .student-finance-history { max-height: 360px; overflow-y: auto; }
