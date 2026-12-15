@@ -10,6 +10,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { buildFitPortalSnapshot } from "./portal-sync.js";
 import { controlIdAccessDate, evaluateControlIdAccess, normalizeAllowedWeekdays } from "./controlid-access-policy.js";
 import { decidePendingPlanCharges } from "./pending-plan.js";
+import { applyDiscount, normalizeDiscount } from "./discount.js";
 
 initializeApp({ storageBucket: "orquestra-fit.firebasestorage.app" });
 
@@ -1007,6 +1008,44 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
  * Troca o plano de um convite de aluno ainda não ativado.
  * Plano e preço vêm do banco; a tela só informa qual convite e qual plano.
  */
+/** Define o desconto da mensalidade de um aluno ativo. Só a gestão; fica registrado em auditoria. */
+export const updateStudentDiscount = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para alterar o desconto.");
+  const payload = (request.data ?? {}) as { academyId?: unknown; studentId?: unknown; discountType?: unknown; discountValue?: unknown };
+  const academyId = readString(payload.academyId, "a academia");
+  const studentId = readString(payload.studentId, "o aluno");
+  const uid = request.auth.uid;
+  const membership = await activeMembership(academyId, uid);
+  if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode alterar o desconto.");
+  if (payload.discountType != null && payload.discountType !== "amount" && payload.discountType !== "percent") {
+    throw new HttpsError("invalid-argument", "Tipo de desconto inválido.");
+  }
+  const discount = normalizeDiscount(payload.discountType, payload.discountValue);
+  const studentRef = firestore.doc(`academies/${academyId}/students/${studentId}`);
+
+  return firestore.runTransaction(async (transaction) => {
+    const studentSnap = await transaction.get(studentRef);
+    if (!studentSnap.exists) throw new HttpsError("not-found", "Aluno não encontrado.");
+    const student = studentSnap.data() ?? {};
+    const previous = normalizeDiscount(student.discountType, student.discountValue);
+    transaction.update(studentRef, {
+      discountType: discount?.type ?? null,
+      discountValue: discount?.value ?? 0,
+      discountUpdatedAt: FieldValue.serverTimestamp(),
+      discountUpdatedBy: uid,
+    });
+    transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), {
+      type: "student_discount_updated",
+      actorId: uid,
+      targetUserId: studentId,
+      previousDiscount: previous,
+      newDiscount: discount,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { discountType: discount?.type ?? null, discountValue: discount?.value ?? 0 };
+  });
+});
+
 export const updatePendingStudentPlan = onCall({ region }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para alterar o plano.");
   const payload = (request.data ?? {}) as { academyId?: unknown; codeId?: unknown; planId?: unknown };
@@ -1043,7 +1082,7 @@ export const updatePendingStudentPlan = onCall({ region }, async (request) => {
     const firstDueDate = typeof code.initialDueDate === "string" && code.initialDueDate ? code.initialDueDate : today;
     const studentName = typeof code.invitedName === "string" ? code.invitedName : "Aluno";
     const decision = decidePendingPlanCharges({
-      codeId, studentName, plan, firstDueDate, today,
+      codeId, studentName, plan: { ...plan, price: applyDiscount(plan.price, code.discountType, code.discountValue) }, firstDueDate, today,
       monthly: monthlySnap.exists ? (monthlySnap.data() ?? {}) : null,
       fee: feeSnap.exists ? (feeSnap.data() ?? {}) : null,
     });
@@ -1385,7 +1424,7 @@ export const generateRecurringCharges = onSchedule({ schedule: "15 3 * * *", tim
       const student = studentSnapshot.data();
       const planId = typeof student.planId === "string" ? student.planId : "";
       const plan = planId ? plans.get(planId) : undefined;
-      const price = Number(plan?.price ?? student.planPrice ?? 0);
+      const price = applyDiscount(Number(plan?.price ?? student.planPrice ?? 0), student.discountType, student.discountValue);
       if (!plan || !price || price <= 0) continue;
       const studentCharges = chargesByStudent.get(studentSnapshot.id) ?? [];
       const firstDate = dateFromIso(student.nextBillingDate) ?? dateFromIso(student.initialDueDate) ?? dateFromIso(student.planStartedAt) ?? dateFromIso(student.joinedAt) ?? new Date();
