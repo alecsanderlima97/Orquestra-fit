@@ -2712,7 +2712,9 @@ type BillingStudent = { id: string; name: string; active: boolean; userId?: stri
 type BillingPlan = { id: string; name: string; price: number; interval?: string; active: boolean; registrationFee?: number; weeklyVisitLimit?: number | null; dailyEntryLimit?: number | null; allowedWeekdays?: number[] | null };
 type PaymentMethod = "pix" | "cartao_credito" | "cartao_debito" | "maquininha" | "dinheiro" | "transferencia" | "boleto";
 type ChargeType = "monthly" | "registration" | "service";
+type StudentSaleRecord = { id: string; studentId: string; description: string; amount: number; paymentMethod: string | null; date: string };
 type MonthlyCharge = { id: string; studentId: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; paymentMethod?: PaymentMethod; chargeType?: ChargeType; planId?: string | null; accessCodeId?: string | null; origin?: string };
+function moneyBRL(value: number) { return `R$ ${value.toFixed(2).replace(".", ",")}`; }
 function paymentMethodLabel(method?: PaymentMethod) { return method === "cartao_credito" ? "Cartão de crédito" : method === "cartao_debito" ? "Cartão de débito" : method === "maquininha" ? "Cartão (registro antigo)" : method === "pix" ? "Pix" : method === "dinheiro" ? "Dinheiro" : method === "transferencia" ? "Transferência" : method === "boleto" ? "Boleto" : method || ""; }
 type BodyRegion = "Membros superiores" | "Tronco anterior" | "Tronco posterior" | "Região central" | "Membros inferiores";
 type ExercisePhase = "Preparação" | "Treino principal" | "Cardio" | "Finalização";
@@ -5234,6 +5236,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   const [studentAssessments, setStudentAssessments] = useState<AssessmentRecord[]>([]);
   const [studentCharges, setStudentCharges] = useState<MonthlyCharge[]>([]);
   const [financialOpen, setFinancialOpen] = useState(false);
+  const [studentSales, setStudentSales] = useState<StudentSaleRecord[]>([]);
   const [studentExecutions, setStudentExecutions] = useState<WorkoutExecution[]>([]);
   const [studentAttendance, setStudentAttendance] = useState<AttendanceRecord[]>([]);
   const [studentFeedback, setStudentFeedback] = useState<WorkoutFeedbackRecord[]>([]);
@@ -5775,6 +5778,20 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     } finally { setSyncingControlId(false); }
   }
 
+  const financeStudentId = access.role === "admin" && financialOpen ? selectedStudent?.id ?? null : null;
+  useEffect(() => {
+    if (!financeStudentId) { setStudentSales([]); return; }
+    if (!db) {
+      setStudentSales(readLocalCollection<StudentSaleRecord>(access.academyId, "financialSales").filter((sale) => sale.studentId === financeStudentId));
+      return;
+    }
+    let cancelled = false;
+    getDocs(query(collection(db, "academies", access.academyId, "financialSales"), where("studentId", "==", financeStudentId)))
+      .then((snapshot) => { if (!cancelled) setStudentSales(snapshot.docs.map((item) => { const data = item.data() as Partial<StudentSaleRecord>; return { id: item.id, studentId: financeStudentId, description: data.description ?? "Venda", amount: Number(data.amount ?? 0), paymentMethod: data.paymentMethod ?? null, date: data.date ?? "" }; })); })
+      .catch(() => { if (!cancelled) setStudentSales([]); });
+    return () => { cancelled = true; };
+  }, [financeStudentId, access.academyId]);
+
   const orderedCharges = [...studentCharges].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const pendingCharges = orderedCharges.filter((charge) => charge.status !== "paid");
   const registrationCharge = orderedCharges.find((charge) => charge.chargeType === "registration");
@@ -5823,7 +5840,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
              <StudentRankReviewPanel student={selectedStudent} workouts={studentWorkouts} executions={studentExecutions} canPromote={access.role === "admin" || access.role === "teacher"} saving={approvingRank} onPromote={() => void approveNextStudentRank()} />
             <div className="student-profile-sections"><section><span>PROGRAMA ATUAL</span>{studentWorkouts.length > 0 ? studentWorkouts.slice(0, 3).map((workout) => <div className="student-profile-row" key={workout.id}><div><strong>{displayWorkoutName(workout.name)}</strong><small>{workout.exerciseIds.length} exercícios · publicado para o aluno</small></div><em>Ativo</em></div>) : <p className="student-profile-empty">Nenhum treino publicado ainda.</p>}</section><section><span>EVOLUÇÃO FÍSICA</span>{studentAssessments.length > 0 ? <div className="student-profile-metrics"><div><small>Peso atual</small><strong>{studentAssessments[0].weight} kg</strong></div><div><small>Altura</small><strong>{studentAssessments[0].height} cm</strong></div><div><small>Bíceps</small><strong>{studentAssessments[0].biceps ? `${studentAssessments[0].biceps} cm` : "Não informado"}</strong></div><div><small>Gordura</small><strong>{studentAssessments[0].bodyFat ? `${studentAssessments[0].bodyFat}%` : "Não informado"}</strong></div></div> : <p className="student-profile-empty">Nenhuma avaliação física registrada.</p>}</section><section><span>FINANCEIRO</span>{studentCharges.length > 0 ? <div className="student-profile-row"><div><strong>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Há cobrança pendente" : "Pagamentos em dia"}</strong><small>{studentCharges.length} cobrança(s) · próxima: {formatDate(studentCharges[0].dueDate)}</small></div><em>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Acompanhar" : "Regular"}</em></div> : <p className="student-profile-empty">Nenhuma cobrança registrada.</p>}</section></div>
             <div className="student-profile-actions"><button type="button" onClick={() => onNavigate("Treinos", selectedStudent.id)}><Dumbbell size={15} /> Gerenciar treino</button><button type="button" onClick={() => onNavigate("Avaliações", selectedStudent.id)}><Activity size={15} /> Nova avaliação</button>{access.role === "admin" && <><button type="button" className={financialOpen ? "is-open" : ""} onClick={() => setFinancialOpen((current) => !current)}><WalletCards size={15} /> {financialOpen ? "Ocultar financeiro" : "Ver financeiro"}</button><details className="student-more-options"><summary><MoreHorizontal size={15} /> Mais opções</summary><div className="published-actions-popover"><button type="button" onClick={() => void syncStudentWithControlId()} disabled={syncingControlId}><ShieldCheck size={15} /> {syncingControlId ? "Enfileirando…" : "Sincronizar catraca"}</button>{!selectedStudent.controlIdUserId && <button type="button" onClick={() => void linkExistingControlIdStudent()} disabled={syncingControlId}><ShieldCheck size={15} /> Vincular ID existente</button>}</div></details></>}</div>
-            {access.role === "admin" && financialOpen && <section className="student-finance-inline"><header><div><span>CONDIÇÃO FINANCEIRA</span><strong>Resumo de {selectedStudent.name}</strong><small>Visão exclusiva deste cadastro; nenhuma navegação para o financeiro geral.</small></div><WalletCards /></header><div className="student-finance-grid"><div><small>Mês de entrada</small><strong>{formatMonth(entryDate)}</strong></div><div><small>Plano atual</small><strong>{selectedStudent.plan || "Sem plano"}</strong></div><div><small>Inscrição</small><strong>{registrationCharge ? registrationCharge.status === "paid" ? "Paga" : "Pendente" : "Não lançada"}</strong></div><div><small>Próximo vencimento</small><strong>{nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Status</small><strong className={financialStatus === "Pagamentos em dia" ? "finance-ok" : financialStatus === "Há vencimento atrasado" ? "finance-alert" : ""}>{financialStatus}</strong></div><div><small>Histórico</small><strong>{orderedCharges.length} {orderedCharges.length === 1 ? "lançamento" : "lançamentos"}</strong></div></div>{orderedCharges.length > 0 ? <div className="student-finance-history">{orderedCharges.slice(0, 6).map((charge) => <div key={charge.id}><span><strong>{charge.planName}</strong><small>{charge.chargeType === "registration" ? "Inscrição" : charge.chargeType === "service" ? "Serviço" : "Mensalidade"} · {formatDate(charge.dueDate)}</small></span><b>R$ {charge.amount.toFixed(2).replace(".", ",")}</b><em className={charge.status === "paid" ? "finance-paid" : "finance-pending"}>{charge.status === "paid" ? "Paga" : "Pendente"}</em></div>)}</div> : <p className="student-finance-empty">Nenhuma cobrança foi lançada para este aluno. Gere a inscrição ou a mensalidade no financeiro para acompanhar aqui.</p>}</section>}
+            {access.role === "admin" && financialOpen && <section className="student-finance-inline"><header><div><span>CONDIÇÃO FINANCEIRA</span><strong>Resumo de {selectedStudent.name}</strong><small>Visão exclusiva deste cadastro; nenhuma navegação para o financeiro geral.</small></div><WalletCards /></header><div className="student-finance-grid"><div><small>Mês de entrada</small><strong>{formatMonth(entryDate)}</strong></div><div><small>Plano atual</small><strong>{selectedStudent.plan || "Sem plano"}</strong></div><div><small>Inscrição</small><strong>{registrationCharge ? registrationCharge.status === "paid" ? "Paga" : "Pendente" : "Não lançada"}</strong></div><div><small>Próximo vencimento</small><strong>{nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Status</small><strong className={financialStatus === "Pagamentos em dia" ? "finance-ok" : financialStatus === "Há vencimento atrasado" ? "finance-alert" : ""}>{financialStatus}</strong></div><div><small>Total já pago</small><strong className="finance-ok">{moneyBRL(orderedCharges.filter((charge) => charge.status === "paid").reduce((sum, charge) => sum + charge.amount, 0) + studentSales.reduce((sum, sale) => sum + sale.amount, 0))}</strong></div></div>{orderedCharges.length + studentSales.length > 0 ? <><h4 className="student-finance-history-title">Histórico · {orderedCharges.length + studentSales.length} {orderedCharges.length + studentSales.length === 1 ? "lançamento" : "lançamentos"}</h4><div className="student-finance-history">{[...orderedCharges.map((charge) => ({ id: charge.id, date: charge.dueDate, title: charge.planName, kind: charge.chargeType === "registration" ? "Inscrição" : charge.chargeType === "service" ? "Compra / serviço" : "Mensalidade", amount: charge.amount, paid: charge.status === "paid", method: charge.paymentMethod ? paymentMethodLabel(charge.paymentMethod) : null })), ...studentSales.map((sale) => ({ id: `sale-${sale.id}`, date: sale.date, title: sale.description, kind: "Compra no balcão", amount: sale.amount, paid: true, method: sale.paymentMethod ? paymentMethodLabel(sale.paymentMethod as PaymentMethod) : null }))].sort((a, b) => b.date.localeCompare(a.date)).map((entry) => <div key={entry.id}><span><strong>{entry.title}</strong><small>{entry.kind} · {entry.date ? formatDate(entry.date) : "sem data"}{entry.method ? ` · ${entry.method}` : ""}</small></span><b>{moneyBRL(entry.amount)}</b><em className={entry.paid ? "finance-paid" : "finance-pending"}>{entry.paid ? "Paga" : "Pendente"}</em></div>)}</div></> : <p className="student-finance-empty">Nenhuma cobrança foi lançada para este aluno. Gere a inscrição ou a mensalidade no financeiro para acompanhar aqui.</p>}</section>}
             {canAccessStudentMessages && <StudentMessagesPanel messages={studentMessages} body={messageBody} sending={sendingMessage} onBodyChange={setMessageBody} onSend={sendInternalMessage} />}
             {canAccessStudentMessages && <StudentWhatsAppPanel student={selectedStudent} onFeedback={onFeedback} />}
             {access.role === "admin" && <StudentAnamnesisPanel student={selectedStudent} onFeedback={onFeedback} />}
@@ -6560,6 +6577,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   const [planId, setPlanId] = useState("");
   const [availablePlans, setAvailablePlans] = useState<AcademyPlan[]>([]);
   const [firstDueDate, setFirstDueDate] = useState(() => todayIso());
+  const [paidAtSignup, setPaidAtSignup] = useState<PaymentMethod | "">("");
   const [birthDate, setBirthDate] = useState("");
   const [anatomyProfile, setAnatomyProfile] = useState<"masculino" | "feminino">("masculino");
   const [code, setCode] = useState<string | null>(null);
@@ -6600,6 +6618,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
       if (db) {
         const codeRef = doc(db, "accessCodes", invitationCode);
         const registrationChargeRef = doc(db, "academies", access.academyId, "monthlyCharges", `registration-${invitationCode}`);
+        const signupPayment = paidAtSignup ? { status: "paid" as const, paymentMethod: paidAtSignup, paidAt: serverTimestamp(), paidBy: access.userId } : { status: "pending" as const };
         const batch = writeBatch(db);
         batch.set(codeRef, {
           academyId: access.academyId,
@@ -6619,7 +6638,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             planName: selectedPlan.name,
             amount: selectedPlan.price,
             dueDate: firstDueDate,
-            status: "pending",
+            ...signupPayment,
             chargeType: "monthly",
             accessCodeId: invitationCode,
             origin: "student_registration",
@@ -6635,7 +6654,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             planName: `${selectedPlan.name} · Taxa de inscrição`,
             amount: selectedPlan.registrationFee,
             dueDate: todayIso(),
-            status: "pending",
+            ...signupPayment,
             chargeType: "registration",
             accessCodeId: invitationCode,
             origin: "student_registration",
@@ -6667,11 +6686,11 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
           writeLocalCollection(access.academyId, "students", [...students, { id, name: capitalizeName(name.trim()), email: email.trim() || null, phone: phone || null, cpf: cpf || null, address: address.trim() || null, birthDate: birthDate || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee: selectedPlan?.registrationFee ?? 0, planInterval: selectedPlan?.interval ?? null, initialDueDate: selectedPlan ? firstDueDate : null, nextBillingDate: selectedPlan ? firstDueDate : null, joinedAt: todayIso(), planStartedAt: todayIso(), teacherId: null, anatomyProfile, active: true, accessBlocked: false }]);
           if (selectedPlan && selectedPlan.price > 0) {
             const charges = readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges");
-            writeLocalCollection(access.academyId, "monthlyCharges", [...charges, { id: `local-registration-${id}`, studentId: id, studentName: capitalizeName(name.trim()), planId: selectedPlan.id, planName: selectedPlan.name, amount: selectedPlan.price, dueDate: firstDueDate, status: "pending", chargeType: "monthly", origin: "student_registration" }]);
+            writeLocalCollection(access.academyId, "monthlyCharges", [...charges, { id: `local-registration-${id}`, studentId: id, studentName: capitalizeName(name.trim()), planId: selectedPlan.id, planName: selectedPlan.name, amount: selectedPlan.price, dueDate: firstDueDate, status: paidAtSignup ? "paid" : "pending", ...(paidAtSignup ? { paymentMethod: paidAtSignup } : {}), chargeType: "monthly", origin: "student_registration" }]);
           }
           if (selectedPlan && (selectedPlan.registrationFee ?? 0) > 0) {
             const charges = readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges");
-            writeLocalCollection(access.academyId, "monthlyCharges", [...charges, { id: `local-registration-fee-${id}`, studentId: id, studentName: capitalizeName(name.trim()), planId: selectedPlan.id, planName: `${selectedPlan.name} · Taxa de inscrição`, amount: selectedPlan.registrationFee ?? 0, dueDate: todayIso(), status: "pending", chargeType: "registration", origin: "student_registration" }]);
+            writeLocalCollection(access.academyId, "monthlyCharges", [...charges, { id: `local-registration-fee-${id}`, studentId: id, studentName: capitalizeName(name.trim()), planId: selectedPlan.id, planName: `${selectedPlan.name} · Taxa de inscrição`, amount: selectedPlan.registrationFee ?? 0, dueDate: todayIso(), status: paidAtSignup ? "paid" : "pending", ...(paidAtSignup ? { paymentMethod: paidAtSignup } : {}), chargeType: "registration", origin: "student_registration" }]);
           }
         } else {
           const teachers = readLocalCollection<RegisteredTeacher>(access.academyId, "teachers");
@@ -6739,6 +6758,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
               {availablePlans.length > 0 ? <div className="plan-choices" role="radiogroup" aria-label="Plano">{availablePlans.map((item) => <button key={item.id} type="button" role="radio" aria-checked={planId === item.id} className={planId === item.id ? "selected" : ""} onClick={() => setPlanId(item.id)}><strong>{item.name}</strong><span>{money(item.price)} · {item.interval}</span>{(item.registrationFee ?? 0) > 0 && <small>+ inscrição {money(item.registrationFee!)}</small>}</button>)}</div>
                 : <label>Plano<select value={plan} onChange={(event) => setPlan(event.target.value)}><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select><small>Sem planos com valor cadastrados. A cobrança pode ser criada depois.</small></label>}
               {selectedPlan && <label>Primeiro vencimento<input type="date" value={firstDueDate} onChange={(event) => setFirstDueDate(event.target.value)} min={todayIso()} /></label>}
+              {selectedPlan && selectedPlan.price > 0 && <label>Pagamento<select value={paidAtSignup} onChange={(event) => setPaidAtSignup(event.target.value as PaymentMethod | "")}><option value="">Ainda não pagou · fica pendente no Financeiro</option><option value="pix">Já pagou · Pix</option><option value="cartao_debito">Já pagou · Cartão de débito</option><option value="cartao_credito">Já pagou · Cartão de crédito</option><option value="dinheiro">Já pagou · Dinheiro</option></select><small>{paidAtSignup ? `A 1ª mensalidade${(selectedPlan.registrationFee ?? 0) > 0 ? " e a inscrição" : ""} entram como pagas no Financeiro.` : "Você pode dar baixa depois em Financeiro → Receber."}</small></label>}
             </div>}
             {role === "student" && step === 2 && <div className="wizard-panel" key="s2">
               <label>Data de nascimento<input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} max={todayIso()} autoFocus /></label>
@@ -6750,7 +6770,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
               </details>
             </div>}
             {role === "student" && step === 3 && <div className="wizard-panel wizard-review" key="s3">
-              <dl><div><dt>Aluno</dt><dd>{name}</dd></div><div><dt>WhatsApp</dt><dd>{phone || "não informado"}</dd></div><div><dt>Plano</dt><dd>{selectedPlanName}{selectedPlan ? ` · ${money(selectedPlan.price)}` : ""}</dd></div>{selectedPlan && <div><dt>1º vencimento</dt><dd>{formatDate(firstDueDate)}</dd></div>}{selectedPlan && (selectedPlan.registrationFee ?? 0) > 0 && <div><dt>Inscrição</dt><dd>{money(selectedPlan.registrationFee!)} hoje</dd></div>}<div><dt>Acesso</dt><dd>{email.trim() || "usuário e senha (sem e-mail)"}</dd></div></dl>
+              <dl><div><dt>Aluno</dt><dd>{name}</dd></div><div><dt>WhatsApp</dt><dd>{phone || "não informado"}</dd></div><div><dt>Plano</dt><dd>{selectedPlanName}{selectedPlan ? ` · ${money(selectedPlan.price)}` : ""}</dd></div>{selectedPlan && <div><dt>1º vencimento</dt><dd>{formatDate(firstDueDate)}</dd></div>}{selectedPlan && selectedPlan.price > 0 && <div><dt>Pagamento</dt><dd>{paidAtSignup ? `Pago · ${paymentMethodLabel(paidAtSignup)}` : "Pendente"}</dd></div>}{selectedPlan && (selectedPlan.registrationFee ?? 0) > 0 && <div><dt>Inscrição</dt><dd>{money(selectedPlan.registrationFee!)} hoje</dd></div>}<div><dt>Acesso</dt><dd>{email.trim() || "usuário e senha (sem e-mail)"}</dd></div></dl>
               {phoneReady && <label className="welcome-toggle"><input type="checkbox" checked={sendWelcome} onChange={(event) => setSendWelcome(event.target.checked)} /><span>Mensagem de boas-vindas<small>Agradece em nome da academia e envia o link do app com o código.</small></span></label>}
             </div>}
             {role === "teacher" && step === 1 && <div className="wizard-panel" key="t1">
