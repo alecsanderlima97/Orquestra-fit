@@ -35,6 +35,7 @@ const WorkoutShareCard = dynamic(() => import("@/components/workouts/workout-sha
 const FinanceModule = dynamic(() => import("@/components/finance/finance-module-v2").then((module) => module.FinanceModule), { ssr: false, loading: () => <ModuleLoading label="Carregando financeiro" /> });
 const StockModule = dynamic(() => import("@/components/stock/stock-module").then((module) => module.StockModule), { ssr: false, loading: () => <ModuleLoading label="Carregando estoque" /> });
 import { announceScreen } from "@/lib/assistant/screen-guides";
+import { applyDiscount, normalizeDiscount } from "@/lib/billing/discount";
 const AppGuide = dynamic(() => import("@/components/assistant/app-guide").then((module) => module.AppGuide), { ssr: false });
 
 function ModuleLoading({ label }: { label: string }) {
@@ -2457,6 +2458,8 @@ type RegisteredStudent = {
   plan: string;
   planId?: string | null;
   planPrice?: number | null;
+  discountType?: "amount" | "percent" | null;
+  discountValue?: number | null;
   weeklyVisitLimit?: number | null;
   dailyEntryLimit?: number | null;
   allowedWeekdays?: number[] | null;
@@ -5244,6 +5247,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   const [editCpf, setEditCpf] = useState("");
   const [editBirthDate, setEditBirthDate] = useState("");
   const [editPlan, setEditPlan] = useState("Mensal");
+  const [editDiscountType, setEditDiscountType] = useState<"" | "amount" | "percent">("");
+  const [editDiscountValue, setEditDiscountValue] = useState("");
   const [editTeacherId, setEditTeacherId] = useState("");
   const [editAnatomyProfile, setEditAnatomyProfile] = useState<"masculino" | "feminino">("masculino");
   const [studentWorkouts, setStudentWorkouts] = useState<WorkoutRecord[]>([]);
@@ -5477,6 +5482,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     setEditCpf(selectedStudent.cpf ?? "");
     setEditBirthDate(selectedStudent.birthDate ?? "");
     setEditPlan(selectedStudent.plan);
+    setEditDiscountType(selectedStudent.discountType ?? "");
+    setEditDiscountValue(selectedStudent.discountValue ? String(selectedStudent.discountValue).replace(".", ",") : "");
     setEditTeacherId(selectedStudent.teacherId ?? "");
     setEditAnatomyProfile(selectedStudent.anatomyProfile === "feminino" ? "feminino" : "masculino");
   }, [selectedStudent]);
@@ -5545,8 +5552,12 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       planInterval: selectedBillingPlan?.interval ?? null,
       weeklyVisitLimit: selectedBillingPlan?.weeklyVisitLimit ?? null,
     } : {};
+    const nextDiscount = normalizeDiscount(editDiscountType, editDiscountValue.replace(",", "."));
+    const currentDiscount = normalizeDiscount(selectedStudent.discountType, selectedStudent.discountValue);
+    const discountChanged = nextDiscount?.type !== currentDiscount?.type || nextDiscount?.value !== currentDiscount?.value;
+    if (editDiscountType && !nextDiscount) { onFeedback("Informe o valor do desconto ou escolha Sem desconto."); return; }
     if (!db) {
-      const nextStudents = students.map((student) => student.id === selectedStudent.id ? { ...student, name: capitalizeName(editName.trim()), email: editEmail.trim() || null, phone: editPhone.trim() || null, cpf: editCpf.trim() || null, birthDate: editBirthDate || null, plan: editPlan, ...planChanges, teacherId: editTeacherId || null, anatomyProfile: editAnatomyProfile } : student);
+      const nextStudents = students.map((student) => student.id === selectedStudent.id ? { ...student, name: capitalizeName(editName.trim()), email: editEmail.trim() || null, phone: editPhone.trim() || null, cpf: editCpf.trim() || null, birthDate: editBirthDate || null, plan: editPlan, ...planChanges, discountType: nextDiscount?.type ?? null, discountValue: nextDiscount?.value ?? 0, teacherId: editTeacherId || null, anatomyProfile: editAnatomyProfile } : student);
       setStudents(nextStudents);
       writeLocalCollection(access.academyId, "students", nextStudents);
       void recordAuditEvent({ academyId: access.academyId, userId: access.userId, userName: access.user.displayName, userEmail: access.user.email, role: access.role, action: "student_updated", label: "Cadastro de aluno atualizado", details: selectedStudent.name });
@@ -5563,6 +5574,10 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
         birthDate: editBirthDate || null,
       };
       await updateDoc(doc(db, "academies", access.academyId, "students", selectedStudent.id), access.role === "admin" ? { ...personalData, plan: editPlan, ...planChanges, teacherId: editTeacherId || null, anatomyProfile: editAnatomyProfile } : personalData);
+      if (discountChanged) {
+        if (!functions) throw new Error("functions-unavailable");
+        await httpsCallable<{ academyId: string; studentId: string; discountType: string | null; discountValue: number }, { discountType: string | null; discountValue: number }>(functions, "updateStudentDiscount")({ academyId: access.academyId, studentId: selectedStudent.id, discountType: nextDiscount?.type ?? null, discountValue: nextDiscount?.value ?? 0 });
+      }
       void recordAuditEvent({ academyId: access.academyId, userId: access.userId, userName: access.user.displayName, userEmail: access.user.email, role: access.role, action: "student_updated", label: "Cadastro de aluno atualizado", details: selectedStudent.name });
       onFeedback("Dados do aluno atualizados.");
     } catch {
@@ -5869,6 +5884,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
               <label>Data de nascimento<input type="date" value={editBirthDate} onChange={(event) => setEditBirthDate(event.target.value)} max={todayIso()} /><small>{calculateAge(editBirthDate) !== null ? `${calculateAge(editBirthDate)} anos` : "Usada para idade e mensagem de aniversário."}</small></label>
               <label>Perfil anatômico<select value={editAnatomyProfile} onChange={(event) => setEditAnatomyProfile(event.target.value === "feminino" ? "feminino" : "masculino")}><option value="masculino">Masculino</option><option value="feminino">Feminino</option></select><small>Usado para mostrar o boneco correspondente no treino.</small></label>
               {access.role === "admin" ? <label>Plano<select value={editPlan} onChange={(event) => setEditPlan(event.target.value)}><option value="Sem plano">Sem plano</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.name}>{plan.name} · R$ {plan.price.toFixed(2).replace(".", ",")}</option>)}</select></label> : <div className="protected-field"><span>Plano atual</span><strong>{selectedStudent.plan}</strong><small>Alteração exclusiva da gestão.</small></div>}
+              {access.role === "admin" && <label>Desconto na mensalidade<select value={editDiscountType} onChange={(event) => setEditDiscountType(event.target.value as "" | "amount" | "percent")}><option value="">Sem desconto</option><option value="amount">Em reais (R$)</option><option value="percent">Em porcentagem (%)</option></select></label>}
+              {access.role === "admin" && editDiscountType && <label>{editDiscountType === "percent" ? "Porcentagem" : "Valor do desconto"}<input inputMode="decimal" value={editDiscountValue} onChange={(event) => setEditDiscountValue(event.target.value.replace(/[^0-9.,]/g, ""))} placeholder={editDiscountType === "percent" ? "Ex.: 10" : "Ex.: 20,00"} /><small>Vale para as próximas mensalidades geradas.</small></label>}
               {access.role === "admin" && <label>Professor responsável<select value={editTeacherId} onChange={(event) => setEditTeacherId(event.target.value)}><option value="">Sem professor definido</option>{teachers.filter((teacher) => teacher.active !== false).map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.name}</option>)}</select></label>}
               <button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : "Salvar alterações"}</button>
             </form> : <p className="student-profile-empty student-profile-readonly">A edição de dados pessoais e permissões é exclusiva da gestão.</p>}
@@ -6592,6 +6609,8 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   const [availablePlans, setAvailablePlans] = useState<AcademyPlan[]>([]);
   const [firstDueDate, setFirstDueDate] = useState(() => todayIso());
   const [paidAtSignup, setPaidAtSignup] = useState<PaymentMethod | "">("");
+  const [signupDiscountType, setSignupDiscountType] = useState<"" | "amount" | "percent">("");
+  const [signupDiscountValue, setSignupDiscountValue] = useState("");
   const [birthDate, setBirthDate] = useState("");
   const [anatomyProfile, setAnatomyProfile] = useState<"masculino" | "feminino">("masculino");
   const [code, setCode] = useState<string | null>(null);
@@ -6616,6 +6635,8 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
 
   const selectedPlan = availablePlans.find((item) => item.id === planId);
   const selectedPlanName = selectedPlan?.name || plan;
+  const signupDiscount = normalizeDiscount(signupDiscountType, signupDiscountValue.replace(",", "."));
+  const discountedPrice = selectedPlan ? applyDiscount(selectedPlan.price, signupDiscount?.type, signupDiscount?.value) : 0;
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -6639,18 +6660,18 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
           role,
           invitedName: capitalizeName(name.trim()),
           invitedEmail: email.trim() || null,
-          ...(role === "student" ? { phone: phone || null, cpf: cpf || null, address: address.trim() || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planInterval: selectedPlan?.interval ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee: selectedPlan?.registrationFee ?? 0, initialDueDate: selectedPlan ? firstDueDate : null, anatomyProfile, birthDate: birthDate || null } : { phone: phone || null, cpf: cpf || null, birthDate: birthDate || null, cref: cref.trim() || null, specialty: capitalizeName(specialty.trim()) || null }),
+          ...(role === "student" ? { phone: phone || null, cpf: cpf || null, address: address.trim() || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planInterval: selectedPlan?.interval ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee: selectedPlan?.registrationFee ?? 0, initialDueDate: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, anatomyProfile, birthDate: birthDate || null } : { phone: phone || null, cpf: cpf || null, birthDate: birthDate || null, cref: cref.trim() || null, specialty: capitalizeName(specialty.trim()) || null }),
           active: true,
           createdBy: access.userId,
           createdAt: serverTimestamp(),
         });
-        if (role === "student" && selectedPlan && selectedPlan.price > 0) {
+        if (role === "student" && selectedPlan && discountedPrice > 0) {
           batch.set(registrationChargeRef, {
             studentId: invitationCode,
             studentName: capitalizeName(name.trim()),
             planId: selectedPlan.id,
             planName: selectedPlan.name,
-            amount: selectedPlan.price,
+            amount: discountedPrice,
             dueDate: firstDueDate,
             ...signupPayment,
             chargeType: "monthly",
@@ -6697,10 +6718,10 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
         const id = `local-${role}-${Date.now()}`;
         if (role === "student") {
           const students = readLocalCollection<RegisteredStudent>(access.academyId, "students");
-          writeLocalCollection(access.academyId, "students", [...students, { id, name: capitalizeName(name.trim()), email: email.trim() || null, phone: phone || null, cpf: cpf || null, address: address.trim() || null, birthDate: birthDate || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee: selectedPlan?.registrationFee ?? 0, planInterval: selectedPlan?.interval ?? null, initialDueDate: selectedPlan ? firstDueDate : null, nextBillingDate: selectedPlan ? firstDueDate : null, joinedAt: todayIso(), planStartedAt: todayIso(), teacherId: null, anatomyProfile, active: true, accessBlocked: false }]);
-          if (selectedPlan && selectedPlan.price > 0) {
+          writeLocalCollection(access.academyId, "students", [...students, { id, name: capitalizeName(name.trim()), email: email.trim() || null, phone: phone || null, cpf: cpf || null, address: address.trim() || null, birthDate: birthDate || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee: selectedPlan?.registrationFee ?? 0, planInterval: selectedPlan?.interval ?? null, initialDueDate: selectedPlan ? firstDueDate : null, nextBillingDate: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, joinedAt: todayIso(), planStartedAt: todayIso(), teacherId: null, anatomyProfile, active: true, accessBlocked: false }]);
+          if (selectedPlan && discountedPrice > 0) {
             const charges = readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges");
-            writeLocalCollection(access.academyId, "monthlyCharges", [...charges, { id: `local-registration-${id}`, studentId: id, studentName: capitalizeName(name.trim()), planId: selectedPlan.id, planName: selectedPlan.name, amount: selectedPlan.price, dueDate: firstDueDate, status: paidAtSignup ? "paid" : "pending", ...(paidAtSignup ? { paymentMethod: paidAtSignup } : {}), chargeType: "monthly", origin: "student_registration" }]);
+            writeLocalCollection(access.academyId, "monthlyCharges", [...charges, { id: `local-registration-${id}`, studentId: id, studentName: capitalizeName(name.trim()), planId: selectedPlan.id, planName: selectedPlan.name, amount: discountedPrice, dueDate: firstDueDate, status: paidAtSignup ? "paid" : "pending", ...(paidAtSignup ? { paymentMethod: paidAtSignup } : {}), chargeType: "monthly", origin: "student_registration" }]);
           }
           if (selectedPlan && (selectedPlan.registrationFee ?? 0) > 0) {
             const charges = readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges");
@@ -6772,7 +6793,8 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
               {availablePlans.length > 0 ? <div className="plan-choices" role="radiogroup" aria-label="Plano">{availablePlans.map((item) => <button key={item.id} type="button" role="radio" aria-checked={planId === item.id} className={planId === item.id ? "selected" : ""} onClick={() => setPlanId(item.id)}><strong>{item.name}</strong><span>{money(item.price)} · {item.interval}</span>{(item.registrationFee ?? 0) > 0 && <small>+ inscrição {money(item.registrationFee!)}</small>}</button>)}</div>
                 : <label>Plano<select value={plan} onChange={(event) => setPlan(event.target.value)}><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select><small>Sem planos com valor cadastrados. A cobrança pode ser criada depois.</small></label>}
               {selectedPlan && <label>Primeiro vencimento<input type="date" value={firstDueDate} onChange={(event) => setFirstDueDate(event.target.value)} min={todayIso()} /></label>}
-              {selectedPlan && selectedPlan.price > 0 && <label>Pagamento<select value={paidAtSignup} onChange={(event) => setPaidAtSignup(event.target.value as PaymentMethod | "")}><option value="">Ainda não pagou · fica pendente no Financeiro</option><option value="pix">Já pagou · Pix</option><option value="cartao_debito">Já pagou · Cartão de débito</option><option value="cartao_credito">Já pagou · Cartão de crédito</option><option value="dinheiro">Já pagou · Dinheiro</option></select><small>{paidAtSignup ? `A 1ª mensalidade${(selectedPlan.registrationFee ?? 0) > 0 ? " e a inscrição" : ""} entram como pagas no Financeiro.` : "Você pode dar baixa depois em Financeiro → Receber."}</small></label>}
+              {selectedPlan && selectedPlan.price > 0 && <div className="signup-discount"><label>Desconto<select value={signupDiscountType} onChange={(event) => setSignupDiscountType(event.target.value as "" | "amount" | "percent")}><option value="">Sem desconto</option><option value="amount">Em reais (R$)</option><option value="percent">Em porcentagem (%)</option></select></label>{signupDiscountType && <label>{signupDiscountType === "percent" ? "Porcentagem" : "Valor"}<input inputMode="decimal" value={signupDiscountValue} onChange={(event) => setSignupDiscountValue(event.target.value.replace(/[^0-9.,]/g, ""))} placeholder={signupDiscountType === "percent" ? "Ex.: 10" : "Ex.: 20,00"} /></label>}{signupDiscount && <small>Mensalidade fica {money(discountedPrice)} (de {money(selectedPlan.price)}).</small>}</div>}
+              {selectedPlan && discountedPrice > 0 && <label>Pagamento<select value={paidAtSignup} onChange={(event) => setPaidAtSignup(event.target.value as PaymentMethod | "")}><option value="">Ainda não pagou · fica pendente no Financeiro</option><option value="pix">Já pagou · Pix</option><option value="cartao_debito">Já pagou · Cartão de débito</option><option value="cartao_credito">Já pagou · Cartão de crédito</option><option value="dinheiro">Já pagou · Dinheiro</option></select><small>{paidAtSignup ? `A 1ª mensalidade${(selectedPlan.registrationFee ?? 0) > 0 ? " e a inscrição" : ""} entram como pagas no Financeiro.` : "Você pode dar baixa depois em Financeiro → Receber."}</small></label>}
             </div>}
             {role === "student" && step === 2 && <div className="wizard-panel" key="s2">
               <label>Data de nascimento<input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} max={todayIso()} autoFocus /></label>
@@ -6784,7 +6806,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
               </details>
             </div>}
             {role === "student" && step === 3 && <div className="wizard-panel wizard-review" key="s3">
-              <dl><div><dt>Aluno</dt><dd>{name}</dd></div><div><dt>WhatsApp</dt><dd>{phone || "não informado"}</dd></div><div><dt>Plano</dt><dd>{selectedPlanName}{selectedPlan ? ` · ${money(selectedPlan.price)}` : ""}</dd></div>{selectedPlan && <div><dt>1º vencimento</dt><dd>{formatDate(firstDueDate)}</dd></div>}{selectedPlan && selectedPlan.price > 0 && <div><dt>Pagamento</dt><dd>{paidAtSignup ? `Pago · ${paymentMethodLabel(paidAtSignup)}` : "Pendente"}</dd></div>}{selectedPlan && (selectedPlan.registrationFee ?? 0) > 0 && <div><dt>Inscrição</dt><dd>{money(selectedPlan.registrationFee!)} hoje</dd></div>}<div><dt>Acesso</dt><dd>{email.trim() || "usuário e senha (sem e-mail)"}</dd></div></dl>
+              <dl><div><dt>Aluno</dt><dd>{name}</dd></div><div><dt>WhatsApp</dt><dd>{phone || "não informado"}</dd></div><div><dt>Plano</dt><dd>{selectedPlanName}{selectedPlan ? ` · ${money(discountedPrice)}` : ""}{selectedPlan && signupDiscount ? ` (desconto de ${signupDiscount.type === "percent" ? `${signupDiscount.value}%` : money(signupDiscount.value)})` : ""}</dd></div>{selectedPlan && <div><dt>1º vencimento</dt><dd>{formatDate(firstDueDate)}</dd></div>}{selectedPlan && discountedPrice > 0 && <div><dt>Pagamento</dt><dd>{paidAtSignup ? `Pago · ${paymentMethodLabel(paidAtSignup)}` : "Pendente"}</dd></div>}{selectedPlan && (selectedPlan.registrationFee ?? 0) > 0 && <div><dt>Inscrição</dt><dd>{money(selectedPlan.registrationFee!)} hoje</dd></div>}<div><dt>Acesso</dt><dd>{email.trim() || "usuário e senha (sem e-mail)"}</dd></div></dl>
               {phoneReady && <label className="welcome-toggle"><input type="checkbox" checked={sendWelcome} onChange={(event) => setSendWelcome(event.target.checked)} /><span>Mensagem de boas-vindas<small>Agradece em nome da academia e envia o link do app com o código.</small></span></label>}
             </div>}
             {role === "teacher" && step === 1 && <div className="wizard-panel" key="t1">

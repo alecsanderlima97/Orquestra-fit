@@ -99,8 +99,21 @@ service cloud.firestore {
         request.resource.data.get('dailyEntryLimit', 1) == invitation.get('dailyEntryLimit', 1) &&
         request.resource.data.get('allowedWeekdays', []) == invitation.get('allowedWeekdays', []) &&
         request.resource.data.get('registrationFee', 0) == invitation.get('registrationFee', 0) &&
+        request.resource.data.get('discountType', null) == invitation.get('discountType', null) &&
+        request.resource.data.get('discountValue', 0) == invitation.get('discountValue', 0) &&
         request.resource.data.get('approvedRank', 'Bronze') == 'Bronze' &&
-        request.resource.data.active == true && request.resource.data.accessBlocked == false;
+        request.resource.data.active == true && request.resource.data.accessBlocked == false &&
+        request.resource.data.keys().hasOnly(['userId', 'name', 'email', 'username', 'plan', 'planId',
+          'planInterval', 'planPrice', 'weeklyVisitLimit', 'dailyEntryLimit', 'allowedWeekdays',
+          'registrationFee', 'initialDueDate', 'nextBillingDate', 'planStartedAt', 'joinedAt',
+          'anatomyProfile', 'birthDate', 'phone', 'cpf', 'address', 'active', 'accessBlocked',
+          'activationCodeId', 'createdAt', 'discountType', 'discountValue']);
+    }
+
+    // Campos financeiros que só a gestão define (desconto e liberação de cobrança).
+    function hasManagedFinanceFields(data) {
+      return data.keys().hasAny(['discountType', 'discountValue', 'discountUpdatedAt',
+        'discountUpdatedBy', 'accessOverrideChargeIds']);
     }
 
     match /accessCodes/{codeId} {
@@ -180,7 +193,8 @@ service cloud.firestore {
       allow read: if isAdmin(academyId) ||
         isTeacher(academyId) ||
         (isStudent(academyId) && studentId == request.auth.uid);
-      allow create: if isAdmin(academyId) || isTeacher(academyId) ||
+      allow create: if isAdmin(academyId) ||
+        (isTeacher(academyId) && !hasManagedFinanceFields(request.resource.data)) ||
         (studentId == request.auth.uid &&
           request.resource.data.activationCodeId is string &&
           validInvitation(request.resource.data.activationCodeId, academyId, 'student') && invitedStudentData());
