@@ -36,6 +36,7 @@ const FinanceModule = dynamic(() => import("@/components/finance/finance-module-
 const StockModule = dynamic(() => import("@/components/stock/stock-module").then((module) => module.StockModule), { ssr: false, loading: () => <ModuleLoading label="Carregando estoque" /> });
 import { announceScreen } from "@/lib/assistant/screen-guides";
 import { applyDiscount, normalizeDiscount } from "@/lib/billing/discount";
+import { planInstallments, planPartialPayment, suggestInstallments } from "@/lib/billing/charge-payments";
 const AppGuide = dynamic(() => import("@/components/assistant/app-guide").then((module) => module.AppGuide), { ssr: false });
 
 function ModuleLoading({ label }: { label: string }) {
@@ -2723,7 +2724,7 @@ type BillingPlan = { id: string; name: string; price: number; interval?: string;
 type PaymentMethod = "pix" | "cartao_credito" | "cartao_debito" | "maquininha" | "dinheiro" | "transferencia" | "boleto";
 type ChargeType = "monthly" | "registration" | "service";
 type StudentSaleRecord = { id: string; studentId: string; description: string; amount: number; paymentMethod: string | null; date: string };
-type MonthlyCharge = { id: string; studentId: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; paymentMethod?: PaymentMethod; chargeType?: ChargeType; planId?: string | null; accessCodeId?: string | null; origin?: string };
+type MonthlyCharge = { id: string; studentId: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; paymentMethod?: PaymentMethod; chargeType?: ChargeType; planId?: string | null; accessCodeId?: string | null; origin?: string; originalAmount?: number; receivedAmount?: number; basePlanName?: string; installmentGroupId?: string; billingCycleDate?: string; parentChargeId?: string };
 function moneyBRL(value: number) { return `R$ ${value.toFixed(2).replace(".", ",")}`; }
 function paymentMethodLabel(method?: PaymentMethod) { return method === "cartao_credito" ? "Cartão de crédito" : method === "cartao_debito" ? "Cartão de débito" : method === "maquininha" ? "Cartão (registro antigo)" : method === "pix" ? "Pix" : method === "dinheiro" ? "Dinheiro" : method === "transferencia" ? "Transferência" : method === "boleto" ? "Boleto" : method || ""; }
 type BodyRegion = "Membros superiores" | "Tronco anterior" | "Tronco posterior" | "Região central" | "Membros inferiores";
@@ -4469,6 +4470,10 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
   const [paymentCharge, setPaymentCharge] = useState<MonthlyCharge | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("pix");
   const [savingPayment, setSavingPayment] = useState(false);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentRequestId, setPaymentRequestId] = useState("");
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitParts, setSplitParts] = useState<{ amount: string; dueDate: string }[]>([]);
 
   useEffect(() => {
     if (!db) {
@@ -4585,22 +4590,81 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
     setPlanAllowedWeekdays([]);
   }
 
+  const money = moneyBRL;
+
+  function newRequestId() {
+    return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  function openPayment(charge: MonthlyCharge) {
+    setPaymentCharge(charge);
+    setPaymentAmount(maskCurrency(String(Math.round(charge.amount * 100))));
+    setPaymentRequestId(newRequestId());
+    setSplitMode(false);
+    setSplitParts(suggestInstallments(charge.amount, 2, charge.dueDate).map((part) => ({ amount: maskCurrency(String(Math.round(part.amount * 100))), dueDate: part.dueDate })));
+  }
+
+  function changeSplitCount(count: number) {
+    if (!paymentCharge) return;
+    setSplitParts(suggestInstallments(paymentCharge.amount, count, splitParts[0]?.dueDate || paymentCharge.dueDate).map((part) => ({ amount: maskCurrency(String(Math.round(part.amount * 100))), dueDate: part.dueDate })));
+  }
+
+  function callableError(error: unknown, fallback: string) {
+    const code = error instanceof Error && "code" in error ? String((error as { code: string }).code) : "";
+    return code.includes("invalid-argument") || code.includes("failed-precondition") ? (error as Error).message : fallback;
+  }
+
   async function confirmPayment() {
     if (!paymentCharge) return;
-    if (!db) {
-      const nextCharges = charges.map((charge) => charge.id === paymentCharge.id ? { ...charge, status: "paid" as const, paymentMethod } : charge);
+    const received = parseCurrency(paymentAmount);
+    const plan = planPartialPayment(paymentCharge.amount, received);
+    if (!plan.ok) { onFeedback(plan.reason); return; }
+    if (!db || !functions) {
+      const base = paymentCharge.basePlanName ?? paymentCharge.planName;
+      const cycle = paymentCharge.billingCycleDate ?? paymentCharge.dueDate;
+      const nextCharges: MonthlyCharge[] = plan.full
+        ? charges.map((charge) => charge.id === paymentCharge.id ? { ...charge, status: "paid" as const, paymentMethod } : charge)
+        : [...charges.map((charge) => charge.id === paymentCharge.id ? { ...charge, amount: plan.remaining, originalAmount: charge.originalAmount ?? charge.amount, receivedAmount: (charge.receivedAmount ?? 0) + plan.paid, basePlanName: base, billingCycleDate: cycle } : charge),
+          { ...paymentCharge, id: `${paymentCharge.id}-pg-${paymentRequestId}`, planName: `${base} · pagamento parcial`, amount: plan.paid, status: "paid" as const, paymentMethod, billingCycleDate: cycle, parentChargeId: paymentCharge.id, origin: "partial_payment" }];
       setCharges(nextCharges);
       writeLocalCollection(access.academyId, "monthlyCharges", nextCharges);
       setPaymentCharge(null);
-      onFeedback("Pagamento registrado no modo local.");
+      onFeedback(plan.full ? "Pagamento registrado no modo local." : `Recebido ${money(plan.paid)}. Falta ${money(plan.remaining)}.`);
       return;
     }
     setSavingPayment(true);
     try {
-      await updateDoc(doc(db, "academies", access.academyId, "monthlyCharges", paymentCharge.id), { status: "paid", paymentMethod, paidAt: serverTimestamp(), paidBy: access.userId });
+      await httpsCallable(functions, "receiveChargePayment")({ academyId: access.academyId, chargeId: paymentCharge.id, amount: plan.paid, method: paymentMethod, requestId: paymentRequestId });
       setPaymentCharge(null);
-      onFeedback("Pagamento registrado e mensalidade baixada.");
-    } catch { onFeedback("Não foi possível registrar o pagamento."); }
+      onFeedback(plan.full ? "Pagamento registrado e mensalidade baixada." : `Recebido ${money(plan.paid)}. Falta ${money(plan.remaining)}.`);
+    } catch (error) { onFeedback(callableError(error, "Não foi possível registrar o pagamento.")); }
+    finally { setSavingPayment(false); }
+  }
+
+  async function confirmSplit() {
+    if (!paymentCharge) return;
+    const parts = splitParts.map((part) => ({ amount: parseCurrency(part.amount), dueDate: part.dueDate }));
+    const plan = planInstallments(paymentCharge.amount, parts);
+    if (!plan.ok) { onFeedback(plan.reason); return; }
+    const count = plan.parts.length;
+    if (!db || !functions) {
+      const base = paymentCharge.basePlanName ?? paymentCharge.planName;
+      const cycle = paymentCharge.billingCycleDate ?? paymentCharge.dueDate;
+      const group = paymentCharge.installmentGroupId ?? paymentCharge.id;
+      const children: MonthlyCharge[] = plan.parts.slice(1).map((part, index) => ({ ...paymentCharge, id: `${paymentCharge.id}-${paymentRequestId}-${index + 2}`, planName: `${base} · parcela ${index + 2}/${count}`, basePlanName: base, amount: part.amount, dueDate: part.dueDate, status: "pending" as const, billingCycleDate: cycle, installmentGroupId: group, parentChargeId: paymentCharge.id, origin: "installment" }));
+      const nextCharges = [...charges.map((charge) => charge.id === paymentCharge.id ? { ...charge, amount: plan.parts[0].amount, dueDate: plan.parts[0].dueDate, planName: `${base} · parcela 1/${count}`, basePlanName: base, originalAmount: charge.originalAmount ?? charge.amount, installmentGroupId: group, billingCycleDate: cycle } : charge), ...children].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+      setCharges(nextCharges);
+      writeLocalCollection(access.academyId, "monthlyCharges", nextCharges);
+      setPaymentCharge(null);
+      onFeedback(`Cobrança dividida em ${count} parcelas no modo local.`);
+      return;
+    }
+    setSavingPayment(true);
+    try {
+      await httpsCallable(functions, "splitCharge")({ academyId: access.academyId, chargeId: paymentCharge.id, parts: plan.parts, requestId: paymentRequestId });
+      setPaymentCharge(null);
+      onFeedback(`Cobrança dividida em ${count} parcelas.`);
+    } catch (error) { onFeedback(callableError(error, "Não foi possível parcelar agora.")); }
     finally { setSavingPayment(false); }
   }
 
@@ -4657,8 +4721,20 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
         <article className="workspace-panel billing-overview"><header><div><span>LEITURA DO MÊS</span><h3>Resumo financeiro</h3></div><small>{upcomingCount ? `${upcomingCount} vencendo em até 7 dias` : "Nenhum vencimento próximo"}</small></header><div className="billing-automation-note"><Check size={14} /> Cobranças recorrentes geradas automaticamente todos os dias</div><div className="billing-summary-grid"><div><small>Previsto</small><strong>R$ {totals.total.toFixed(2).replace(".", ",")}</strong></div><div className="received"><small>Recebido</small><strong>R$ {totals.received.toFixed(2).replace(".", ",")}</strong></div><div className="overdue"><small>Vencido</small><strong>R$ {totals.overdue.toFixed(2).replace(".", ",")}</strong></div></div><div className="billing-progress"><span style={{ width: `${totals.total ? Math.min(100, (totals.received / totals.total) * 100) : 0}%` }} /></div><div className="billing-progress-label"><span>{totals.total ? Math.round((totals.received / totals.total) * 100) : 0}% recebido</span><span>Em aberto: R$ {totals.open.toFixed(2).replace(".", ",")}</span></div></article>
       </section>
       <section className="workspace-panel plans-list-panel billing-plans-panel"><header><div><span>PLANOS CADASTRADOS</span><h3>{visiblePlans.length} de {plans.length} planos</h3></div></header><div className="finance-account-filters"><input type="search" aria-label="Buscar planos" placeholder="Nome, periodicidade ou valor" value={planSearch} onChange={(event) => setPlanSearch(event.target.value)} /><select aria-label="Filtrar situação dos planos" value={planStatus} onChange={(event) => setPlanStatus(event.target.value)}><option>Todos</option><option>Ativos</option><option>Inativos</option></select></div><div className="plans-list">{visiblePlans.length === 0 ? <div className="directory-empty"><WalletCards /><p>Nenhum plano cadastrado ainda.</p></div> : visiblePlans.map((plan) => { const interval = plan.interval ?? "Mensal"; return <div className="plan-row" key={plan.id}><div><strong>{plan.name}</strong><small>{interval} · {plan.active ? "Disponível" : "Desativado"} · {plan.weeklyVisitLimit ? "Até " + plan.weeklyVisitLimit + " dias de acesso/semana" : "Sem limite semanal"}{(plan.registrationFee ?? 0) > 0 ? ` · Inscrição única ${moneyLabel(plan.registrationFee ?? 0)}` : " · Sem taxa de inscrição"}</small></div><b>{moneyLabel(plan.price)} / {interval.toLowerCase()}</b><div className="row-actions"><button type="button" className="plan-edit" onClick={() => editPlan(plan)}>Editar</button><button type="button" className={plan.active ? "plan-disable" : "plan-enable"} onClick={() => void toggleBillingPlan(plan)}>{plan.active ? "Desativar" : "Ativar"}</button></div></div>; })}</div></section>
-      <section className="workspace-panel charges-panel"><header><div><span>ACOMPANHAMENTO</span><h3>{charges.length} {charges.length === 1 ? "lançamento" : "lançamentos"}</h3></div><div className="charge-filters" role="tablist" aria-label="Filtrar lançamentos">{([["all", "Todas"], ["dueSoon", "Próximas"], ["overdue", "Vencidas"], ["paid", "Pagas"]] as const).map(([value, label]) => <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>{label}</button>)}</div></header><div className="workspace-search"><Search /><input type="search" aria-label="Buscar cobranças" placeholder="Aluno, plano, vencimento ou valor" value={chargeSearch} onChange={(event) => setChargeSearch(event.target.value)} /></div><div className="charges-list">{visibleCharges.length === 0 ? <div className="directory-empty"><WalletCards /><p>{charges.length === 0 ? "Nenhum lançamento gerado ainda." : "Nenhum lançamento neste filtro."}</p></div> : visibleCharges.map((charge) => <div className="charge-row" key={charge.id}><div className="charge-main"><strong>{charge.studentName}</strong><small>{charge.planName} · Vencimento {formatDate(charge.dueDate)}{charge.paymentMethod ? ` · ${paymentMethodLabel(charge.paymentMethod)}` : ""}</small></div><b>R$ {charge.amount.toFixed(2).replace(".", ",")}</b><span className={`charge-status ${charge.viewStatus}`}>{chargeStatusLabel(charge.viewStatus)}</span><button className={charge.status === "paid" ? "charge-action" : "charge-action charge-action-receive"} onClick={() => charge.status === "paid" ? toggleCharge(charge) : setPaymentCharge(charge)} aria-label={charge.status === "paid" ? `Desfazer baixa de ${charge.studentName}` : `Receber ${charge.studentName}`}>{charge.status === "paid" ? "Desfazer baixa" : "Receber"}</button></div>)}</div></section>
-      {paymentCharge && <div className="permissions-backdrop" role="dialog" aria-modal="true" aria-labelledby="payment-title"><section className="payment-modal"><header><div><span>BAIXA MANUAL</span><h2 id="payment-title">Registrar pagamento</h2><p>{paymentCharge.studentName} · R$ {paymentCharge.amount.toFixed(2).replace(".", ",")}</p></div><button aria-label="Fechar registro de pagamento" onClick={() => setPaymentCharge(null)}><X /></button></header><div className="payment-method-grid">{([['pix', 'Pix'], ['cartao_credito', 'Cartão de crédito'], ['cartao_debito', 'Cartão de débito'], ['dinheiro', 'Dinheiro'], ['transferencia', 'Transferência'], ['boleto', 'Boleto']] as const).map(([value, label]) => <button key={value} className={paymentMethod === value ? "active" : ""} onClick={() => setPaymentMethod(value)}>{label}</button>)}</div><div className="payment-modal-actions"><button className="modal-secondary" onClick={() => setPaymentCharge(null)}>Cancelar</button><button className="detail-save" onClick={confirmPayment} disabled={savingPayment}>{savingPayment ? "Salvando..." : "Confirmar pagamento"}</button></div></section></div>}
+      <section className="workspace-panel charges-panel"><header><div><span>ACOMPANHAMENTO</span><h3>{charges.length} {charges.length === 1 ? "lançamento" : "lançamentos"}</h3></div><div className="charge-filters" role="tablist" aria-label="Filtrar lançamentos">{([["all", "Todas"], ["dueSoon", "Próximas"], ["overdue", "Vencidas"], ["paid", "Pagas"]] as const).map(([value, label]) => <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>{label}</button>)}</div></header><div className="workspace-search"><Search /><input type="search" aria-label="Buscar cobranças" placeholder="Aluno, plano, vencimento ou valor" value={chargeSearch} onChange={(event) => setChargeSearch(event.target.value)} /></div><div className="charges-list">{visibleCharges.length === 0 ? <div className="directory-empty"><WalletCards /><p>{charges.length === 0 ? "Nenhum lançamento gerado ainda." : "Nenhum lançamento neste filtro."}</p></div> : visibleCharges.map((charge) => <div className="charge-row" key={charge.id}><div className="charge-main"><strong>{charge.studentName}</strong><small>{charge.planName} · Vencimento {formatDate(charge.dueDate)}{charge.paymentMethod ? ` · ${paymentMethodLabel(charge.paymentMethod)}` : ""}</small></div><b>R$ {charge.amount.toFixed(2).replace(".", ",")}</b><span className={`charge-status ${charge.viewStatus}`}>{chargeStatusLabel(charge.viewStatus)}</span><button className={charge.status === "paid" ? "charge-action" : "charge-action charge-action-receive"} onClick={() => charge.status === "paid" ? toggleCharge(charge) : openPayment(charge)} aria-label={charge.status === "paid" ? `Desfazer baixa de ${charge.studentName}` : `Receber ${charge.studentName}`}>{charge.status === "paid" ? "Desfazer baixa" : "Receber"}</button></div>)}</div></section>
+      {paymentCharge && <div className="permissions-backdrop" role="dialog" aria-modal="true" aria-labelledby="payment-title"><section className="payment-modal"><header><div><span>BAIXA MANUAL</span><h2 id="payment-title">{splitMode ? "Parcelar cobrança" : "Registrar pagamento"}</h2><p>{paymentCharge.studentName} · saldo {money(paymentCharge.amount)}{paymentCharge.receivedAmount ? ` · já recebido ${money(paymentCharge.receivedAmount)}` : ""}</p></div><button aria-label="Fechar registro de pagamento" onClick={() => setPaymentCharge(null)}><X /></button></header>
+        <div className="payment-mode-switch" role="tablist" aria-label="Tipo de baixa"><button type="button" role="tab" aria-selected={!splitMode} className={!splitMode ? "active" : ""} onClick={() => setSplitMode(false)}>Receber</button><button type="button" role="tab" aria-selected={splitMode} className={splitMode ? "active" : ""} onClick={() => setSplitMode(true)}>Parcelar</button></div>
+        {!splitMode ? <>
+          <label className="payment-amount">Valor recebido<input inputMode="numeric" value={paymentAmount} onChange={(event) => setPaymentAmount(maskCurrency(event.target.value))} /><small>{parseCurrency(paymentAmount) > 0 && parseCurrency(paymentAmount) < paymentCharge.amount ? `Fica em aberto ${money(Math.round((paymentCharge.amount - parseCurrency(paymentAmount)) * 100) / 100)}. Dá para receber o resto em outra forma depois.` : "Valor menor que o saldo registra pagamento parcial."}</small></label>
+          <div className="payment-method-grid">{([['pix', 'Pix'], ['cartao_credito', 'Cartão de crédito'], ['cartao_debito', 'Cartão de débito'], ['dinheiro', 'Dinheiro'], ['transferencia', 'Transferência'], ['boleto', 'Boleto']] as const).map(([value, label]) => <button key={value} className={paymentMethod === value ? "active" : ""} onClick={() => setPaymentMethod(value)}>{label}</button>)}</div>
+          <div className="payment-modal-actions"><button className="modal-secondary" onClick={() => setPaymentCharge(null)}>Cancelar</button><button className="detail-save" onClick={confirmPayment} disabled={savingPayment}>{savingPayment ? "Salvando..." : "Confirmar pagamento"}</button></div>
+        </> : <>
+          <label className="payment-amount">Quantidade de parcelas<select value={splitParts.length} onChange={(event) => changeSplitCount(Number(event.target.value))}>{Array.from({ length: 11 }, (_, index) => index + 2).map((count) => <option key={count} value={count}>{count}x</option>)}</select></label>
+          <ol className="split-parts">{splitParts.map((part, index) => <li key={index}><span>{index === 0 ? "1ª (entrada)" : `${index + 1}ª`}</span><input aria-label={`Valor da parcela ${index + 1}`} inputMode="numeric" value={part.amount} onChange={(event) => setSplitParts(splitParts.map((item, itemIndex) => itemIndex === index ? { ...item, amount: maskCurrency(event.target.value) } : item))} /><input aria-label={`Vencimento da parcela ${index + 1}`} type="date" value={part.dueDate} onChange={(event) => setSplitParts(splitParts.map((item, itemIndex) => itemIndex === index ? { ...item, dueDate: event.target.value } : item))} /></li>)}</ol>
+          {(() => { const sum = Math.round(splitParts.reduce((total, part) => total + parseCurrency(part.amount), 0) * 100) / 100; const diff = Math.round((paymentCharge.amount - sum) * 100) / 100; return <p className={diff === 0 ? "split-sum ok" : "split-sum"}>Soma {money(sum)}{diff === 0 ? " · confere com o saldo" : diff > 0 ? ` · faltam ${money(diff)}` : ` · passou ${money(-diff)}`}</p>; })()}
+          <div className="payment-modal-actions"><button className="modal-secondary" onClick={() => setPaymentCharge(null)}>Cancelar</button><button className="detail-save" onClick={confirmSplit} disabled={savingPayment}>{savingPayment ? "Salvando..." : "Confirmar parcelas"}</button></div>
+        </>}
+      </section></div>}
       <ControlAccessPolicySettings onFeedback={onFeedback} />
     </div>
   );
@@ -5113,7 +5189,7 @@ function StudentRankReviewPanel({ student, workouts, executions, canPromote, sav
   </details>;
 }
 
-type PendingStudent = { id: string; name: string; email: string | null; phone: string | null; plan: string | null; cpf: string | null; birthDate: string | null; address: string | null; controlIdUserId: number | null; faceEnrolled: boolean };
+type PendingStudent = { id: string; name: string; email: string | null; phone: string | null; plan: string | null; planId: string | null; discountType: "amount" | "percent" | null; discountValue: number; firstDueDate: string | null; cpf: string | null; birthDate: string | null; address: string | null; controlIdUserId: number | null; faceEnrolled: boolean };
 
 const pendingFields: Array<[keyof PendingStudent, string]> = [["phone", "Telefone / WhatsApp"], ["email", "E-mail"], ["cpf", "CPF"], ["birthDate", "Data de nascimento"], ["address", "Endereço"], ["plan", "Plano"]];
 
@@ -5126,25 +5202,7 @@ function pendingMissing(item: PendingStudent) {
 
 function PendingStudentsPanel({ items, academyId, plans, onFeedback, onCancel }: { items: PendingStudent[]; academyId: string; plans: BillingPlan[]; onFeedback: (message: string) => void; onCancel: (item: PendingStudent) => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
-  const [planChoice, setPlanChoice] = useState("");
-  const [savingPlan, setSavingPlan] = useState(false);
-
-  async function savePlan(item: PendingStudent) {
-    if (!planChoice) { onFeedback("Selecione um plano."); return; }
-    if (!functions) { onFeedback("Troca de plano disponível apenas com a academia conectada."); return; }
-    setSavingPlan(true);
-    try {
-      const result = await httpsCallable<{ academyId: string; codeId: string; planId: string }, { ok: boolean; plan: string }>(functions, "updatePendingStudentPlan")({ academyId, codeId: item.id, planId: planChoice });
-      onFeedback(`Plano de ${item.name} alterado para ${result.data.plan}. Cobranças do cadastro atualizadas.`);
-      setPlanChoice("");
-    } catch (error) {
-      const message = error instanceof Error && "code" in error && String((error as { code: string }).code).includes("failed-precondition") ? error.message : "Não foi possível alterar o plano agora.";
-      onFeedback(message);
-    } finally {
-      setSavingPlan(false);
-    }
-  }
-  const [form, setForm] = useState({ phone: "", email: "", cpf: "", birthDate: "", address: "", controlIdUserId: "", faceEnrolled: false });
+  const [form, setForm] = useState({ name: "", phone: "", email: "", cpf: "", birthDate: "", address: "", controlIdUserId: "", faceEnrolled: false, planId: "", discountType: "" as "" | "amount" | "percent", discountValue: "", firstDueDate: "" });
   const [saving, setSaving] = useState(false);
   const origin = typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com";
   const academyName = useAcademyDisplayName(academyId);
@@ -5152,8 +5210,8 @@ function PendingStudentsPanel({ items, academyId, plans, onFeedback, onCancel }:
   function toggle(item: PendingStudent) {
     if (openId === item.id) { setOpenId(null); return; }
     setOpenId(item.id);
-    setPlanChoice("");
-    setForm({ phone: item.phone ?? "", email: item.email ?? "", cpf: item.cpf ?? "", birthDate: item.birthDate ?? "", address: item.address ?? "", controlIdUserId: item.controlIdUserId === null ? "" : String(item.controlIdUserId), faceEnrolled: item.faceEnrolled });
+    const currentPlanId = item.planId ?? plans.find((plan) => plan.name === item.plan)?.id ?? "";
+    setForm({ name: item.name, planId: currentPlanId, discountType: item.discountType ?? "", discountValue: item.discountValue ? String(item.discountValue).replace(".", ",") : "", firstDueDate: item.firstDueDate ?? "", phone: item.phone ?? "", email: item.email ?? "", cpf: item.cpf ?? "", birthDate: item.birthDate ?? "", address: item.address ?? "", controlIdUserId: item.controlIdUserId === null ? "" : String(item.controlIdUserId), faceEnrolled: item.faceEnrolled });
   }
 
   async function save(event: React.FormEvent<HTMLFormElement>, item: PendingStudent) {
@@ -5162,6 +5220,11 @@ function PendingStudentsPanel({ items, academyId, plans, onFeedback, onCancel }:
     const rawId = form.controlIdUserId.trim();
     const controlIdUserId = rawId ? Number(rawId) : null;
     if (controlIdUserId !== null && (!Number.isInteger(controlIdUserId) || controlIdUserId <= 0)) { onFeedback("O ID do Control iD deve ser um número inteiro."); return; }
+    if (form.name.trim().length < 2) { onFeedback("Informe o nome completo do aluno."); return; }
+    if (!validEmail(form.email.trim())) { onFeedback("Informe um e-mail válido ou deixe o campo vazio."); return; }
+    const discount = normalizeDiscount(form.discountType, form.discountValue.replace(",", "."));
+    if (form.discountType && !discount) { onFeedback("Informe o valor do desconto ou escolha Sem desconto."); return; }
+    if (!functions) { onFeedback("Edição disponível apenas com a academia conectada."); return; }
     setSaving(true);
     try {
       if (controlIdUserId !== null) {
@@ -5173,13 +5236,16 @@ function PendingStudentsPanel({ items, academyId, plans, onFeedback, onCancel }:
         const duplicatePending = pendingSnapshot.docs.some((entry) => entry.id !== item.id);
         if (duplicateStudent || duplicatePending) { onFeedback("Esse ID do Control iD já está vinculado a outro aluno."); return; }
       }
-      await updateDoc(doc(db, "academies", academyId, "pendingStudents", item.id), {
-        phone: form.phone || null, email: form.email.trim() || null, cpf: form.cpf || null, birthDate: form.birthDate || null, address: form.address.trim() || null,
-        controlIdUserId, faceEnrolled: form.faceEnrolled, updatedAt: serverTimestamp(),
+      const result = await httpsCallable<Record<string, unknown>, { ok: boolean; plan: string; billingChanged: boolean }>(functions, "updatePendingStudent")({
+        academyId, codeId: item.id, name: capitalizeName(form.name.trim()), email: form.email.trim() || null, phone: form.phone || null, cpf: form.cpf || null,
+        birthDate: form.birthDate || null, address: form.address.trim() || null, planId: form.planId || null,
+        discountType: discount?.type ?? null, discountValue: discount?.value ?? 0, firstDueDate: form.firstDueDate && form.firstDueDate !== item.firstDueDate ? form.firstDueDate : null,
       });
-      onFeedback("Pré-cadastro atualizado.");
-    } catch {
-      onFeedback("Não foi possível salvar o pré-cadastro agora.");
+      await updateDoc(doc(db, "academies", academyId, "pendingStudents", item.id), { controlIdUserId, faceEnrolled: form.faceEnrolled, updatedAt: serverTimestamp() });
+      onFeedback(result.data.billingChanged ? `Cadastro atualizado. Plano ${result.data.plan} e cobranças do cadastro ajustados.` : "Cadastro atualizado.");
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? String((error as { code: string }).code) : "";
+      onFeedback(code.includes("failed-precondition") || code.includes("invalid-argument") ? (error as Error).message : "Não foi possível salvar o cadastro agora.");
     } finally {
       setSaving(false);
     }
@@ -5204,8 +5270,13 @@ function PendingStudentsPanel({ items, academyId, plans, onFeedback, onCancel }:
         </div>
         {open && <div className="pending-detail">
           {missing.length > 0 ? <div className="pending-missing"><strong>Pendente</strong><ul>{missing.map((label) => <li key={label}>{label}</li>)}</ul></div> : <p className="pending-complete">Nada pendente. Falta só o aluno ativar o acesso.</p>}
-          <div className="pending-plan"><label>Plano<select value={planChoice} onChange={(event) => setPlanChoice(event.target.value)}><option value="">{item.plan && item.plan !== "Sem plano" ? `Atual: ${item.plan}` : "Selecione um plano"}</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · R$ {plan.price.toFixed(2).replace(".", ",")}{(plan.registrationFee ?? 0) > 0 ? ` · inscrição R$ ${plan.registrationFee!.toFixed(2).replace(".", ",")}` : ""}</option>)}</select></label><button type="button" className="pending-btn primary" disabled={savingPlan || !planChoice} onClick={() => void savePlan(item)}>{savingPlan ? "Salvando..." : "Salvar plano"}</button></div>
           <form className="pending-form" onSubmit={(event) => void save(event, item)}>
+            <label className="wide">Nome completo<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} autoComplete="off" /></label>
+            <label>Plano<select value={form.planId} onChange={(event) => setForm({ ...form, planId: event.target.value })}><option value="">Sem plano</option>{plans.filter((plan) => plan.active || plan.id === form.planId).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · R$ {plan.price.toFixed(2).replace(".", ",")}{(plan.registrationFee ?? 0) > 0 ? ` + inscrição R$ ${(plan.registrationFee ?? 0).toFixed(2).replace(".", ",")}` : ""}</option>)}</select></label>
+            <label>1º vencimento<input type="date" value={form.firstDueDate} onChange={(event) => setForm({ ...form, firstDueDate: event.target.value })} /></label>
+            <label>Desconto<select value={form.discountType} onChange={(event) => setForm({ ...form, discountType: event.target.value as "" | "amount" | "percent" })}><option value="">Sem desconto</option><option value="amount">Em reais (R$)</option><option value="percent">Em porcentagem (%)</option></select></label>
+            {form.discountType && <label>{form.discountType === "percent" ? "Porcentagem" : "Valor do desconto"}<input inputMode="decimal" value={form.discountValue} onChange={(event) => setForm({ ...form, discountValue: event.target.value.replace(/[^0-9.,]/g, "") })} placeholder={form.discountType === "percent" ? "Ex.: 10" : "Ex.: 20,00"} /></label>}
+            {(() => { const plan = plans.find((entry) => entry.id === form.planId); if (!plan) return null; const discount = normalizeDiscount(form.discountType, form.discountValue.replace(",", ".")); return <p className="pending-price wide">Mensalidade: <strong>R$ {applyDiscount(plan.price, discount?.type, discount?.value).toFixed(2).replace(".", ",")}</strong>{discount ? ` (de R$ ${plan.price.toFixed(2).replace(".", ",")})` : ""}. As cobranças do cadastro são refeitas ao salvar, se ainda não houver pagamento.</p>; })()}
             <label>Telefone / WhatsApp<input value={form.phone} onChange={(event) => setForm({ ...form, phone: maskPhone(event.target.value) })} inputMode="tel" placeholder="(00) 00000-0000" /></label>
             <label>E-mail<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="nome@exemplo.com" /></label>
             <label>CPF<input value={form.cpf} onChange={(event) => setForm({ ...form, cpf: maskCpf(event.target.value) })} inputMode="numeric" placeholder="000.000.000-00" /></label>
@@ -5331,8 +5402,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     }, (error) => console.error("Não foi possível carregar os professores.", error));
     const unsubscribePending = onSnapshot(collection(db, "academies", access.academyId, "pendingStudents"), (snapshot) => {
       setPendingStudents(snapshot.docs.map((item) => {
-        const data = item.data() as { name?: string; email?: string | null; phone?: string | null; plan?: string | null; cpf?: string | null; birthDate?: string | null; address?: string | null; controlIdUserId?: number | null; faceEnrolled?: boolean };
-        return { id: item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, plan: data.plan ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, address: data.address ?? null, controlIdUserId: Number.isInteger(data.controlIdUserId) ? Number(data.controlIdUserId) : null, faceEnrolled: data.faceEnrolled === true };
+        const data = item.data() as { name?: string; email?: string | null; phone?: string | null; plan?: string | null; planId?: string | null; discountType?: string | null; discountValue?: number | null; firstDueDate?: string | null; cpf?: string | null; birthDate?: string | null; address?: string | null; controlIdUserId?: number | null; faceEnrolled?: boolean };
+        return { id: item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, plan: data.plan ?? null, planId: data.planId ?? null, discountType: data.discountType === "amount" || data.discountType === "percent" ? data.discountType : null, discountValue: Number(data.discountValue ?? 0), firstDueDate: data.firstDueDate ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, address: data.address ?? null, controlIdUserId: Number.isInteger(data.controlIdUserId) ? Number(data.controlIdUserId) : null, faceEnrolled: data.faceEnrolled === true };
       }));
     }, () => setPendingStudents([]));
     const unsubscribePlans = onSnapshot(collection(db, "academies", access.academyId, "plans"), (snapshot) => {
@@ -6708,6 +6779,10 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             birthDate: birthDate || null,
             address: address.trim() || null,
             plan: selectedPlanName,
+            planId: selectedPlan?.id ?? null,
+            discountType: signupDiscount?.type ?? null,
+            discountValue: signupDiscount?.value ?? 0,
+            firstDueDate: selectedPlan ? firstDueDate : null,
             controlIdUserId: null,
             faceEnrolled: false,
             createdBy: access.userId,
