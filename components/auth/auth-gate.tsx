@@ -8,6 +8,7 @@ import { auth, isFirebaseConfigured } from "@/lib/firebase/client";
 import { AcademyGate } from "./academy-gate";
 import { AccessProvider } from "./access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
+import { legacyUsername, normalizeUsername } from "@/lib/auth/username";
 
 type AuthGateProps = { children: ReactNode };
 
@@ -84,12 +85,8 @@ export function AuthGate({ children }: AuthGateProps) {
   return <AcademyGate user={user}>{children}</AcademyGate>;
 }
 
-function normalizeUsername(value: string) {
-  return value.trim().toLowerCase().replace(/\s+/g, ".");
-}
-
 function usernameAuthEmail(username: string) {
-  return `${normalizeUsername(username)}@accounts.orquestra-fit.local`;
+  return `${username}@accounts.orquestra-fit.local`;
 }
 
 function authenticationMessage(code?: string, creating = false) {
@@ -149,7 +146,15 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
           const credential = await createUserWithEmailAndPassword(auth, usernameAuthEmail(normalizedUsername), password);
           await updateProfile(credential.user, { displayName: normalizedUsername });
         } else {
-          await signInWithEmailAndPassword(auth, usernameAuthEmail(normalizedUsername), password);
+          try {
+            await signInWithEmailAndPassword(auth, usernameAuthEmail(normalizedUsername), password);
+          } catch (signInError) {
+            // Contas antigas criadas com o celular formatado (ex.: "11.98765-4321") continuam entrando.
+            const legacy = legacyUsername(identifier);
+            const code = (signInError as { code?: string }).code;
+            if (legacy === normalizedUsername || !(code === "auth/invalid-credential" || code === "auth/user-not-found")) throw signInError;
+            await signInWithEmailAndPassword(auth, usernameAuthEmail(legacy), password);
+          }
         }
       } else {
         window.localStorage.setItem("orquestra_fit_last_email", identifier.trim());
