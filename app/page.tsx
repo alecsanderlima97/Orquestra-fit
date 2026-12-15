@@ -2923,6 +2923,7 @@ function AssessmentsModule({ onFeedback, initialStudentId = "" }: { onFeedback: 
   const [photoFiles, setPhotoFiles] = useState<AssessmentPhotoFiles>({});
   const [photoConsentConfirmed, setPhotoConsentConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [assessmentStep, setAssessmentStep] = useState(0);
   const [historySearch, setHistorySearch] = useState("");
   const [historyFrom, setHistoryFrom] = useState("");
   const [historyTo, setHistoryTo] = useState("");
@@ -2941,7 +2942,8 @@ function AssessmentsModule({ onFeedback, initialStudentId = "" }: { onFeedback: 
 
   async function createAssessment(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!studentId || !date || !weight || !height) { onFeedback("Selecione o aluno e informe data, peso e altura."); return; }
+    if (!studentId || !date || !weight || !height) { setAssessmentStep(0); onFeedback("Selecione o aluno e informe data, peso e altura."); return; }
+    if (assessmentStep < 2) { setAssessmentStep(assessmentStep + 1); return; }
     const student = students.find((item) => item.id === studentId);
     if (!student) { onFeedback("Aluno não encontrado."); return; }
     const hasPhotos = Object.values(photoFiles).some(Boolean);
@@ -2952,7 +2954,7 @@ function AssessmentsModule({ onFeedback, initialStudentId = "" }: { onFeedback: 
       const nextAssessments = [nextAssessment, ...assessments].sort((a, b) => b.date.localeCompare(a.date));
       setAssessments(nextAssessments);
       writeLocalCollection(access.academyId, "assessments", nextAssessments);
-      setStudentId(""); setDate(""); setWeight(""); setHeight(""); setBodyFat(""); setBiceps(""); setWaist(""); setChest(""); setThigh(""); setNotes("");
+      setStudentId(""); setDate(""); setWeight(""); setHeight(""); setBodyFat(""); setBiceps(""); setWaist(""); setChest(""); setThigh(""); setNotes(""); setAssessmentStep(0);
       onFeedback("Avaliação física registrada no modo local.");
       return;
     }
@@ -2969,7 +2971,7 @@ function AssessmentsModule({ onFeedback, initialStudentId = "" }: { onFeedback: 
         ...(hasPhotos ? { photos: uploadedPhotos, photoConsentConfirmed: true, photoConsentAt: serverTimestamp(), photoConsentBy: access.userId } : {}),
         createdBy: access.userId, createdAt: serverTimestamp(),
       });
-      setStudentId(""); setDate(""); setWeight(""); setHeight(""); setBodyFat(""); setBiceps(""); setWaist(""); setChest(""); setThigh(""); setNotes(""); setPhotoFiles({}); setPhotoConsentConfirmed(false);
+      setStudentId(""); setDate(""); setWeight(""); setHeight(""); setBodyFat(""); setBiceps(""); setWaist(""); setChest(""); setThigh(""); setNotes(""); setPhotoFiles({}); setPhotoConsentConfirmed(false); setAssessmentStep(0);
       onFeedback("Avaliação física registrada.");
     } catch {
       if (storage && Object.keys(uploadedPhotos).length) await deleteAssessmentPhotoFiles(storage, uploadedPhotos).catch(() => undefined);
@@ -2994,7 +2996,7 @@ function AssessmentsModule({ onFeedback, initialStudentId = "" }: { onFeedback: 
   return (
     <div className="workspace-content module-view">
       <section className="workspace-intro"><div><span>EVOLUÇÃO · GESTÃO</span><h2>Avaliações físicas</h2><p>{selectedStudentProfile ? `${selectedStudentProfile.name} · ${selectedStudentAge !== null ? `${selectedStudentAge} anos` : "data de nascimento não informada"}` : "Registre medidas básicas e acompanhe a evolução dos alunos."}</p></div></section>
-      <section className="assessment-layout"><article className="workspace-panel plan-form-panel"><header><div><span>NOVA AVALIAÇÃO</span><h3>Registrar medidas</h3></div></header><form className="student-detail-form" onSubmit={createAssessment}><label>Aluno<select value={studentId} onChange={(event) => { setStudentId(event.target.value); setPhotoFiles({}); setPhotoConsentConfirmed(false); }} required><option value="">Selecione um aluno</option>{students.filter((student) => student.active).map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select></label><label>Data<input type="date" value={date} onChange={(event) => setDate(event.target.value)} required /></label><div className="measurement-grid"><label>Peso (kg)<input value={weight} onChange={(event) => setWeight(event.target.value)} inputMode="decimal" placeholder="72,5" required /></label><label>Altura (cm)<input value={height} onChange={(event) => setHeight(event.target.value)} inputMode="numeric" placeholder="175" required /></label><label>Gordura (%)<input value={bodyFat} onChange={(event) => setBodyFat(event.target.value)} inputMode="decimal" placeholder="Opcional" /></label><label>Bíceps (cm)<input value={biceps} onChange={(event) => setBiceps(event.target.value)} inputMode="decimal" placeholder="Opcional" /></label><label>Cintura (cm)<input value={waist} onChange={(event) => setWaist(event.target.value)} inputMode="decimal" placeholder="Opcional" /></label><label>Peito (cm)<input value={chest} onChange={(event) => setChest(event.target.value)} inputMode="decimal" placeholder="Opcional" /></label><label>Coxa (cm)<input value={thigh} onChange={(event) => setThigh(event.target.value)} inputMode="decimal" placeholder="Opcional" /></label></div><AssessmentAnatomyReference profile={selectedStudentProfile?.anatomyProfile} measurements={{ biceps: parseMeasure(biceps), chest: parseMeasure(chest), waist: parseMeasure(waist), thigh: parseMeasure(thigh) }} /><AssessmentPhotoInputs files={photoFiles} onChange={setPhotoFiles} consentConfirmed={photoConsentConfirmed} onConsentChange={setPhotoConsentConfirmed} disabled={saving} /><label>Observações<textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Observações do professor" /></label><button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : "Salvar avaliação"}</button></form></article><article className="workspace-panel plans-list-panel"><header><div><span>HISTÓRICO</span><h3>{visibleAssessments.length} de {assessments.length} avaliações</h3></div></header><label className="assessment-filter">Ver evolução de<select value={selectedStudentId} onChange={(event) => setSelectedStudentId(event.target.value)}><option value="">Todos os alunos</option>{students.map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select></label><div className="finance-account-filters"><input type="search" aria-label="Buscar avaliações" placeholder="Aluno, data ou medida" value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} /><label>De<input type="date" value={historyFrom} onChange={(event) => setHistoryFrom(event.target.value)} /></label><label>Até<input type="date" value={historyTo} onChange={(event) => setHistoryTo(event.target.value)} /></label></div><div className="assessment-list">{visibleAssessments.length === 0 ? <div className="directory-empty"><Activity /><p>{assessments.length === 0 ? "Nenhuma avaliação registrada ainda." : "Nenhuma avaliação encontrada para esses filtros."}</p>{assessments.length === 0 && <><small className="directory-empty-hint">Registre a primeira avaliação para acompanhar a evolução do aluno.</small><button type="button" className="directory-empty-cta" onClick={focusSiblingForm}>Começar avaliação</button></>}</div> : visibleAssessments.map((item) => <button className="assessment-row assessment-row-button" key={item.id} onClick={() => setSelectedStudentId(item.studentId)}><div><strong>{item.studentName}</strong><small>{item.date} · {item.weight} kg · {item.height} cm{item.biceps ? ` · Bíceps ${item.biceps} cm` : ""}</small></div><span>{item.bodyFat ? `${item.bodyFat}% gordura` : "Medidas básicas"}</span></button>)}</div>{selectedLatest && <div className="staff-assessment-detail"><span>COMPARAÇÃO DO ALUNO</span><strong>{selectedLatest.studentName}</strong><small>{selectedPrevious ? `${formatDate(selectedPrevious.date)} → ${formatDate(selectedLatest.date)}` : "Primeira avaliação registrada"}</small><div className="staff-measure-grid">{([ ["Peso", "weight", "kg"], ["Gordura", "bodyFat", "%"], ["Bíceps", "biceps", "cm"], ["Cintura", "waist", "cm"] ] as const).map(([label, key, unit]) => { const value = selectedLatest[key] ? `${selectedLatest[key]} ${unit}` : "Não informado"; const delta = selectedDelta(key); return <div key={key}><small>{label}</small><strong>{value}</strong><span>{delta === null ? "Sem comparação" : `${delta > 0 ? "+" : ""}${delta.toFixed(1)} ${unit}`}</span></div>; })}</div><AssessmentPhotoComparison firebaseStorage={storage} current={selectedLatest} previous={selectedPrevious} audience="staff" /></div>}</article></section>
+      <section className="assessment-layout"><article className="workspace-panel plan-form-panel"><header><div><span>NOVA AVALIAÇÃO</span><h3>Registrar medidas</h3></div></header><form className="student-detail-form assessment-wizard" onSubmit={createAssessment}><ol className="wizard-steps" aria-label="Etapas da avaliação">{["Medidas", "Fotos", "Resumo"].map((label, index) => <li key={label} className={index === assessmentStep ? "current" : index < assessmentStep ? "done" : ""} aria-current={index === assessmentStep ? "step" : undefined}><span>{index < assessmentStep ? <Check size={12} /> : index + 1}</span>{label}</li>)}</ol>{assessmentStep === 0 && <><label>Aluno<select value={studentId} onChange={(event) => { setStudentId(event.target.value); setPhotoFiles({}); setPhotoConsentConfirmed(false); }} required><option value="">Selecione um aluno</option>{students.filter((student) => student.active).map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select></label><label>Data<input type="date" value={date} onChange={(event) => setDate(event.target.value)} required /></label><div className="measurement-grid"><label>Peso (kg)<input value={weight} onChange={(event) => setWeight(event.target.value)} inputMode="decimal" placeholder="72,5" required /></label><label>Altura (cm)<input value={height} onChange={(event) => setHeight(event.target.value)} inputMode="numeric" placeholder="175" required /></label><label>Gordura (%)<input value={bodyFat} onChange={(event) => setBodyFat(event.target.value)} inputMode="decimal" placeholder="Opcional" /></label><label>Bíceps (cm)<input value={biceps} onChange={(event) => setBiceps(event.target.value)} inputMode="decimal" placeholder="Opcional" /></label><label>Cintura (cm)<input value={waist} onChange={(event) => setWaist(event.target.value)} inputMode="decimal" placeholder="Opcional" /></label><label>Peito (cm)<input value={chest} onChange={(event) => setChest(event.target.value)} inputMode="decimal" placeholder="Opcional" /></label><label>Coxa (cm)<input value={thigh} onChange={(event) => setThigh(event.target.value)} inputMode="decimal" placeholder="Opcional" /></label></div><AssessmentAnatomyReference profile={selectedStudentProfile?.anatomyProfile} measurements={{ biceps: parseMeasure(biceps), chest: parseMeasure(chest), waist: parseMeasure(waist), thigh: parseMeasure(thigh) }} /></>}{assessmentStep === 1 && <><AssessmentPhotoInputs files={photoFiles} onChange={setPhotoFiles} consentConfirmed={photoConsentConfirmed} onConsentChange={setPhotoConsentConfirmed} disabled={saving} /><label>Observações<textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Observações do professor" /></label></>}{assessmentStep === 2 && <AssessmentDraftSummary studentName={students.find((item) => item.id === studentId)?.name ?? "Aluno"} date={date} previous={assessments.find((item) => item.studentId === studentId && item.date <= date) ?? null} draft={{ weight, height, bodyFat, biceps, waist, chest, thigh }} photoCount={Object.values(photoFiles).filter(Boolean).length} />}<div className="assessment-wizard-actions">{assessmentStep > 0 && <button type="button" className="secondary-action" onClick={() => setAssessmentStep(assessmentStep - 1)} disabled={saving}>Voltar</button>}<button className="detail-save" type="submit" disabled={saving}>{assessmentStep < 2 ? "Continuar" : saving ? "Salvando..." : "Salvar avaliação"}</button></div></form></article><article className="workspace-panel plans-list-panel"><header><div><span>HISTÓRICO</span><h3>{visibleAssessments.length} de {assessments.length} avaliações</h3></div></header><label className="assessment-filter">Ver evolução de<select value={selectedStudentId} onChange={(event) => setSelectedStudentId(event.target.value)}><option value="">Todos os alunos</option>{students.map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select></label><div className="finance-account-filters"><input type="search" aria-label="Buscar avaliações" placeholder="Aluno, data ou medida" value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} /><label>De<input type="date" value={historyFrom} onChange={(event) => setHistoryFrom(event.target.value)} /></label><label>Até<input type="date" value={historyTo} onChange={(event) => setHistoryTo(event.target.value)} /></label></div><div className="assessment-list">{visibleAssessments.length === 0 ? <div className="directory-empty"><Activity /><p>{assessments.length === 0 ? "Nenhuma avaliação registrada ainda." : "Nenhuma avaliação encontrada para esses filtros."}</p>{assessments.length === 0 && <><small className="directory-empty-hint">Registre a primeira avaliação para acompanhar a evolução do aluno.</small><button type="button" className="directory-empty-cta" onClick={focusSiblingForm}>Começar avaliação</button></>}</div> : visibleAssessments.map((item) => <button className="assessment-row assessment-row-button" key={item.id} onClick={() => setSelectedStudentId(item.studentId)}><div><strong>{item.studentName}</strong><small>{item.date} · {item.weight} kg · {item.height} cm{item.biceps ? ` · Bíceps ${item.biceps} cm` : ""}</small></div><span>{item.bodyFat ? `${item.bodyFat}% gordura` : "Medidas básicas"}</span></button>)}</div>{selectedLatest && <div className="staff-assessment-detail"><span>COMPARAÇÃO DO ALUNO</span><strong>{selectedLatest.studentName}</strong><small>{selectedPrevious ? `${formatDate(selectedPrevious.date)} → ${formatDate(selectedLatest.date)}` : "Primeira avaliação registrada"}</small><div className="staff-measure-grid">{([ ["Peso", "weight", "kg"], ["Gordura", "bodyFat", "%"], ["Bíceps", "biceps", "cm"], ["Cintura", "waist", "cm"] ] as const).map(([label, key, unit]) => { const value = selectedLatest[key] ? `${selectedLatest[key]} ${unit}` : "Não informado"; const delta = selectedDelta(key); return <div key={key}><small>{label}</small><strong>{value}</strong><span>{delta === null ? "Sem comparação" : `${delta > 0 ? "+" : ""}${delta.toFixed(1)} ${unit}`}</span></div>; })}</div><AssessmentPhotoComparison firebaseStorage={storage} current={selectedLatest} previous={selectedPrevious} audience="staff" /></div>}</article></section>
     </div>
   );
 }
@@ -3242,6 +3244,18 @@ function exercisePhaseIcon(phase: ExercisePhase) {
 
 function exerciseRegionIcon(region: BodyRegion) {
   return <BodyRegionIcon region={region} />;
+}
+
+type AssessmentDraft = Pick<AssessmentRecord, "weight" | "height" | "bodyFat" | "biceps" | "waist" | "chest" | "thigh">;
+
+function AssessmentDraftSummary({ studentName, date, previous, draft, photoCount }: { studentName: string; date: string; previous: AssessmentRecord | null; draft: AssessmentDraft; photoCount: number }) {
+  const rows = ([["Peso", "weight", "kg"], ["Altura", "height", "cm"], ["Gordura", "bodyFat", "%"], ["Bíceps", "biceps", "cm"], ["Cintura", "waist", "cm"], ["Peito", "chest", "cm"], ["Coxa", "thigh", "cm"]] as const).filter(([, key]) => draft[key] || previous?.[key]);
+  const toNumber = (value?: string | null) => { const parsed = value ? Number(value.replace(",", ".")) : NaN; return Number.isFinite(parsed) ? parsed : null; };
+  return <div className="assessment-summary">
+    <strong>{studentName}</strong>
+    <small>{previous ? `Comparando com ${formatDate(previous.date)} → ${date ? formatDate(date) : "hoje"}` : "Primeira avaliação deste aluno"} · {photoCount ? `${photoCount} ${photoCount === 1 ? "foto" : "fotos"}` : "sem fotos"}</small>
+    <table><thead><tr><th scope="col">Medida</th><th scope="col">Antes</th><th scope="col">Agora</th><th scope="col">Diferença</th></tr></thead><tbody>{rows.map(([label, key, unit]) => { const now = toNumber(draft[key]); const before = toNumber(previous?.[key]); const delta = now !== null && before !== null ? now - before : null; return <tr key={key}><th scope="row">{label}</th><td>{before !== null ? `${previous?.[key]} ${unit}` : "—"}</td><td>{now !== null ? `${draft[key]} ${unit}` : "—"}</td><td>{delta === null ? "—" : `${delta > 0 ? "+" : ""}${delta.toFixed(1).replace(".", ",")} ${unit}`}</td></tr>; })}</tbody></table>
+  </div>;
 }
 
 function parseMeasure(value: string) {
@@ -3884,6 +3898,19 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
     setExerciseType(suggestion.exerciseType);
   }
 
+  const gifFromBuilderRef = useRef(false);
+
+  function openGifFromBuilder() {
+    gifFromBuilderRef.current = true;
+    setGifCatalogOpen(true);
+  }
+
+  function revealExerciseFormAfterGif() {
+    if (!gifFromBuilderRef.current) return;
+    gifFromBuilderRef.current = false;
+    openTrainingCard("details.exercise-library-panel");
+  }
+
   async function chooseGifFromCatalog(item: GifCatalogItem) {
     const autofill = !editingExerciseId;
     if (autofill) applyGifSuggestion(item);
@@ -3903,6 +3930,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
         setGifFile(null);
         setSelectedCatalogGif({ url: sourceUrl, path: globalPath, profile: selectedProfile });
         setGifCatalogOpen(false);
+        revealExerciseFormAfterGif();
         onFeedback(`GIF selecionado.${filledNote || " Salve o exercício para vincular sem novo envio."}`);
         return;
       }
@@ -3910,6 +3938,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
       setGifFile(file);
       setSelectedCatalogGif(null);
       setGifCatalogOpen(false);
+      revealExerciseFormAfterGif();
       onFeedback(`GIF selecionado.${filledNote || " Salve as alterações para vinculá-lo ao exercício."}`);
     } catch { onFeedback("Não foi possível selecionar o GIF da biblioteca."); }
   }
@@ -4353,6 +4382,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
           </div>}
           {builderStep === 1 && <div className="wizard-panel">
             <WorkoutComposition exercises={exercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={assistRound} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} />
+            {!editingExerciseId && <div className="builder-gif-shortcut"><small>Não achou o exercício?</small><button type="button" className="detail-secondary" onClick={openGifFromBuilder}><Images size={15} /> Novo exercício pelo GIF</button></div>}
             <ExercisePicker exercises={exercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} workoutLevel={workoutLevel} onToggle={toggleExercise} onParameterChange={updateExerciseParameter} onEdit={editExercise} onRemove={(exercise) => void removeExercise(exercise)} onPreview={(exercise) => setExercisePreview({ exercise, detail: exerciseDetails[exercise.id] })} accessRole={access.role} />
             <div className="training-actions builder-nav"><button className="modal-secondary" type="button" onClick={() => setBuilderStep(0)}>Voltar</button><button className="detail-save" type="button" onClick={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício."); return; } setBuilderStep(2); }}>Continuar · {selectedExercises.length} {selectedExercises.length === 1 ? "exercício" : "exercícios"}</button></div>
           </div>}
@@ -4375,7 +4405,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
     </section>
      <PublishedWorkouts templates={templates} workouts={workouts} targetStudentId={initialStudentId || undefined} targetStudentName={students.find((student) => student.id === (initialStudentId || studentId))?.name} onAssignTemplate={(template) => void addTemplateToStudent(template)} onEditTemplate={beginTemplateEdit} onRemoveTemplate={(template) => void removeTemplate(template)} onEditWorkout={beginWorkoutEdit} onRemoveWorkout={(workout) => void removeWorkout(workout)} onPreviewTemplate={previewTemplate} onPreviewWorkout={previewWorkout} onPrintTemplate={printWorkoutTemplate} onSeedGeneralPrograms={() => void seedGeneralPrograms()} />
     {editingExerciseId && <button className="gif-catalog-launcher" type="button" onClick={() => setGifCatalogOpen(true)}>Escolher GIF do catálogo</button>}
-    <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} usedGifPaths={usedGifPaths} onClose={() => setGifCatalogOpen(false)} onSelect={chooseGifFromCatalog} />
+    <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} usedGifPaths={usedGifPaths} onClose={() => { gifFromBuilderRef.current = false; setGifCatalogOpen(false); }} onSelect={chooseGifFromCatalog} />
     {exercisePreview && <ExercisePreviewModal exercise={exercisePreview.exercise} detail={exercisePreview.detail} onClose={() => setExercisePreview(null)} />}
     {workoutPreview && <WorkoutExecutionPreviewModal exercises={exercises} selectedExercises={workoutPreview.selectedExercises} exerciseDetails={workoutPreview.exerciseDetails} title={workoutPreview.title} onClose={() => setWorkoutPreview(null)} />}
     <button className="training-scroll-top" type="button" onClick={() => scrollToContent(".workspace-intro")}><ArrowUp size={15} /> Voltar ao topo</button>
