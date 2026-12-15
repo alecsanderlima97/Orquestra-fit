@@ -32,10 +32,15 @@ const dateLabel = (date?: string) => date ? date.slice(0, 10).split("-").reverse
 const fileToDataUrl = (file: File) => new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
 const emptyForm = () => ({ description: "", supplier: "", category: "", newCategory: "", invoiceNumber: "", total: "", issueDate: today(), dueDate: today(), installments: "1", purchaseStatus: "pending" as "pending" | "paid", paymentMethod: "Pix", dailyInterestAmount: "", dailyInterestPercent: "", lateFeeAmount: "", lateFeePercent: "", protestAfterDays: "", notes: "" });
 
+export const FINANCE_OPEN_KEY = "orquestra-fit:finance-open";
+function financeOpenRequest() { try { return sessionStorage.getItem(FINANCE_OPEN_KEY); } catch { return null; } }
+
 export function FinanceModule({ onFeedback, billing }: { onFeedback: (message: string) => void; billing: React.ReactNode }) {
   const access = useAccess();
-  const [tab, setTab] = useState<Tab>("overview");
-  const [focusTarget, setFocusTarget] = useState<string | null>(null);
+  // Atalho "Receber" da Visão geral abre direto a lista de mensalidades (pedido de uma vez, guardado na sessão).
+  const [tab, setTab] = useState<Tab>(() => financeOpenRequest() === "charges" ? "plans" : "overview");
+  const [focusTarget, setFocusTarget] = useState<string | null>(() => financeOpenRequest() === "charges" ? ".charges-panel" : null);
+  useEffect(() => { try { sessionStorage.removeItem(FINANCE_OPEN_KEY); } catch { /* sem armazenamento: segue na visão financeira */ } }, []);
   const [charges, setCharges] = useState<Charge[]>([]); const [expenses, setExpenses] = useState<Expense[]>([]); const [sales, setSales] = useState<Sale[]>([]); const [categories, setCategories] = useState<string[]>([]);
   const [form, setForm] = useState(emptyForm); const [editingId, setEditingId] = useState<string | null>(null); const [invoiceFile, setInvoiceFile] = useState<File | null>(null); const [boletoFiles, setBoletoFiles] = useState<File[]>([]);
   const [paying, setPaying] = useState<Expense | null>(null); const [settlementMethod, setSettlementMethod] = useState("Pix"); const [receiptFile, setReceiptFile] = useState<File | null>(null); const [saving, setSaving] = useState(false);
