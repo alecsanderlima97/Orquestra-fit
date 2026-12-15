@@ -5075,8 +5075,26 @@ function pendingMissing(item: PendingStudent) {
   return missing;
 }
 
-function PendingStudentsPanel({ items, academyId, onFeedback, onCancel }: { items: PendingStudent[]; academyId: string; onFeedback: (message: string) => void; onCancel: (item: PendingStudent) => void }) {
+function PendingStudentsPanel({ items, academyId, plans, onFeedback, onCancel }: { items: PendingStudent[]; academyId: string; plans: BillingPlan[]; onFeedback: (message: string) => void; onCancel: (item: PendingStudent) => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const [planChoice, setPlanChoice] = useState("");
+  const [savingPlan, setSavingPlan] = useState(false);
+
+  async function savePlan(item: PendingStudent) {
+    if (!planChoice) { onFeedback("Selecione um plano."); return; }
+    if (!functions) { onFeedback("Troca de plano disponível apenas com a academia conectada."); return; }
+    setSavingPlan(true);
+    try {
+      const result = await httpsCallable<{ academyId: string; codeId: string; planId: string }, { ok: boolean; plan: string }>(functions, "updatePendingStudentPlan")({ academyId, codeId: item.id, planId: planChoice });
+      onFeedback(`Plano de ${item.name} alterado para ${result.data.plan}. Cobranças do cadastro atualizadas.`);
+      setPlanChoice("");
+    } catch (error) {
+      const message = error instanceof Error && "code" in error && String((error as { code: string }).code).includes("failed-precondition") ? error.message : "Não foi possível alterar o plano agora.";
+      onFeedback(message);
+    } finally {
+      setSavingPlan(false);
+    }
+  }
   const [form, setForm] = useState({ phone: "", email: "", cpf: "", birthDate: "", address: "", controlIdUserId: "", faceEnrolled: false });
   const [saving, setSaving] = useState(false);
   const origin = typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com";
@@ -5085,6 +5103,7 @@ function PendingStudentsPanel({ items, academyId, onFeedback, onCancel }: { item
   function toggle(item: PendingStudent) {
     if (openId === item.id) { setOpenId(null); return; }
     setOpenId(item.id);
+    setPlanChoice("");
     setForm({ phone: item.phone ?? "", email: item.email ?? "", cpf: item.cpf ?? "", birthDate: item.birthDate ?? "", address: item.address ?? "", controlIdUserId: item.controlIdUserId === null ? "" : String(item.controlIdUserId), faceEnrolled: item.faceEnrolled });
   }
 
@@ -5136,6 +5155,7 @@ function PendingStudentsPanel({ items, academyId, onFeedback, onCancel }: { item
         </div>
         {open && <div className="pending-detail">
           {missing.length > 0 ? <div className="pending-missing"><strong>Pendente</strong><ul>{missing.map((label) => <li key={label}>{label}</li>)}</ul></div> : <p className="pending-complete">Nada pendente. Falta só o aluno ativar o acesso.</p>}
+          <div className="pending-plan"><label>Plano<select value={planChoice} onChange={(event) => setPlanChoice(event.target.value)}><option value="">{item.plan && item.plan !== "Sem plano" ? `Atual: ${item.plan}` : "Selecione um plano"}</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · R$ {plan.price.toFixed(2).replace(".", ",")}{(plan.registrationFee ?? 0) > 0 ? ` · inscrição R$ ${plan.registrationFee!.toFixed(2).replace(".", ",")}` : ""}</option>)}</select></label><button type="button" className="pending-btn primary" disabled={savingPlan || !planChoice} onClick={() => void savePlan(item)}>{savingPlan ? "Salvando..." : "Salvar plano"}</button></div>
           <form className="pending-form" onSubmit={(event) => void save(event, item)}>
             <label>Telefone / WhatsApp<input value={form.phone} onChange={(event) => setForm({ ...form, phone: maskPhone(event.target.value) })} inputMode="tel" placeholder="(00) 00000-0000" /></label>
             <label>E-mail<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="nome@exemplo.com" /></label>
@@ -5755,7 +5775,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
               {(programFilter !== "Todos" || planFilter !== "Todos" || billingFilter !== "Todos" || accessFilter !== "Todos" || search) && <button type="button" className="student-filter-clear" onClick={() => { setProgramFilter("Todos"); setPlanFilter("Todos"); setBillingFilter("Todos"); setAccessFilter("Todos"); setSearch(""); }}>Limpar filtros</button>}
             </div></details>
           </>}
-          {access.role === "admin" && waitingStudents.length > 0 && <PendingStudentsPanel items={waitingStudents} academyId={access.academyId} onFeedback={onFeedback} onCancel={(item) => void cancelInvitation(item)} />}
+          {access.role === "admin" && waitingStudents.length > 0 && <PendingStudentsPanel items={waitingStudents} academyId={access.academyId} plans={plans} onFeedback={onFeedback} onCancel={(item) => void cancelInvitation(item)} />}
           <div className="directory-list">
             {filteredStudents.length === 0 ? <div className="directory-empty"><Users /><p>{visibleDirectoryStudents.length === 0 ? "Nenhum aluno cadastrado ainda." : "Nenhum aluno encontrado."}</p>{visibleDirectoryStudents.length === 0 && <><small className="directory-empty-hint">Cadastre o primeiro aluno para montar treinos, cobranças e avaliações.</small>{onNewStudent && <button type="button" className="directory-empty-cta" onClick={onNewStudent}><Plus /> Cadastrar primeiro aluno</button>}</>}</div> : filteredStudents.map((student) => (
               <button className={`${selectedId === student.id ? "directory-row selected" : "directory-row"}${access.role === "admin" ? " directory-row-admin" : ""}${student.pendingActivation ? " directory-row-pending" : ""}`} key={student.id} onClick={() => { if (student.pendingActivation) { onFeedback("Este aluno ainda não ativou o acesso. O cadastro ficará disponível para treinos e catraca após o primeiro acesso."); return; } setSelectedId(student.id); scrollToContent(".student-detail-panel", true); }}>

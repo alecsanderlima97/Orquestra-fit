@@ -9,6 +9,7 @@ import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { buildFitPortalSnapshot } from "./portal-sync.js";
 import { controlIdAccessDate, evaluateControlIdAccess, normalizeAllowedWeekdays } from "./controlid-access-policy.js";
+import { decidePendingPlanCharges } from "./pending-plan.js";
 
 initializeApp({ storageBucket: "orquestra-fit.firebasestorage.app" });
 
@@ -1000,6 +1001,84 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
     });
 
   return { ok: true, invites };
+});
+
+/**
+ * Troca o plano de um convite de aluno ainda não ativado.
+ * Plano e preço vêm do banco; a tela só informa qual convite e qual plano.
+ */
+export const updatePendingStudentPlan = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para alterar o plano.");
+  const payload = (request.data ?? {}) as { academyId?: unknown; codeId?: unknown; planId?: unknown };
+  const academyId = readString(payload.academyId, "a academia");
+  const codeId = readString(payload.codeId, "o código do convite");
+  const planId = readString(payload.planId, "o plano");
+  const uid = request.auth.uid;
+  const membership = await activeMembership(academyId, uid);
+  if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode alterar o plano.");
+
+  const codeRef = firestore.doc(`accessCodes/${codeId}`);
+  const planRef = firestore.doc(`academies/${academyId}/plans/${planId}`);
+  const pendingRef = firestore.doc(`academies/${academyId}/pendingStudents/${codeId}`);
+  const monthlyRef = firestore.doc(`academies/${academyId}/monthlyCharges/registration-${codeId}`);
+  const feeRef = firestore.doc(`academies/${academyId}/monthlyCharges/registration-fee-${codeId}`);
+
+  return firestore.runTransaction(async (transaction) => {
+    const [codeSnap, planSnap, pendingSnap, monthlySnap, feeSnap] = await Promise.all([
+      transaction.get(codeRef), transaction.get(planRef), transaction.get(pendingRef), transaction.get(monthlyRef), transaction.get(feeRef),
+    ]);
+    const code = codeSnap.data();
+    if (!codeSnap.exists || code?.academyId !== academyId || code?.role !== "student" || code?.active !== true) {
+      throw new HttpsError("failed-precondition", "Convite não encontrado ou já ativado.");
+    }
+    const planData = planSnap.data();
+    if (!planSnap.exists || planData?.active === false) throw new HttpsError("failed-precondition", "Plano não encontrado ou desativado.");
+    const plan = {
+      id: planSnap.id,
+      name: typeof planData?.name === "string" ? planData.name : "Plano",
+      price: Number.isFinite(Number(planData?.price)) ? Math.max(Number(planData?.price), 0) : 0,
+      registrationFee: Number.isFinite(Number(planData?.registrationFee)) ? Math.max(Number(planData?.registrationFee), 0) : 0,
+    };
+    const today = todayInSaoPaulo();
+    const firstDueDate = typeof code.initialDueDate === "string" && code.initialDueDate ? code.initialDueDate : today;
+    const studentName = typeof code.invitedName === "string" ? code.invitedName : "Aluno";
+    const decision = decidePendingPlanCharges({
+      codeId, studentName, plan, firstDueDate, today,
+      monthly: monthlySnap.exists ? (monthlySnap.data() ?? {}) : null,
+      fee: feeSnap.exists ? (feeSnap.data() ?? {}) : null,
+    });
+    if (!decision.ok) throw new HttpsError("failed-precondition", decision.reason);
+
+    const previousPlan = typeof code.plan === "string" ? code.plan : "Sem plano";
+    transaction.update(codeRef, {
+      plan: plan.name,
+      planId: plan.id,
+      planInterval: typeof planData?.interval === "string" ? planData.interval : "Mensal",
+      planPrice: plan.price,
+      weeklyVisitLimit: Number.isInteger(planData?.weeklyVisitLimit) ? planData?.weeklyVisitLimit : null,
+      dailyEntryLimit: Number.isInteger(planData?.dailyEntryLimit) ? planData?.dailyEntryLimit : 1,
+      allowedWeekdays: normalizeAllowedWeekdays(planData?.allowedWeekdays),
+      registrationFee: plan.registrationFee,
+      initialDueDate: firstDueDate,
+    });
+    if (pendingSnap.exists) transaction.update(pendingRef, { plan: plan.name, updatedAt: FieldValue.serverTimestamp() });
+    for (const op of decision.ops) {
+      const ref = firestore.doc(`academies/${academyId}/monthlyCharges/${op.id}`);
+      if (op.kind === "delete") transaction.delete(ref);
+      else transaction.set(ref, { ...op.data, createdBy: uid, createdAt: FieldValue.serverTimestamp() });
+    }
+    transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), {
+      type: "pending_student_plan_changed",
+      actorId: uid,
+      targetUserId: codeId,
+      previousPlan,
+      newPlan: plan.name,
+      newPlanId: plan.id,
+      newPrice: plan.price,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { ok: true, plan: plan.name };
+  });
 });
 
 /** Enfileira atualizações futuras sem carregar dados biométricos para a nuvem. */
