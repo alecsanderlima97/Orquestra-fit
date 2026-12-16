@@ -735,9 +735,9 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .gif-folder-list button { border: 1px solid var(--line); background: #0c0e10; color: var(--steel-400); padding: 7px 9px; font-size: 10px; text-align: left; }
 .gif-folder-list button:hover, .gif-folder-list button.active { border-color: var(--bronze-400); color: var(--paper); background: rgba(181, 126, 59, .16); }
 .gif-catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
-.gif-catalog-grid > button { min-height: 185px; overflow: hidden; padding: 0; border: 1px solid var(--line); background: #0a0d0f; color: var(--paper); text-align: left; }
-.gif-catalog-grid > button:hover { border-color: var(--bronze-400); transform: translateY(-1px); }
-.gif-catalog-grid > button.is-in-use { border-color: rgba(106, 173, 115, .6); }
+.gif-catalog-grid > div > button { width: 100%; min-height: 185px; overflow: hidden; padding: 0; border: 1px solid var(--line); background: #0a0d0f; color: var(--paper); text-align: left; }
+.gif-catalog-grid > div > button:hover { border-color: var(--bronze-400); transform: translateY(-1px); }
+.gif-catalog-grid > div > button.is-in-use { border-color: rgba(106, 173, 115, .6); }
 .gif-catalog-preview { display: grid; width: 100%; height: 125px; overflow: hidden; background: #060809; color: var(--bronze-300); }
 .gif-catalog-preview small { display: grid; place-items: center; align-content: center; gap: 5px; color: var(--bronze-300); font-size: 10px; font-weight: 800; letter-spacing: .08em; }
 .gif-catalog-preview small b { color: var(--steel-500); font-size: 8px; font-weight: 700; letter-spacing: .04em; }
@@ -3110,7 +3110,10 @@ img, video, canvas { max-width: 100%; }
 .training-layout,
 .assessment-layout { min-width: 0; max-width: 100%; }
 .library-exercise-row,
-.gif-catalog-grid > button { content-visibility: auto; contain-intrinsic-size: auto 88px; }
+.gif-catalog-grid > div > button { content-visibility: auto; contain-intrinsic-size: auto 88px; }
+.gif-catalog-grid details { padding: 8px; font-size: 14px; overflow-wrap: anywhere; }
+.gif-catalog-grid summary { color: var(--bronze-300); cursor: pointer; padding: 8px 0; }
+.library-exercise-row > .gif-catalog-preview { width: 100%; max-width: 90px; height: 82px; }
 
 .workspace-content { padding-top: 20px; }
 .student-view { padding-top: 24px; }

@@ -810,7 +810,8 @@ function exerciseGifSource(exercise: Pick<ExerciseRecord, "name" | "gifUrl" | "g
     : (exercise.gifMaleOptimizedUrl || exercise.gifOptimizedUrl || exercise.gifMaleUrl || exercise.gifUrl);
   if (saved) return profile === "feminino" ? proxiedFemaleGifUrl(saved) : saved;
   const path = profile === "masculino" ? exercise.gifMalePath : exercise.gifFemalePath;
-  return (path ? packagedGifUrl(path) : "") || verifiedExerciseGif(exercise.name, profile);
+  return (path ? packagedGifUrl(path) : "") || verifiedExerciseGif(exercise.name, profile)
+    || (profile === "masculino" ? exercise.gifFemaleOptimizedUrl || exercise.gifFemaleUrl && proxiedFemaleGifUrl(exercise.gifFemaleUrl) : exercise.gifMaleOptimizedUrl || exercise.gifMaleUrl) || "";
 }
 
 function machineCode(value: string) {
@@ -3366,7 +3367,18 @@ function MovementPicker({ exercises, selected, workoutCode, replacing, onClose, 
     }).catch(() => { if (active) setStatus("Catálogo indisponível. Você pode usar os exercícios cadastrados."); });
     return () => { active = false; dialog.close(); };
   }, []);
-  const options = useMemo<MovementOption[]>(() => [...exercises.map((exercise) => ({ exercise })), ...items], [items, exercises]);
+  const options = useMemo<MovementOption[]>(() => {
+    const files = new Map(items.map(row => [row.gif?.file, row.gif]));
+    const ready: MovementOption[] = [], other: MovementOption[] = [];
+    const used = new Set<string>();
+    for (const exercise of exercises) {
+      const file = reviewedFile(exercise);
+      const gif = file ? files.get(file) : undefined;
+      if (gif) used.add(gif.file);
+      (gif || exerciseGifSource(exercise) ? ready : other).push({ exercise, gif });
+    }
+    return [...ready, ...items.filter(row => !used.has(row.gif?.file ?? "")), ...other];
+  }, [items, exercises]);
   const groups = useMemo(() => Array.from(new Set(options.map(({ exercise }) => exercise.muscleGroup).filter(Boolean))).sort((a,b) => a.localeCompare(b,"pt-BR")), [options]);
   const indexed = useMemo(() => options.map(({ exercise, gif }) => ({
     exercise, gif, text: normalizeSearch([exercise.name, exercise.muscleGroup, exercise.secondaryMuscles,
@@ -3382,7 +3394,10 @@ function MovementPicker({ exercises, selected, workoutCode, replacing, onClose, 
   function confirm() {
     if (!choice || busy) return;
     const exercise = { ...choice.exercise, name: choice.exercise.name.trim(), muscleGroup: choice.exercise.muscleGroup.trim() };
-    if (choice.gif) exercise.gifUrl = previewUrl || undefined;
+    if (choice.gif && previewUrl) {
+      exercise.gifUrl = previewUrl;
+      exercise.gifPath = gifLibraryStoragePath(choice.gif.file);
+    }
     onAdd(exercise, params);
   }
   const metrics = choice && exerciseMetricLabels(choice.exercise);
@@ -3391,6 +3406,7 @@ function MovementPicker({ exercises, selected, workoutCode, replacing, onClose, 
       <button type="button" aria-label="Fechar" onClick={onClose}><X /></button></header>
     {choice && metrics ? <>
       <div className="movement-fields">
+        {!choice.gif && exerciseGifSource(choice.exercise) && <HoverGifPreview className="library-exercise-gif" src={exerciseGifSource(choice.exercise)} alt={choice.exercise.name} />}
         {choice.gif && <CatalogGifPreview item={choice.gif} onSource={setPreviewUrl} />}
         {choice.gif && previewUrl === "" && <small role="status">GIF indisponível. Volte para escolher outro ou adicione só as informações do exercício.</small>}
         {([["name", "Exercício"], ["muscleGroup", "Músculo principal"], ["secondaryMuscles", "Músculos secundários"]] as const).map(([key, label]) =>
@@ -3463,6 +3479,36 @@ function HoverGifPreview({ src, alt, className, placeholder = "GIF" }: { src?: s
   </button>;
 }
 
+function reviewedFile(row: ExerciseRecord) {
+  if (row.gifMaleUrl || row.gifUrl || row.gifFemaleUrl || row.gifMaleOptimizedUrl || row.gifFemaleOptimizedUrl || row.gifOptimizedUrl) return "";
+  const path = row.gifMalePath || row.gifPath;
+  return path?.startsWith("gif-library/") ? path.slice(12) : verifiedGifDefinition(row.name)?.maleFile ?? "";
+}
+
+function mediaKey(value: string) {
+  try {
+    const url = new URL(value, "https://local.invalid");
+    if (url.searchParams.has("id")) return "id:" + url.searchParams.get("id");
+    return decodeURIComponent(url.pathname).replace(/^.*\/o\//, "").replace(/^\/+/, "").replace(/^exercise-gifs\//, "gif-library/");
+  } catch { return value; }
+}
+
+function exerciseLinks(rows: ExerciseRecord[]) {
+  const links = new Map<string, ExerciseRecord[]>();
+  for (const row of rows) {
+    const file = reviewedFile(row);
+    for (const value of [row.gifPath, row.gifMalePath, row.gifFemalePath, row.gifUrl, row.gifMaleUrl, row.gifFemaleUrl,
+      file && gifLibraryStoragePath(file), !row.gifFemaleUrl && verifiedExerciseGif(row.name, "feminino")]) {
+      if (!value) continue;
+      const key = mediaKey(value);
+      const existing = links.get(key) ?? [];
+      if (!existing.includes(row)) existing.push(row);
+      links.set(key, existing);
+    }
+  }
+  return links;
+}
+
 function gifLibraryStoragePath(file: string) {
   return `gif-library/${file.replace(/\\/g, "/").replace(/^\/+/, "")}`;
 }
@@ -3520,8 +3566,8 @@ function ExerciseLibrary({ exercises, accessRole, onEdit, onLinkGif, onRemove, o
             <button className="collapse-header" type="button" onClick={() => toggleGroup(regionKey)}><span>{isRegionOpen ? <ChevronDown /> : <ChevronRight />}{exerciseRegionIcon(region)}{region}</span><small>{regionExercises.length} exercícios</small></button>
             {isRegionOpen && <div className="collapse-content">{Array.from(new Set(regionExercises.map((exercise) => exercise.muscleGroup))).map((muscleGroup) => <div className="library-class-group" key={`${regionKey}-${muscleGroup}`}>
               <div className="library-class-heading"><h4>{muscleGroup}</h4><small>{regionExercises.filter((exercise) => exercise.muscleGroup === muscleGroup).length} exercícios</small></div>
-              {regionExercises.filter((exercise) => exercise.muscleGroup === muscleGroup).map((exercise) => { const maleGif = exerciseGifSource(exercise); const femaleGif = exerciseGifSource(exercise, "feminino"); const hasSavedGif = Boolean(exercise.gifMaleUrl || exercise.gifUrl || exercise.gifFemaleUrl); return <div className="library-exercise-row" key={exercise.id}>
-                <HoverGifPreview className="library-exercise-gif" src={maleGif} alt={`Demonstração de ${exercise.name}`} />
+              {regionExercises.filter((exercise) => exercise.muscleGroup === muscleGroup).map((exercise) => { const file = reviewedFile(exercise); const maleGif = exercise.gifMaleUrl || exercise.gifUrl || exercise.gifMaleOptimizedUrl || file; const femaleGif = exercise.gifFemaleUrl || exercise.gifFemaleOptimizedUrl || verifiedExerciseGif(exercise.name,"feminino"); const hasSavedGif = Boolean(exercise.gifMaleUrl || exercise.gifUrl || exercise.gifFemaleUrl); return <div className="library-exercise-row" key={exercise.id}>
+                {file ? <CatalogGifPreview item={{ name: exercise.name, file, id: file, profile: "masculino", audience: "masculino", equipment: "", muscle: exercise.muscleGroup, url: packagedGifUrl(file) }} /> : <HoverGifPreview className="library-exercise-gif" src={exerciseGifSource(exercise)} alt={exercise.name} />}
                 <div><strong>{exercise.name}</strong><small>{exercise.exerciseType ?? "Força"}{exercise.secondaryMuscles ? ` · auxiliares: ${exercise.secondaryMuscles}` : ""}{exercise.equipmentName ? ` · máquina: ${exercise.equipmentName}` : ""}{maleGif && femaleGif ? " · GIF masculino e feminino" : maleGif ? " · GIF masculino" : femaleGif ? " · GIF feminino" : " · sem GIF"}{exercise.gifMatch === "equivalent" ? " · demonstração equivalente" : ""}{!hasSavedGif && maleGif ? " · catálogo revisado" : ""}</small></div>
                 <div className="exercise-actions"><button type="button" onClick={() => onLinkGif(exercise)}>{maleGif || femaleGif ? "Ajustar GIF" : "Vincular GIF"}</button><button type="button" className="exercise-preview-button" onClick={() => onPreview(exercise)}><Eye size={13} /> Ver</button><button type="button" onClick={() => onEdit(exercise)}>Editar</button>{accessRole === "admin" && <button type="button" onClick={() => onRemove(exercise)}>Excluir</button>}</div>
               </div>; })}
@@ -3550,13 +3596,15 @@ function gifAudienceLabel(audience: GifCatalogAudience) {
   return audience === "feminino" ? "Feminino" : audience === "masculino" ? "Masculino" : "Geral / neutro";
 }
 
-function GifCatalogPicker({ open, initialQuery, initialEquipment, initialMuscle, usedGifPaths, onClose, onSelect }: { open: boolean; initialQuery: string; initialEquipment: string; initialMuscle: string; usedGifPaths: string[]; onClose: () => void; onSelect: (item: GifCatalogItem) => Promise<void> }) {
+function GifCatalogPicker({ open, initialQuery, initialEquipment, initialMuscle, links, editingId, onClose, onSelect }: { open: boolean; initialQuery: string; initialEquipment: string; initialMuscle: string; links: Map<string, ExerciseRecord[]>; editingId: string | null; onClose: () => void; onSelect: (item: GifCatalogItem) => Promise<void> }) {
   const [items, setItems] = useState<GifCatalogItem[]>([]);
   const [profileFilter, setProfileFilter] = useState<"" | GifCatalogAudience>("");
   const [equipment, setEquipment] = useState("");
   const [muscle, setMuscle] = useState("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
+  const [limit, setLimit] = useState(48);
+  useEffect(() => setLimit(48), [query, profileFilter, equipment, muscle, open]);
   const [selectingId, setSelectingId] = useState<string | null>(null);
   useEffect(() => {
     if (!open || items.length) return;
@@ -3573,13 +3621,13 @@ function GifCatalogPicker({ open, initialQuery, initialEquipment, initialMuscle,
   useEffect(() => { if (open) { setProfileFilter(""); setQuery(initialQuery); setEquipment(initialEquipment); setMuscle(initialMuscle); } }, [initialEquipment, initialMuscle, initialQuery, open]);
   if (!open) return null;
   const normalized = query.trim().toLocaleLowerCase("pt-BR");
-  const usedPaths = new Set(usedGifPaths.map((path) => path.replace(/^\/+/, "")));
+  const linked = (item: GifCatalogItem) => Array.from(new Set([gifLibraryStoragePath(item.file), item.url, catalogGifFallback(item)].flatMap(key => links.get(mediaKey(key)) ?? [])));
   const scopedItems = items.filter((item) => !profileFilter || item.audience === profileFilter);
   const equipmentFolders = Array.from(new Set(scopedItems.map((item) => item.equipment))).sort();
   const muscleFolders = Array.from(new Set(scopedItems.filter((item) => !equipment || item.equipment === equipment).map((item) => item.muscle))).sort();
-  const filtered = scopedItems.filter((item) => (!equipment || item.equipment === equipment) && (!muscle || item.muscle === muscle) && (!normalized || matchesSearch(query, item.name, item.equipment, item.muscle, item.profile, item.audience))).slice(0, 48);
-  const usedCount = items.filter((item) => usedPaths.has(gifLibraryStoragePath(item.file))).length;
-  return <div className="gif-catalog-modal" role="dialog" aria-modal="true" aria-label="Catálogo de GIFs"><div className="gif-catalog-panel"><header><div><span>CATÁLOGO DA BIBLIOTECA · TODOS OS PERFIS</span><h3>Escolher demonstração</h3><p>Navegue pelas pastas de perfil, equipamento, grupo muscular e exercício.</p></div><button type="button" aria-label="Fechar catálogo" onClick={onClose}><X /></button></header>{loading ? <p className="panel-helper">Carregando os catálogos masculino, feminino e geral…</p> : <><div className="gif-catalog-summary" aria-label="Resumo da biblioteca"><div><small>CATÁLOGO TOTAL</small><strong>{items.length.toLocaleString("pt-BR")}</strong><span>GIFs disponíveis</span></div><div><small>EM USO NESTA ACADEMIA</small><strong>{usedCount.toLocaleString("pt-BR")}</strong><span>já vinculados a exercícios</span></div><div><small>DISPONÍVEIS</small><strong>{Math.max(0, items.length - usedCount).toLocaleString("pt-BR")}</strong><span>prontos para usar</span></div></div><p className="panel-helper">Escolha Masculino, Feminino ou Geral / neutro para separar as demonstrações sem misturar perfis.</p><div className="gif-folder-browser"><div><small>1 · PERFIL DA DEMONSTRAÇÃO</small><div className="gif-folder-list"><button type="button" className={!profileFilter ? "active" : ""} onClick={() => { setProfileFilter(""); setEquipment(""); setMuscle(""); setQuery(""); }}>TODOS OS GIFS</button><button type="button" className={profileFilter === "masculino" ? "active" : ""} onClick={() => { setProfileFilter("masculino"); setEquipment(""); setMuscle(""); setQuery(""); }}>MASCULINO</button><button type="button" className={profileFilter === "feminino" ? "active" : ""} onClick={() => { setProfileFilter("feminino"); setEquipment(""); setMuscle(""); setQuery(""); }}>FEMININO</button><button type="button" className={profileFilter === "geral" ? "active" : ""} onClick={() => { setProfileFilter("geral"); setEquipment(""); setMuscle(""); setQuery(""); }}>GERAL / NEUTRO</button></div></div><div><small>2 · EQUIPAMENTO</small><div className="gif-folder-list">{equipmentFolders.map((folder) => <button type="button" className={equipment === folder ? "active" : ""} key={folder} onClick={() => { setEquipment(folder); setMuscle(""); setQuery(""); }}>{folder.replace("EXERCÍCIOS ", "")}</button>)}</div></div><div><small>3 · GRUPO MUSCULAR</small><div className="gif-folder-list">{muscleFolders.map((folder) => <button type="button" className={muscle === folder ? "active" : ""} key={folder} onClick={() => { setMuscle(folder); setQuery(""); }}>{folder}</button>)}</div></div></div><input value={query} onChange={(event) => setQuery(event.target.value)} type="search" aria-label="Buscar GIF por nome, equipamento ou músculo" placeholder="Buscar GIF, equipamento ou músculo…" />{!equipment && <p className="panel-helper">Escolha uma pasta de equipamento para refinar os movimentos.</p>}<div className="gif-catalog-grid">{filtered.map((item) => { const inUse = usedPaths.has(gifLibraryStoragePath(item.file)); return <button type="button" className={inUse ? "is-in-use" : ""} key={`${item.file}-${item.id}`} disabled={selectingId === item.id} onClick={async () => { setSelectingId(item.id); await onSelect(item); setSelectingId(null); }}><CatalogGifPreview item={item} /><span><strong>{item.name.replace(/[-_]+/g, " ")}</strong><small>{gifAudienceLabel(item.audience)} · {item.equipment} · {item.muscle}</small><em className={inUse ? "gif-use-badge used" : "gif-use-badge"}>{inUse ? "Em uso" : "Disponível"}</em></span></button>; })}</div>{!filtered.length && equipment && <p className="panel-helper">Não há GIF nessa combinação de pastas.</p>}</>}</div></div>;
+  const filtered = scopedItems.filter((item) => (!equipment || item.equipment === equipment) && (!muscle || item.muscle === muscle) && (!normalized || matchesSearch(query, item.name, item.equipment, item.muscle, item.profile, item.audience)));
+  const usedCount = items.filter((item) => linked(item).length).length;
+  return <div className="gif-catalog-modal" role="dialog" aria-modal="true" aria-label="Catálogo de GIFs"><div className="gif-catalog-panel"><header><div><span>CATÁLOGO DA BIBLIOTECA · TODOS OS PERFIS</span><h3>Escolher demonstração</h3><p>Navegue pelas pastas de perfil, equipamento, grupo muscular e exercício.</p></div><button type="button" aria-label="Fechar catálogo" onClick={onClose}><X /></button></header>{loading ? <p className="panel-helper">Carregando os catálogos masculino, feminino e geral…</p> : <><div className="gif-catalog-summary" aria-label="Resumo da biblioteca"><div><small>CATÁLOGO TOTAL</small><strong>{items.length.toLocaleString("pt-BR")}</strong><span>GIFs disponíveis</span></div><div><small>EM USO NESTA ACADEMIA</small><strong>{usedCount.toLocaleString("pt-BR")}</strong><span>já vinculados a exercícios</span></div><div><small>DISPONÍVEIS</small><strong>{Math.max(0, items.length - usedCount).toLocaleString("pt-BR")}</strong><span>prontos para usar</span></div></div><p className="panel-helper">Escolha Masculino, Feminino ou Geral / neutro para separar as demonstrações sem misturar perfis.</p><div className="gif-folder-browser"><div><small>1 · PERFIL DA DEMONSTRAÇÃO</small><div className="gif-folder-list"><button type="button" className={!profileFilter ? "active" : ""} onClick={() => { setProfileFilter(""); setEquipment(""); setMuscle(""); setQuery(""); }}>TODOS OS GIFS</button><button type="button" className={profileFilter === "masculino" ? "active" : ""} onClick={() => { setProfileFilter("masculino"); setEquipment(""); setMuscle(""); setQuery(""); }}>MASCULINO</button><button type="button" className={profileFilter === "feminino" ? "active" : ""} onClick={() => { setProfileFilter("feminino"); setEquipment(""); setMuscle(""); setQuery(""); }}>FEMININO</button><button type="button" className={profileFilter === "geral" ? "active" : ""} onClick={() => { setProfileFilter("geral"); setEquipment(""); setMuscle(""); setQuery(""); }}>GERAL / NEUTRO</button></div></div><div><small>2 · EQUIPAMENTO</small><div className="gif-folder-list">{equipmentFolders.map((folder) => <button type="button" className={equipment === folder ? "active" : ""} key={folder} onClick={() => { setEquipment(folder); setMuscle(""); setQuery(""); }}>{folder.replace("EXERCÍCIOS ", "")}</button>)}</div></div><div><small>3 · GRUPO MUSCULAR</small><div className="gif-folder-list">{muscleFolders.map((folder) => <button type="button" className={muscle === folder ? "active" : ""} key={folder} onClick={() => { setMuscle(folder); setQuery(""); }}>{folder}</button>)}</div></div></div><input value={query} onChange={(event) => setQuery(event.target.value)} type="search" aria-label="Buscar GIF por nome, equipamento ou músculo" placeholder="Buscar GIF, equipamento ou músculo…" />{!equipment && <p className="panel-helper">Escolha uma pasta de equipamento para refinar os movimentos.</p>}<div className="gif-catalog-grid">{filtered.slice(0, limit).map((item) => { const rows = linked(item); const inUse = rows.length > 0; return <div key={item.file + item.id}><button type="button" className={inUse ? "is-in-use" : ""} key={`${item.file}-${item.id}`} disabled={selectingId === item.id} onClick={async () => { const others = rows.filter(row => row.id !== editingId); if (others.length && !window.confirm("GIF já vinculado a " + others.map(row => row.name).join(", ") + ". Usar também neste exercício?")) return; setSelectingId(item.id); await onSelect(item); setSelectingId(null); }}><CatalogGifPreview item={item} /><span><strong>{item.name.replace(/[-_]+/g, " ")}</strong><small>{gifAudienceLabel(item.audience)} · {item.equipment} · {item.muscle}</small><em className={inUse ? "gif-use-badge used" : "gif-use-badge"}>{inUse ? "Já vinculado" : "Disponível"}</em></span></button>{inUse && <details><summary>Ver vínculos ({rows.length})</summary>{rows.map(row => <p key={row.id}>{row.name}</p>)}</details>}</div>; })}</div>{filtered.length > limit && <button type="button" className="detail-secondary" onClick={() => setLimit(limit + 48)}>Mostrar mais GIFs</button>}{!filtered.length && equipment && <p className="panel-helper">Não há GIF nessa combinação de pastas.</p>}</>}</div></div>;
 }
 
 function PublishedWorkouts({ workouts, onEditWorkout, onRemoveWorkout, onPreviewWorkout, targetStudentId }: {
@@ -4062,31 +4110,21 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
 
 
   async function chooseGifFromCatalog(item: GifCatalogItem) {
-    const autofill = !editingExerciseId;
+    const autofill = !editingExerciseId && !exerciseName.trim();
     if (autofill) applyGifSuggestion(item);
     const filledNote = autofill ? " Nome, músculos e região foram preenchidos pelo GIF: confira antes de salvar." : "";
     try {
       const selectedProfile = item.audience === "geral" ? gifProfile : item.profile;
       setGifProfile(selectedProfile);
-      let sourceUrl = item.url;
-      let globalPath = "";
+      let sourceUrl = catalogGifFallback(item);
+      const globalPath = gifLibraryStoragePath(item.file);
       if (storage) {
-        globalPath = gifLibraryStoragePath(item.file);
-        try { sourceUrl = await getDownloadURL(storageRef(storage, globalPath)); } catch { globalPath = ""; /* usa a fonte do catálogo enquanto a biblioteca não foi importada */ }
+        try { sourceUrl = await getDownloadURL(storageRef(storage, globalPath)); } catch { /* Usa a fonte do catálogo. */ }
       }
       const response = await fetch(sourceUrl);
-      if (!response.ok) throw new Error("Não foi possível abrir este GIF.");
-      if (globalPath) {
-        setGifFile(null);
-        setSelectedCatalogGif({ url: sourceUrl, path: globalPath, profile: selectedProfile });
-        setGifCatalogOpen(false);
-
-        onFeedback(`GIF selecionado.${filledNote || " Salve o exercício para vincular sem novo envio."}`);
-        return;
-      }
-      const file = new File([await response.blob()], item.file.split("/").pop() || "demonstracao.gif", { type: "image/gif" });
-      setGifFile(file);
-      setSelectedCatalogGif(null);
+      if (!response.ok || response.headers.get("content-type")?.includes("text/html")) throw new Error("Não foi possível abrir este GIF.");
+      setSelectedCatalogGif({ url: sourceUrl, path: globalPath, profile: selectedProfile });
+      setGifFile(null);
       setGifCatalogOpen(false);
 
       onFeedback(`GIF selecionado.${filledNote || " Salve as alterações para vinculá-lo ao exercício."}`);
@@ -4106,6 +4144,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
       const existingExercise = editingExerciseId ? exercises.find((item) => item.id === editingExerciseId) : undefined;
       const localExercise: ExerciseRecord = {
         ...existingExercise,
+        ...(selectedCatalogGif ? await uploadExerciseGif(editingExerciseId ?? "") : {}),
         id: editingExerciseId ?? `local-exercise-${Date.now()}`,
         name: capitalizeName(exerciseName.trim()),
         muscleGroup: capitalizeName(muscleGroup.trim()),
@@ -4304,7 +4343,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
     catch { onFeedback("Não foi possível excluir o treino."); }
   }
 
-  const usedGifPaths = exercises.flatMap((exercise) => [exercise.gifPath, exercise.gifMalePath, exercise.gifFemalePath].filter((path): path is string => Boolean(path)));
+  const links = useMemo(() => exerciseLinks(exercises), [exercises]);
 
   return <div className="workspace-content module-view">
     <section className="workspace-intro"><div><span>PRESCRIÇÃO · {access.role === "teacher" ? "PROFESSOR" : "GESTÃO"}</span><h2>Treinos</h2><p>Monte fichas A, B, C… e deixe o aluno seguir a sequência nos dias em que conseguir treinar.</p></div></section>
@@ -4405,7 +4444,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
       </details>
        <details className="workspace-panel training-form-panel exercise-library-panel training-collapsible-card">
          <summary className="training-card-summary"><span><small>2 · NOVO EXERCÍCIO</small><strong>Cadastrar exercício</strong><em>Movimento, máquina, fase e GIF.</em></span><ChevronDown /></summary>
-          <div className="training-card-content"><header className="training-inline-tools"><p className="panel-helper">Ao salvar, o exercício entra automaticamente no grupo correto da biblioteca.</p></header><div className="starter-library-box"><p>A biblioteca já reúne musculação, peso corporal, alongamento, mobilidade e cardio. Use o formulário para acrescentar novos movimentos.</p><button className="detail-secondary" type="button" onClick={seedStarterExercises}>Carregar biblioteca inicial</button></div><form className="student-detail-form" onSubmit={createExercise}>{!editingExerciseId && <div className="gif-first-box"><button className="detail-save" type="button" onClick={() => setGifCatalogOpen(true)}><Images size={16} /> Começar pelo GIF</button><small>{selectedCatalogGif || gifFile ? "GIF escolhido. Confira os campos abaixo." : "Escolha a demonstração e o app preenche nome, músculos e região."}</small></div>}<label>Nome do exercício<input value={exerciseName} onChange={(event) => setExerciseName(event.target.value)} placeholder="Ex.: Agachamento livre" required /></label><label>Grupo muscular / classe<input value={muscleGroup} onChange={(event) => setMuscleGroup(event.target.value)} placeholder="Ex.: Peito" required /></label><label>Máquina ou equipamento<select value={exerciseEquipment} onChange={(event) => setExerciseEquipment(event.target.value)}><option value="">Sem máquina · peso livre/corporal</option>{stockMachines.map((machine) => <option key={machine.id} value={machine.name}>{machine.name}{machine.machineCode ? ` · ${machine.machineCode}` : ""}</option>)}</select><small>As máquinas vêm do Estoque; o código QR permanece vinculado ao equipamento.</small></label><label>Região corporal<select value={bodyRegion} onChange={(event) => setBodyRegion(event.target.value as BodyRegion)}><option>Membros superiores</option><option>Tronco anterior</option><option>Tronco posterior</option><option>Região central</option><option>Membros inferiores</option></select></label><label>Fase do treino<select value={phase} onChange={(event) => setPhase(event.target.value as ExercisePhase)}><option>Preparação</option><option>Treino principal</option><option>Cardio</option><option>Finalização</option></select></label><label>Tipo de exercício<select value={exerciseType} onChange={(event) => setExerciseType(event.target.value as ExerciseType)}><option>Força</option><option>Peso corporal</option><option>Alongamento</option><option>Cardio</option></select></label><ExerciseLevelSelector value={recommendedLevels} onChange={setRecommendedLevels} /><label>Músculos auxiliares<input value={secondaryMuscles} onChange={(event) => setSecondaryMuscles(event.target.value)} placeholder="Ex.: Tríceps, ombros" /></label><label>Região no corpo anatômico<input value={anatomyRegion} onChange={(event) => setAnatomyRegion(event.target.value)} placeholder="Ex.: Peitoral" /></label><label>Como executar<textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} placeholder="Explicação objetiva da execução" /></label><label>Vídeo próprio<input type="url" value={videoUrl} onChange={(event) => setVideoUrl(event.target.value)} placeholder="Link após gravar" /></label><label>Biblioteca do GIF<select value={gifProfile} onChange={(event) => { setGifProfile(event.target.value === "feminino" ? "feminino" : "masculino"); setGifFile(null); setSelectedCatalogGif(null); }}><option value="masculino">Masculino</option><option value="feminino">Feminino</option></select><small>O perfil será ajustado automaticamente quando você escolher um GIF na galeria.</small></label><label>Importar GIF {gifProfile}<input type="file" accept="image/gif" onChange={(event) => { setGifFile(event.target.files?.[0] ?? null); setSelectedCatalogGif(null); }} /></label><button type="button" className="detail-secondary gif-catalog-inline" onClick={() => setGifCatalogOpen(true)}>Abrir galeria completa de GIFs</button>{(gifFile || selectedCatalogGif) && <small className="panel-helper">{uploadingGif ? "Enviando GIF…" : selectedCatalogGif ? `GIF global selecionado para ${gifProfile}.` : `Selecionado para ${gifProfile}: ${gifFile?.name}`}</small>}<div className="exercise-form-actions"><button className="detail-save" type="submit" disabled={uploadingGif}>{editingExerciseId ? "Salvar alterações" : "Cadastrar exercício"}</button>{editingExerciseId && <button className="detail-secondary" type="button" onClick={clearExerciseForm}>Cancelar edição</button>}</div></form><details className="training-subcard"><summary className="training-subcard-summary"><span><small>3.1 · BIBLIOTECA</small><strong>Exercícios já cadastrados</strong><em>Escolha um movimento pronto para adicionar ao programa.</em></span><ChevronDown /></summary><ExerciseLibrary exercises={exercises} accessRole={access.role} onEdit={editExercise} onLinkGif={linkExerciseGif} onRemove={(exercise) => void removeExercise(exercise)} onPreview={(exercise) => setExercisePreview({ exercise, detail: exerciseDetails[exercise.id] })} /></details></div>
+          <div className="training-card-content"><header className="training-inline-tools"><p className="panel-helper">Ao salvar, o exercício entra automaticamente no grupo correto da biblioteca.</p></header><div className="starter-library-box"><p>A biblioteca já reúne musculação, peso corporal, alongamento, mobilidade e cardio. Use o formulário para acrescentar novos movimentos.</p><button className="detail-secondary" type="button" onClick={seedStarterExercises}>Carregar biblioteca inicial</button></div><form className="student-detail-form" onSubmit={createExercise}>{<div className="gif-first-box"><button className="detail-save" type="button" onClick={() => setGifCatalogOpen(true)}><Images size={16} /> {editingExerciseId ? "Escolher GIF" : "Começar pelo GIF"}</button><small>{selectedCatalogGif || gifFile ? "GIF escolhido. Confira os campos abaixo." : "Escolha a demonstração e o app preenche nome, músculos e região."}</small></div>}<label>Nome do exercício<input value={exerciseName} onChange={(event) => setExerciseName(event.target.value)} placeholder="Ex.: Agachamento livre" required /></label><label>Grupo muscular / classe<input value={muscleGroup} onChange={(event) => setMuscleGroup(event.target.value)} placeholder="Ex.: Peito" required /></label><label>Máquina ou equipamento<select value={exerciseEquipment} onChange={(event) => setExerciseEquipment(event.target.value)}><option value="">Sem máquina · peso livre/corporal</option>{stockMachines.map((machine) => <option key={machine.id} value={machine.name}>{machine.name}{machine.machineCode ? ` · ${machine.machineCode}` : ""}</option>)}</select><small>As máquinas vêm do Estoque; o código QR permanece vinculado ao equipamento.</small></label><label>Região corporal<select value={bodyRegion} onChange={(event) => setBodyRegion(event.target.value as BodyRegion)}><option>Membros superiores</option><option>Tronco anterior</option><option>Tronco posterior</option><option>Região central</option><option>Membros inferiores</option></select></label><label>Fase do treino<select value={phase} onChange={(event) => setPhase(event.target.value as ExercisePhase)}><option>Preparação</option><option>Treino principal</option><option>Cardio</option><option>Finalização</option></select></label><label>Tipo de exercício<select value={exerciseType} onChange={(event) => setExerciseType(event.target.value as ExerciseType)}><option>Força</option><option>Peso corporal</option><option>Alongamento</option><option>Cardio</option></select></label><ExerciseLevelSelector value={recommendedLevels} onChange={setRecommendedLevels} /><label>Músculos auxiliares<input value={secondaryMuscles} onChange={(event) => setSecondaryMuscles(event.target.value)} placeholder="Ex.: Tríceps, ombros" /></label><label>Região no corpo anatômico<input value={anatomyRegion} onChange={(event) => setAnatomyRegion(event.target.value)} placeholder="Ex.: Peitoral" /></label><label>Como executar<textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} placeholder="Explicação objetiva da execução" /></label><label>Vídeo próprio<input type="url" value={videoUrl} onChange={(event) => setVideoUrl(event.target.value)} placeholder="Link após gravar" /></label><label>Biblioteca do GIF<select value={gifProfile} onChange={(event) => { setGifProfile(event.target.value === "feminino" ? "feminino" : "masculino"); setGifFile(null); setSelectedCatalogGif(null); }}><option value="masculino">Masculino</option><option value="feminino">Feminino</option></select><small>O perfil será ajustado automaticamente quando você escolher um GIF na galeria.</small></label><label>Importar GIF {gifProfile}<input type="file" accept="image/gif" onChange={(event) => { setGifFile(event.target.files?.[0] ?? null); setSelectedCatalogGif(null); }} /></label>{(gifFile || selectedCatalogGif) && <small className="panel-helper">{uploadingGif ? "Enviando GIF…" : selectedCatalogGif ? `GIF global selecionado para ${gifProfile}.` : `Selecionado para ${gifProfile}: ${gifFile?.name}`}</small>}<div className="exercise-form-actions"><button className="detail-save" type="submit" disabled={uploadingGif}>{editingExerciseId ? "Salvar alterações" : "Cadastrar exercício"}</button>{editingExerciseId && <button className="detail-secondary" type="button" onClick={clearExerciseForm}>Cancelar edição</button>}</div></form><details className="training-subcard"><summary className="training-subcard-summary"><span><small>3.1 · BIBLIOTECA</small><strong>Exercícios já cadastrados</strong><em>Escolha um movimento pronto para adicionar ao programa.</em></span><ChevronDown /></summary><ExerciseLibrary exercises={exercises} accessRole={access.role} onEdit={editExercise} onLinkGif={linkExerciseGif} onRemove={(exercise) => void removeExercise(exercise)} onPreview={(exercise) => setExercisePreview({ exercise, detail: exerciseDetails[exercise.id] })} /></details></div>
        </details>
     </section>
     <PublishedWorkouts workouts={workouts} targetStudentId={studentId} onEditWorkout={(row) => {
@@ -4413,7 +4452,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
       if (!selectedExercises.length || window.confirm("Descartar as alterações deste dia?")) beginWorkoutEdit(drafts.find((draft) => draft.id === row.id) ?? row);
     }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} />
     {editingExerciseId && <button className="gif-catalog-launcher" type="button" onClick={() => setGifCatalogOpen(true)}>Escolher GIF do catálogo</button>}
-    <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} usedGifPaths={usedGifPaths} onClose={() => { setGifCatalogOpen(false); }} onSelect={chooseGifFromCatalog} />
+    <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} links={links} editingId={editingExerciseId} onClose={() => { setGifCatalogOpen(false); }} onSelect={chooseGifFromCatalog} />
     {pickerOpen && <MovementPicker exercises={exercises} workoutCode={workoutCode} selected={selectedExercises} replacing={replacing} onClose={() => { setReplacing(undefined); setPickerOpen(false); }} onAdd={(exercise, params) => {
       setCustomExercises((rows) => [exercise, ...rows.filter((row) => row.id !== exercise.id)]);
       setSelectedExercises((ids) => replacing ? ids.map((id) => id === replacing.id ? exercise.id : id) : [...ids, exercise.id]);
