@@ -15,3 +15,9 @@ export function galleryForTeacher<T extends { createdBy: string; category: strin
   return rows.filter((row) => row.createdBy === teacherId && row.category && row.exerciseDetails?.length)
     .sort((a,b) => a.name.localeCompare(b.name, "pt-BR"));
 }
+
+export function upsertGalleryEntry<T extends { id: string }>(rows: T[], entry: T) {
+  return rows.some((row) => row.id === entry.id)
+    ? rows.map((row) => row.id === entry.id ? { ...row, ...entry } : row)
+    : [...rows, entry];
+}

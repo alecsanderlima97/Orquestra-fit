@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { galleryEntry, galleryForTeacher } from "../lib/workouts/gallery.ts";
+import { galleryEntry, galleryForTeacher, upsertGalleryEntry } from "../lib/workouts/gallery.ts";
 
 const source = {
   studentId: "student", studentName: "Aluno", category: " Peito ", name: "Supino",
@@ -25,4 +25,13 @@ test("a lista do professor exclui fichas de outros autores e modelos sem categor
   const mine = galleryEntry(source, "teacher", "one");
   const other = galleryEntry(source, "other", "two");
   assert.deepEqual(galleryForTeacher([other, mine, { ...mine, category: "" }], "teacher"), [mine]);
+});
+
+test("editar um modelo da galeria atualiza o mesmo registro sem duplicar", () => {
+  const saved = galleryEntry(source, "teacher", "same-id");
+  const edited = galleryEntry({ ...source, name: "Supino inclinado", exerciseIds: ["incline"] }, "teacher", "same-id");
+  const next = upsertGalleryEntry([saved], edited);
+  assert.equal(next.length, 1);
+  assert.equal(next[0].name, "Supino inclinado");
+  assert.deepEqual(next[0].exerciseIds, ["incline"]);
 });

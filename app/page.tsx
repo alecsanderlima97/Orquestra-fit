@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import dynamic from "next/dynamic";
-import { galleryEntry, galleryForTeacher } from "@/lib/workouts/gallery";
+import { galleryEntry, galleryForTeacher, upsertGalleryEntry } from "@/lib/workouts/gallery";
 import { matchesSearch, normalizeSearch } from "@/lib/search";
 import { CompanyFields, maskCompanyDocument, type CompanyFieldsValue } from "@/components/company-fields";
 import { EmailAuthProvider, reauthenticateWithCredential, signOut, updatePassword, updateProfile } from "firebase/auth";
@@ -3351,6 +3351,17 @@ type GalleryWorkout = {
   level: WorkoutLevel; exerciseIds: string[]; exerciseDetails: WorkoutExerciseDetail[];
 };
 
+function PublishedWorkoutGallery({ gallery, onEdit }: { gallery: GalleryWorkout[]; onEdit: (item: GalleryWorkout) => void }) {
+  const [search, setSearch] = useState("");
+  const shown = gallery.filter((item) => matchesSearch(search, item.name, item.category, item.workoutCode)).sort((first, second) => first.name.localeCompare(second.name, "pt-BR"));
+  return <details className="workspace-panel published-workouts training-collapsible-card training-gallery-history">
+    <summary className="training-card-summary"><span><small>MODELOS SALVOS</small><strong>Galeria de treinos ({gallery.length})</strong><em>Edite os modelos antes de reutilizá-los para outros alunos.</em></span><ChevronDown /></summary>
+    <div className="training-card-content"><label className="workspace-search"><Search /><input type="search" placeholder="Buscar modelo ou categoria" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+      <div className="gallery-history-list">{shown.length ? shown.map((item) => <article key={item.id} className="gallery-history-row"><div><strong>{item.name}</strong><small>{item.category} · Treino {normalizeWorkoutCode(item.workoutCode, item.name)} · {item.exerciseIds.length} exercícios</small></div><button type="button" className="detail-secondary" onClick={() => onEdit(item)}>Editar modelo</button></article>) : <p className="published-list-empty">Nenhum modelo de treino encontrado.</p>}</div>
+    </div>
+  </details>;
+}
+
 type MovementOption = { exercise: ExerciseRecord; gif?: GifCatalogItem };
 let movementCatalog: Promise<MovementOption[]> | undefined;
 
@@ -3730,7 +3741,7 @@ function PublishedWorkouts({ workouts, onEditWorkout, onRemoveWorkout, onPreview
     }
   }
 
-  const actionMenu = (label: string, onPrint: () => void, onEdit: () => void, onRemove: () => void) => <details className="published-actions-menu"><summary aria-label={label} title="Mais ações"><MoreHorizontal size={17} /></summary><div className="published-actions-popover"><button type="button" onClick={onPrint}><Printer size={13} /> Imprimir</button><button type="button" onClick={onEdit}>Editar</button><button type="button" className="danger" onClick={onRemove}>Excluir</button></div></details>;
+  const actionMenu = (label: string, onPrint: () => void, onEdit: () => void, onRemove: () => void) => <details className="published-actions-menu"><summary aria-label={label} title="Mais ações"><MoreHorizontal size={17} /></summary><div className="published-actions-popover"><button type="button" onClick={onPrint}><Printer size={13} /> Imprimir</button><button type="button" onClick={onEdit}>Editar treino publicado</button><button type="button" className="danger" onClick={onRemove}>Excluir</button></div></details>;
 
   const renderWorkout = (workout: WorkoutRecord, index: number) => {
     const code = normalizeWorkoutCode(workout.workoutCode, workout.name) || String.fromCharCode(65 + index);
@@ -3970,6 +3981,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   const [selectedExercises, setSelectedExercises] = useState<string[]>([]);
   const [exerciseDetails, setExerciseDetails] = useState<Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">>>({});
   const [editingWorkoutId, setEditingWorkoutId] = useState<string | null>(null);
+  const [editingGalleryId, setEditingGalleryId] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [exercisePreview, setExercisePreview] = useState<{ exercise: ExerciseRecord; detail?: Omit<WorkoutExerciseDetail, "exerciseId" | "name"> } | null>(null);
@@ -4023,13 +4035,26 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     setBuilderStep(1); setFromGallery(true);
   }
 
+  function editSavedWorkout(item: GalleryWorkout) {
+    if (selectedExercises.length && !window.confirm("Substituir os exercícios desta edição pelo modelo da galeria?")) return;
+    resetDay();
+    setTrainingSection("builder");
+    setEditingGalleryId(item.id);
+    setWorkoutCode(normalizeWorkoutCode(item.workoutCode, item.name));
+    setCategory(item.category); setWorkoutName(item.name); setWorkoutLevel(item.level);
+    restoreDetails(item.exerciseDetails); setSelectedExercises(item.exerciseIds);
+    setBuilderStep(1); setFromGallery(true);
+    window.requestAnimationFrame(() => scrollToContent(".training-layout", true));
+    onFeedback("Modelo da galeria carregado para edição.");
+  }
+
   const studentWeek = workouts.filter((row) => {
     const belongsToStudent = row.studentRecordId === studentId || row.studentId === studentId || row.studentUserId === studentId;
     return belongsToStudent && row.status === "published";
   });
   const codeWorkout = (value: string) => drafts.find((row) => normalizeWorkoutCode(row.workoutCode, row.name) === value) ?? studentWeek.find((row) => normalizeWorkoutCode(row.workoutCode, row.name) === value);
   function resetDay() {
-    setCategory(""); setFromGallery(false); setGalleryOpen(false); setCustomExercises([]); setSelectedExercises([]); setExerciseDetails({}); setEditingWorkoutId(null);
+    setCategory(""); setFromGallery(false); setGalleryOpen(false); setCustomExercises([]); setSelectedExercises([]); setExerciseDetails({}); setEditingWorkoutId(null); setEditingGalleryId(null);
     setWorkoutName("Treino A"); setWorkoutLevel("Fundação"); setAssistRound(0); setLastAssistName(""); setWorkoutCode("A"); setBuilderStep(0);
   }
   function selectWorkout(value: string) {
@@ -4040,6 +4065,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   }
   async function saveWork(rows: WorkoutRecord[], entry?: GalleryWorkout, wholeWeek = false) {
     if (saving || rows.some((row) => row.studentRecordId !== studentId)) return;
+    const updatingGallery = Boolean(entry && gallery.some((item) => item.id === entry.id));
     setSaving(true);
     try {
       if (db) {
@@ -4047,8 +4073,8 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
         const collectionRef = collection(db, "academies", access.academyId, "workouts");
         if (entry) {
           batch.set(doc(db, "academies", access.academyId, "workoutTemplates", entry.id), {
-            ...entry, audience: "Galeria", targetStudentId: null, createdAt: serverTimestamp(),
-          });
+            ...entry, audience: "Galeria", targetStudentId: null, ...(updatingGallery ? {} : { createdAt: serverTimestamp() }), updatedAt: serverTimestamp(),
+          }, { merge: updatingGallery });
         }
         for (const draft of rows) {
           const { id, ...fields } = draft;
@@ -4061,8 +4087,9 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
       } else {
         if (entry) {
           const all = readLocalCollection<GalleryWorkout>(access.academyId, "workoutTemplates");
-          writeLocalCollection(access.academyId, "workoutTemplates", [...all, entry]);
-          setGallery((current) => [...current, entry]);
+          const nextGallery = upsertGalleryEntry(all, entry);
+          writeLocalCollection(access.academyId, "workoutTemplates", nextGallery);
+          setGallery(galleryForTeacher(nextGallery, access.userId));
         }
         if (rows.length) {
           const next = [...workouts.filter((row) => !rows.some((draft) => draft.id === row.id)), ...rows];
@@ -4071,7 +4098,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
       }
       setDrafts((current) => current.filter((row) => !rows.some((sent) => sent.id === row.id)));
       resetDay();
-      onFeedback(wholeWeek ? "Sequência de treinos enviada para o aluno." : entry && rows.length ? "Salvo na galeria e enviado ao aluno." : entry ? "Treino salvo na sua galeria." : "Treino enviado ao aluno.");
+      onFeedback(wholeWeek ? "Sequência de treinos enviada para o aluno." : updatingGallery && rows.length ? "Modelo atualizado na galeria e enviado ao aluno." : updatingGallery ? "Modelo atualizado na galeria." : entry && rows.length ? "Salvo na galeria e enviado ao aluno." : entry ? "Treino salvo na sua galeria." : "Treino enviado ao aluno.");
     } catch { onFeedback("Não foi possível salvar. A edição continua nesta tela."); }
     finally { setSaving(false); }
   }
@@ -4399,7 +4426,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     const entry = saveCopy ? galleryEntry({
       category, name: workoutName, workoutCode, scheduleDay: "Flexível", level: workoutLevel,
       exerciseIds: selectedExercises, exerciseDetails: exerciseList,
-    }, access.userId, crypto.randomUUID()) : undefined;
+    }, access.userId, editingGalleryId ?? crypto.randomUUID()) : undefined;
     if (!student || action === "gallery") return saveWork([], entry);
     const destinationId = editingWorkoutId ?? existing?.id;
     const previousWorkout = workouts.find((item) => item.id === destinationId);
@@ -4516,8 +4543,8 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
                   <option value="">Todas as categorias</option>{categories.map((item) => <option key={item}>{item}</option>)}
                 </select></label>
                 <div className="saved-workouts">{gallery.filter((item) => !filterCategory || item.category === filterCategory).map((item) =>
-                  <button key={item.id} type="button" onClick={() => loadSavedWorkout(item)}><strong>{item.name}</strong>
-                    <small>{item.category} · Treino {normalizeWorkoutCode(item.workoutCode, item.name)} · {item.exerciseIds.length} exercícios</small></button>)}</div>
+                  <article className="saved-workout-card" key={item.id}><button type="button" onClick={() => loadSavedWorkout(item)}><strong>{item.name}</strong>
+                    <small>{item.category} · Treino {normalizeWorkoutCode(item.workoutCode, item.name)} · {item.exerciseIds.length} exercícios</small></button><button type="button" className="saved-workout-edit" onClick={() => editSavedWorkout(item)}>Editar modelo</button></article>)}</div>
               </>}
             </section>}
             {studentId && !galleryOpen && <>
@@ -4557,7 +4584,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
               <button className="detail-save add-exercise-trigger" type="button" onClick={() => setPickerOpen(true)}><Plus size={16} /> Adicionar exercício</button>
             </div>
             {studentId && <strong>{students.find((s) => s.id === studentId)?.name}</strong>}
-            {fromGallery && <small>Você está editando uma cópia. O treino da galeria permanece igual.</small>}
+            {fromGallery && <small>{editingGalleryId ? "Você está editando o modelo original da galeria." : "Você está editando uma cópia. O modelo da galeria permanece igual."}</small>}
             <WorkoutComposition exercises={availableExercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={assistRound} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} />
 
             <div className="training-actions builder-nav"><button className="modal-secondary icon-back-button" type="button" aria-label="Voltar para identificação" title="Voltar" onClick={() => setBuilderStep(0)}><ArrowLeft size={18} /></button><button className="detail-save" type="button" onClick={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício."); return; } setBuilderStep(2); }}>Continuar · {selectedExercises.length} {selectedExercises.length === 1 ? "exercício" : "exercícios"}</button></div>
@@ -4591,7 +4618,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     {trainingSection === "history" && <div className="training-history-section"><div className="training-section-back"><button type="button" aria-label="Voltar para montagem" title="Voltar para montagem" onClick={() => openTrainingSection("builder")}><ArrowLeft size={18} /></button><span>Treinos publicados</span></div><PublishedWorkouts workouts={workouts} targetStudentId={studentId} onReorderWorkouts={reorderPublishedWorkouts} onEditWorkout={(row) => {
       if (drafts.length && studentId !== (row.studentRecordId ?? row.studentId)) { onFeedback("Envie ou descarte a semana atual primeiro."); return; }
       if (!selectedExercises.length || window.confirm("Descartar as alterações deste dia?")) beginWorkoutEdit(drafts.find((draft) => draft.id === row.id) ?? row);
-    }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} /></div>}
+    }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} /><PublishedWorkoutGallery gallery={gallery} onEdit={editSavedWorkout} /></div>}
     {editingExerciseId && <button className="gif-catalog-launcher" type="button" onClick={() => setGifCatalogOpen(true)}>Escolher GIF do catálogo</button>}
     <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} links={links} editingId={editingExerciseId} onClose={() => { setGifCatalogOpen(false); }} onSelect={chooseGifFromCatalog} />
     {pickerOpen && <MovementPicker exercises={exercises} workoutCode={workoutCode} selected={selectedExercises} replacing={replacing} onClose={() => { setReplacing(undefined); setPickerOpen(false); }} onAdd={(exercise, params) => {
