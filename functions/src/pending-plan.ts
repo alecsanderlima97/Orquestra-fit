@@ -16,9 +16,7 @@ export type ChargeOp =
   | { kind: "set"; id: string; data: Record<string, unknown> }
   | { kind: "delete"; id: string };
 
-export type PendingPlanDecision =
-  | { ok: true; ops: ChargeOp[] }
-  | { ok: false; reason: string };
+export type PendingPlanDecision = { ok: true; preserved: boolean; ops: ChargeOp[] };
 
 export function monthlyChargeId(codeId: string) {
   return `registration-${codeId}`;
@@ -36,10 +34,12 @@ export function decidePendingPlanCharges(input: {
   today: string;
   monthly: ExistingCharge;
   fee: ExistingCharge;
+  relatedCharges?: ExistingCharge[];
 }): PendingPlanDecision {
   const { codeId, studentName, plan, firstDueDate, today, monthly, fee } = input;
-  if (chargeHasActivity(monthly) || chargeHasActivity(fee)) {
-    return { ok: false, reason: "Já existe pagamento registrado no cadastro deste aluno. Ajuste o plano depois que ele ativar a conta." };
+  // O plano pode mudar mesmo quando o histórico financeiro já está fechado.
+  if (chargeHasActivity(monthly) || chargeHasActivity(fee) || input.relatedCharges?.some(chargeHasActivity)) {
+    return { ok: true, preserved: true, ops: [] };
   }
   const base = { studentId: codeId, studentName, planId: plan.id, status: "pending", accessCodeId: codeId, origin: "student_registration" };
   const ops: ChargeOp[] = [];
@@ -56,5 +56,11 @@ export function decidePendingPlanCharges(input: {
     ops.push({ kind: "delete", id: registrationFeeChargeId(codeId) });
   }
 
-  return { ok: true, ops };
+  return { ok: true, preserved: false, ops };
+}
+
+// A mensalidade da inscrição cobre o ciclo original mesmo após uma troca de plano.
+// O vínculo com o UID pode ainda estar em processamento no primeiro acesso.
+export function registrationCoversCycle(codeId: unknown, chargeId: string, cycle: string | null, dueDate: string) {
+  return typeof codeId === "string" && !!codeId && chargeId === monthlyChargeId(codeId) && cycle === dueDate;
 }

@@ -9,7 +9,8 @@ import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/fire
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { buildFitPortalSnapshot } from "./portal-sync.js";
 import { controlIdAccessDate, evaluateControlIdAccess, normalizeAllowedWeekdays } from "./controlid-access-policy.js";
-import { chargeHasActivity, decidePendingPlanCharges } from "./pending-plan.js";
+import { enrollmentWrites } from "./enrollment.js";
+import { chargeHasActivity, registrationCoversCycle, decidePendingPlanCharges } from "./pending-plan.js";
 import { isPaymentMethod, planInstallments, planPartialPayment } from "./charge-payments.js";
 import { applyDiscount, normalizeDiscount } from "./discount.js";
 
@@ -988,6 +989,10 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
         birthDate: typeof data.birthDate === "string" ? data.birthDate : null,
         plan: typeof data.plan === "string" ? data.plan : "Sem plano",
         planId: typeof data.planId === "string" ? data.planId : null,
+        registrationFee: data.registrationFee ?? 0,
+        discountType: data.discountType ?? null,
+        discountValue: data.discountValue ?? 0,
+        address: data.address ?? null,
         planPrice: typeof data.planPrice === "number" ? data.planPrice : null,
         weeklyVisitLimit: typeof data.weeklyVisitLimit === "number" ? data.weeklyVisitLimit : null,
         dailyEntryLimit: typeof data.dailyEntryLimit === "number" ? data.dailyEntryLimit : 1,
@@ -1073,12 +1078,14 @@ async function requireAdmin(academyId: string, uid: string, message: string) {
   if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", message);
 }
 
-/** Edita o cadastro de um aluno que ainda não ativou o acesso (dados, plano, desconto e 1º vencimento). */
+/** Edita o cadastro de um aluno antes ou depois da ativação (dados, plano, desconto e 1º vencimento). */
 export const updatePendingStudent = onCall({ region }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para editar o cadastro.");
   const payload = (request.data ?? {}) as Record<string, unknown>;
   const academyId = readString(payload.academyId, "a academia");
-  const codeId = readString(payload.codeId, "o código do convite");
+  const activeId = optionalText(payload.studentId, 128);
+  const recordId = activeId ?? readString(payload.codeId, "o código do convite");
+  if ([academyId, recordId].some((id) => id.includes("/"))) throw new HttpsError("invalid-argument", "Cadastro inválido.");
   const uid = request.auth.uid;
   await requireAdmin(academyId, uid, "Somente a gestão pode editar o cadastro.");
 
@@ -1097,49 +1104,79 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
   }
   const discount = normalizeDiscount(payload.discountType, payload.discountValue);
 
-  const codeRef = firestore.doc(`accessCodes/${codeId}`);
-  const pendingRef = firestore.doc(`academies/${academyId}/pendingStudents/${codeId}`);
-  const chargesQuery = firestore.collection(`academies/${academyId}/monthlyCharges`).where("accessCodeId", "==", codeId);
-
+  const academy = firestore.collection("academies").doc(academyId);
+  const codeRef = activeId ? academy.collection("students").doc(activeId) : firestore.collection("accessCodes").doc(recordId);
+  const charges = academy.collection("monthlyCharges");
+  if (requestedPlanId?.includes("/")) throw new HttpsError("invalid-argument", "Plano inválido.");
   return firestore.runTransaction(async (transaction) => {
-    const [codeSnap, pendingSnap, chargesSnap] = await Promise.all([transaction.get(codeRef), transaction.get(pendingRef), transaction.get(chargesQuery)]);
-    const code = codeSnap.data();
-    if (!codeSnap.exists || code?.academyId !== academyId || code?.role !== "student" || code?.active !== true) {
-      throw new HttpsError("failed-precondition", "Convite não encontrado ou já ativado.");
+    const code = (await transaction.get(codeRef)).data();
+    if (!code || (!activeId && (code.academyId !== academyId || code.role !== "student" || code.active !== true))) {
+      throw new HttpsError("failed-precondition", "Cadastro não encontrado ou já ativado. Atualize a lista.");
+    }
+    const codeId = activeId ? (code.activationCodeId || activeId) : recordId;
+    if (typeof codeId !== "string" || codeId.includes("/")) throw new HttpsError("invalid-argument", "Código inválido.");
+    const pendingRef = academy.collection("pendingStudents").doc(codeId);
+    const [pendingSnap, chargesSnap, monthlySnap, feeSnap] = await Promise.all([
+      transaction.get(pendingRef), transaction.get(charges.where("accessCodeId", "==", codeId)),
+      transaction.get(charges.doc("registration-" + codeId)), transaction.get(charges.doc("registration-fee-" + codeId)),
+    ]);
+    const monthly = monthlySnap.data();
+    const fee = feeSnap.data();
+    if ([monthly, fee].some((row) => row && ![codeId, activeId, code.userId].filter(Boolean).includes(row.studentId))) {
+      throw new HttpsError("failed-precondition", "Confira o vínculo das cobranças.");
     }
     const planId = requestedPlanId ?? (typeof code.planId === "string" ? code.planId : null);
+    if (planId?.includes("/")) throw new HttpsError("invalid-argument", "Plano inválido.");
     const currentDiscount = normalizeDiscount(code.discountType, code.discountValue);
-    const firstDueDate = requestedDueDate ?? (typeof code.initialDueDate === "string" && code.initialDueDate ? code.initialDueDate : todayInSaoPaulo());
-    const billingChanged = planId !== (code.planId ?? null) ||
+    let firstDueDate = requestedDueDate ?? (typeof code.initialDueDate === "string" && code.initialDueDate ? code.initialDueDate : todayInSaoPaulo());
+    const feeAmount = Number(payload.registrationFee ?? code.registrationFee ?? 0);
+    if (!Number.isFinite(feeAmount) || feeAmount < 0 || !Number.isSafeInteger(Math.round(feeAmount * 100))) throw new HttpsError("invalid-argument", "Matrícula inválida.");
+    const registrationFee = Math.round(feeAmount * 100) / 100;
+    const monthlyChanged = planId !== (code.planId ?? null) ||
       discount?.type !== currentDiscount?.type || discount?.value !== currentDiscount?.value ||
       (planId !== null && requestedDueDate !== null && requestedDueDate !== code.initialDueDate);
+    const billingChanged = Boolean(payload.monthlyPayment || payload.feePayment || Number(payload.installments) > 1 || Number(payload.feeInstallments) > 1) ||
+      registrationFee !== Number(code.registrationFee ?? 0) || (registrationFee > 0 && !fee) ||
+      Boolean(planId && !monthly && Number(code.planPrice ?? 1) > 0) || monthlyChanged;
 
     const planSnap = billingChanged && planId ? await transaction.get(firestore.doc(`academies/${academyId}/plans/${planId}`)) : null;
-    const updates: Record<string, unknown> = { invitedName: name, invitedEmail: email, phone, cpf, address, birthDate };
+    const updates: Record<string, unknown> = activeId
+      ? { name, email, phone, cpf, birthDate, teacherId: optionalText(payload.teacherId, 128), anatomyProfile: payload.anatomyProfile === "feminino" ? "feminino" : "masculino" }
+      : { invitedName: name, invitedEmail: email, phone, cpf, address, birthDate };
+    let chargesPreserved = false;
     const chargeOps: Array<{ kind: "set"; id: string; data: Record<string, unknown> } | { kind: "delete"; id: string }> = [];
     let planName = typeof code.plan === "string" ? code.plan : "Sem plano";
     let newPrice: number | null = typeof code.planPrice === "number" ? code.planPrice : null;
 
     if (billingChanged) {
-      if (chargesSnap.docs.some((item) => chargeHasActivity(item.data()))) {
-        throw new HttpsError("failed-precondition", "Já existe pagamento ou parcelamento no cadastro deste aluno. Ajuste o plano depois que ele ativar a conta.");
+      const planData = planSnap?.data();
+      if (planId && (!planData || (planData.active === false && planId !== code.planId))) throw new HttpsError("failed-precondition", "Plano não encontrado ou desativado.");
+      const plan = { id: planId, name: String(planData?.name ?? "Sem plano"), price: Math.max(0, Number(planData?.price ?? 0)),
+        registrationFee: chargeHasActivity(fee ?? null) ? Number(fee?.originalAmount ?? fee?.amount ?? code.registrationFee) : registrationFee };
+      chargesPreserved = chargeHasActivity(monthly ?? null) || chargesSnap.docs.some((entry) =>
+        entry.data().chargeType === "monthly" && chargeHasActivity(entry.data()));
+      if (chargesPreserved && code.initialDueDate) firstDueDate = code.initialDueDate;
+      const common = { studentName: name, studentId: activeId ?? codeId, planId, status: "pending", origin: "student_registration", accessCodeId: codeId };
+      // Não recriar o primeiro ciclo de um aluno antigo já faturado pelo agendador.
+      const history = activeId && !monthly ? await transaction.get(charges.where("studentId", "==", activeId)) : null;
+      const alreadyBilled = history?.docs.some((entry) => isMonthlyCharge(entry.data()));
+      if (alreadyBilled && (payload.monthlyPayment || Number(payload.installments) > 1)) throw new HttpsError("failed-precondition", "Já existe mensalidade no Financeiro. Use o lançamento existente.");
+      try {
+        const actor = { uid, now: FieldValue.serverTimestamp() };
+        if (!alreadyBilled && planId) chargeOps.push(...enrollmentWrites({
+          ...actor, id: monthlySnap.id, original: monthly, preserve: chargesPreserved || (!monthlyChanged && Number(payload.installments ?? 1) === 1),
+          payment: payload.monthlyPayment, count: payload.installments,
+          proposed: { ...common, planName: plan.name, amount: applyDiscount(plan.price, discount?.type, discount?.value), dueDate: firstDueDate, chargeType: "monthly" },
+        }));
+        chargeOps.push(...enrollmentWrites({
+          ...actor, id: feeSnap.id, original: fee, preserve: chargeHasActivity(fee ?? null),
+          payment: payload.feePayment, count: payload.feeInstallments,
+          proposed: { ...common, planName: "Taxa de matrícula", amount: plan.registrationFee, dueDate: fee?.dueDate ?? todayInSaoPaulo(), chargeType: "registration" },
+        }));
+      } catch (error) {
+        throw new HttpsError("invalid-argument", error instanceof Error ? error.message : "Confira os pagamentos.");
       }
-      if (!planId || !planSnap) throw new HttpsError("invalid-argument", "Selecione um plano.");
-      const planData = planSnap.data();
-      if (!planSnap.exists || planData?.active === false) throw new HttpsError("failed-precondition", "Plano não encontrado ou desativado.");
-      const plan = {
-        id: planSnap.id,
-        name: typeof planData?.name === "string" ? planData.name : "Plano",
-        price: Number.isFinite(Number(planData?.price)) ? Math.max(Number(planData?.price), 0) : 0,
-        registrationFee: Number.isFinite(Number(planData?.registrationFee)) ? Math.max(Number(planData?.registrationFee), 0) : 0,
-      };
-      const decision = decidePendingPlanCharges({
-        codeId, studentName: name, plan: { ...plan, price: applyDiscount(plan.price, discount?.type, discount?.value) }, firstDueDate, today: todayInSaoPaulo(),
-        monthly: chargesSnap.docs.find((item) => item.id === `registration-${codeId}`)?.data() ?? null,
-        fee: chargesSnap.docs.find((item) => item.id === `registration-fee-${codeId}`)?.data() ?? null,
-      });
-      if (!decision.ok) throw new HttpsError("failed-precondition", decision.reason);
-      chargeOps.push(...decision.ops);
+      if (activeId && planId && (!code.nextBillingDate || code.nextBillingDate === code.initialDueDate)) updates.nextBillingDate = firstDueDate;
       planName = plan.name;
       newPrice = plan.price;
       Object.assign(updates, {
@@ -1151,7 +1188,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
         dailyEntryLimit: Number.isInteger(planData?.dailyEntryLimit) ? planData?.dailyEntryLimit : 1,
         allowedWeekdays: normalizeAllowedWeekdays(planData?.allowedWeekdays),
         registrationFee: plan.registrationFee,
-        initialDueDate: firstDueDate,
+        initialDueDate: planId ? firstDueDate : null,
         discountType: discount?.type ?? null,
         discountValue: discount?.value ?? 0,
       });
@@ -1163,25 +1200,32 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       planId: billingChanged ? planId : (code.planId ?? null),
       discountType: billingChanged ? (discount?.type ?? null) : (currentDiscount?.type ?? null),
       discountValue: billingChanged ? (discount?.value ?? 0) : (currentDiscount?.value ?? 0),
-      firstDueDate: billingChanged ? firstDueDate : (code.initialDueDate ?? null),
+      firstDueDate: billingChanged && planId ? firstDueDate : (code.initialDueDate ?? null),
       updatedAt: FieldValue.serverTimestamp(),
     };
-    if (pendingSnap.exists) transaction.update(pendingRef, pendingData);
-    else transaction.set(pendingRef, { ...pendingData, controlIdUserId: null, faceEnrolled: false, createdBy: uid, createdAt: FieldValue.serverTimestamp() });
+    if (!activeId) {
+      Object.assign(pendingData, { registrationFee: updates.registrationFee ?? code.registrationFee ?? 0 });
+      if (pendingSnap.exists) transaction.update(pendingRef, pendingData);
+      else transaction.set(pendingRef, { ...pendingData, controlIdUserId: null, faceEnrolled: false, createdBy: uid, createdAt: FieldValue.serverTimestamp() });
+    }
     const touched = new Set(chargeOps.map((op) => op.id));
     for (const op of chargeOps) {
       const ref = firestore.doc(`academies/${academyId}/monthlyCharges/${op.id}`);
       if (op.kind === "delete") transaction.delete(ref);
-      else transaction.set(ref, { ...op.data, createdBy: uid, createdAt: FieldValue.serverTimestamp() });
+      else if (op.data.parentChargeId) transaction.create(ref, op.data);
+      else transaction.set(ref, op.data);
     }
     for (const item of chargesSnap.docs) {
-      if (!touched.has(item.id) && item.data().studentName !== name) transaction.update(item.ref, { studentName: name, updatedAt: FieldValue.serverTimestamp() });
+      if (!activeId && !touched.has(item.id) && item.data().studentName !== name) transaction.update(item.ref, { studentName: name, updatedAt: FieldValue.serverTimestamp() });
     }
     transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), {
-      type: "pending_student_updated",
+      type: activeId ? "student_updated" : "pending_student_updated",
+      changes: chargeOps.map((op) => ({ id: op.id, action: op.kind, amount: op.kind === "set" ? op.data.amount : null, method: op.kind === "set" ? op.data.paymentMethod ?? null : null })),
+      previousMonthlyMethod: monthly?.paymentMethod ?? null, previousFeeMethod: fee?.paymentMethod ?? null,
       actorId: uid,
-      targetUserId: codeId,
+      targetUserId: recordId,
       billingChanged,
+      chargesPreserved,
       previousPlan: typeof code.plan === "string" ? code.plan : null,
       newPlan: planName,
       previousPrice: typeof code.planPrice === "number" ? code.planPrice : null,
@@ -1192,7 +1236,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       newFirstDueDate: billingChanged ? firstDueDate : (code.initialDueDate ?? null),
       createdAt: FieldValue.serverTimestamp(),
     });
-    return { ok: true, plan: planName, billingChanged };
+    return { ok: true, plan: planName, billingChanged, chargesPreserved };
   });
 });
 
@@ -1390,8 +1434,6 @@ export const updatePendingStudentPlan = onCall({ region }, async (request) => {
       monthly: monthlySnap.exists ? (monthlySnap.data() ?? {}) : null,
       fee: feeSnap.exists ? (feeSnap.data() ?? {}) : null,
     });
-    if (!decision.ok) throw new HttpsError("failed-precondition", decision.reason);
-
     const previousPlan = typeof code.plan === "string" ? code.plan : "Sem plano";
     transaction.update(codeRef, {
       plan: plan.name,
@@ -1404,7 +1446,7 @@ export const updatePendingStudentPlan = onCall({ region }, async (request) => {
       registrationFee: plan.registrationFee,
       initialDueDate: firstDueDate,
     });
-    if (pendingSnap.exists) transaction.update(pendingRef, { plan: plan.name, updatedAt: FieldValue.serverTimestamp() });
+    if (pendingSnap.exists) transaction.update(pendingRef, { plan: plan.name, planId: plan.id, firstDueDate, updatedAt: FieldValue.serverTimestamp() });
     for (const op of decision.ops) {
       const ref = firestore.doc(`academies/${academyId}/monthlyCharges/${op.id}`);
       if (op.kind === "delete") transaction.delete(ref);
@@ -1417,10 +1459,11 @@ export const updatePendingStudentPlan = onCall({ region }, async (request) => {
       previousPlan,
       newPlan: plan.name,
       newPlanId: plan.id,
+      chargesPreserved: decision.preserved,
       newPrice: plan.price,
       createdAt: FieldValue.serverTimestamp(),
     });
-    return { ok: true, plan: plan.name };
+    return { ok: true, plan: plan.name, chargesPreserved: decision.preserved };
   });
 });
 
@@ -1708,7 +1751,7 @@ export const generateRecurringCharges = onSchedule({ schedule: "15 3 * * *", tim
       firestore.collection(`academies/${academyId}/monthlyCharges`).get(),
     ]);
     const plans = new Map(plansSnapshot.docs.filter((item) => item.data().active !== false).map((item) => [item.id, item.data()]));
-    const chargesByStudent = new Map<string, Array<{ id: string; dueDate?: unknown; status?: unknown; chargeType?: unknown; planId?: unknown }>>();
+    const chargesByStudent = new Map<string, Array<{ id: string; dueDate?: unknown; billingCycleDate?: unknown; status?: unknown; chargeType?: unknown; planId?: unknown }>>();
     chargesSnapshot.docs.forEach((item) => {
       const data = item.data();
       const studentId = typeof data.studentId === "string" ? data.studentId : "";
@@ -1730,13 +1773,20 @@ export const generateRecurringCharges = onSchedule({ schedule: "15 3 * * *", tim
       const plan = planId ? plans.get(planId) : undefined;
       const price = applyDiscount(Number(plan?.price ?? student.planPrice ?? 0), student.discountType, student.discountValue);
       if (!plan || !price || price <= 0) continue;
-      const studentCharges = chargesByStudent.get(studentSnapshot.id) ?? [];
+      const unlinked = typeof student.activationCodeId === "string" ? chargesByStudent.get(student.activationCodeId) : undefined;
+      const studentCharges = [...(chargesByStudent.get(studentSnapshot.id) ?? []), ...(unlinked ?? [])];
       const firstDate = dateFromIso(student.nextBillingDate) ?? dateFromIso(student.initialDueDate) ?? dateFromIso(student.planStartedAt) ?? dateFromIso(student.joinedAt) ?? new Date();
       let cursor = firstDate;
       let iterations = 0;
       while (isoDate(cursor)! <= today && iterations < 24) {
         const dueDate = isoDate(cursor)!;
-        const existing = studentCharges.some((charge) => isoDate((charge as { billingCycleDate?: unknown }).billingCycleDate ?? charge.dueDate) === dueDate && isMonthlyCharge(charge) && charge.planId === planId);
+        const existing = studentCharges.some((charge) => {
+          const cycle = isoDate(charge.billingCycleDate ?? charge.dueDate);
+          return isMonthlyCharge(charge) && (
+            (cycle === dueDate && charge.planId === planId) ||
+            registrationCoversCycle(student.activationCodeId, charge.id, cycle, dueDate)
+          );
+        });
         if (!existing) {
           const chargeId = recurringChargeId(studentSnapshot.id, planId, dueDate);
           batch.create(firestore.doc(`academies/${academyId}/monthlyCharges/${chargeId}`), {
