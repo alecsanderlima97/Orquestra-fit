@@ -3382,11 +3382,11 @@ function MovementPicker({ exercises, selected, workoutCode, replacing, onClose, 
   const groups = useMemo(() => Array.from(new Set(options.map(({ exercise }) => exercise.muscleGroup).filter(Boolean))).sort((a,b) => a.localeCompare(b,"pt-BR")), [options]);
   const indexed = useMemo(() => options.map(({ exercise, gif }) => ({
     exercise, gif, text: normalizeSearch([exercise.name, exercise.muscleGroup, exercise.secondaryMuscles,
-      exercise.equipmentName, exercise.phase, exercise.exerciseType, gif?.name, gif?.muscle].join(" ")),
+      exercise.equipmentName, exercise.phase, exercise.exerciseType, gif?.name, gif?.muscle,
+      gifCatalogQuery(exercise.name, exercise.muscleGroup)].join(" ")),
   })), [options]);
   const filtered = useMemo(() => {
-    const terms = normalizeSearch(search).split(/\s+/);
-    return indexed.filter(({ exercise, text }) => (!group || exercise.muscleGroup === group) && terms.every((term) => text.includes(term)));
+    return indexed.filter(({ exercise, text }) => (!group || exercise.muscleGroup === group) && matchesSearch(search, text));
   }, [indexed, group, search]);
   const pages = Math.ceil(filtered.length / 12);
   const index = Math.min(page, Math.max(0, pages - 1));
@@ -3416,7 +3416,7 @@ function MovementPicker({ exercises, selected, workoutCode, replacing, onClose, 
             <label key={key}>{label}<input inputMode={key === "load" ? metrics.loadInputMode : key === "reps" ? metrics.repsInputMode : "numeric"} value={params[key]} onChange={(e) => setParams({ ...params, [key]: e.target.value })} /></label>)}
         </div>
       </div>
-      <footer><button type="button" onClick={() => { setChoice(null); setPreviewUrl(null); }}>Voltar</button>
+      <footer><button type="button" className="icon-back-button" aria-label="Voltar para a lista de exercícios" title="Voltar" onClick={() => { setChoice(null); setPreviewUrl(null); }}><ArrowLeft size={18} /></button>
         <button type="button" className="detail-save" disabled={busy || !choice.exercise.name.trim() || !choice.exercise.muscleGroup.trim() || !params.sets.trim() || !params.reps.trim()} onClick={confirm}>{busy ? "Carregando GIF…" : choice.gif && previewUrl === "" ? "Continuar sem GIF" : replacing ? "Confirmar troca" : "Adicionar ao treino"}</button></footer>
     </> : <>
       <div className="movement-filters">
@@ -3546,11 +3546,14 @@ function CatalogGifPreview({ item, onSource }: { item: GifCatalogItem; onSource?
 
 function ExerciseLibrary({ exercises, accessRole, onEdit, onLinkGif, onRemove, onPreview }: { exercises: ExerciseRecord[]; accessRole: string; onEdit: (exercise: ExerciseRecord) => void; onLinkGif: (exercise: ExerciseRecord) => void; onRemove: (exercise: ExerciseRecord) => void; onPreview: (exercise: ExerciseRecord) => void }) {
   const [openGroups, setOpenGroups] = useState<string[]>([]);
+  const [search, setSearch] = useState("");
+  const visibleExercises = exercises.filter((exercise) => matchesSearch(search, exercise.name, exercise.muscleGroup, exercise.secondaryMuscles, exercise.equipmentName, gifCatalogQuery(exercise.name, exercise.muscleGroup)));
   function toggleGroup(group: string) { setOpenGroups((current) => current.includes(group) ? current.filter((item) => item !== group) : [...current, group]); }
   return <div className="exercise-library">
-    <div className="library-phase-legend"><span>FASES DA BIBLIOTECA</span><p>Os exercícios abaixo já estão cadastrados. A fase indica onde o professor pode usá-los na montagem da ficha.</p><div>{exercisePhaseOrder.filter((phase) => exercises.some((exercise) => (exercise.phase ?? "Treino principal") === phase)).map((phase) => <em key={phase}>{phase}</em>)}</div></div>
+    <div className="library-phase-legend"><span>EXERCÍCIOS JÁ CADASTRADOS</span><p>Busque em português, inglês, por trecho do nome ou com pequenos erros de digitação.</p><label className="library-search"><Search size={15} /><input type="search" aria-label="Buscar exercício cadastrado" placeholder="Buscar exercício..." value={search} onChange={(event) => setSearch(event.target.value)} /></label><div>{exercisePhaseOrder.filter((phase) => visibleExercises.some((exercise) => (exercise.phase ?? "Treino principal") === phase)).map((phase) => <em key={phase}>{phase}</em>)}</div></div>
+    {!visibleExercises.length && <p className="library-search-empty">Nenhum exercício encontrado. Tente outro nome, termo em inglês ou parte do nome.</p>}
     {exercisePhaseOrder.map((phase) => {
-      const phaseExercises = exercises.filter((exercise) => (exercise.phase ?? "Treino principal") === phase);
+      const phaseExercises = visibleExercises.filter((exercise) => (exercise.phase ?? "Treino principal") === phase);
       if (!phaseExercises.length) return null;
       const phaseKey = `phase:${phase}`;
       const isPhaseOpen = openGroups.includes(phaseKey);
@@ -3635,7 +3638,7 @@ function PublishedWorkouts({ workouts, onEditWorkout, onRemoveWorkout, onPreview
   onEditWorkout: (item: WorkoutRecord) => void; onRemoveWorkout: (item: WorkoutRecord) => void; onPreviewWorkout: (item: WorkoutRecord) => void;
 }) {
   const [search, setSearch] = useState("");
-  const visibleWorkouts = targetStudentId ? workouts.filter((workout) => workout.studentRecordId === targetStudentId || workout.studentId === targetStudentId || workout.studentUserId === targetStudentId) : workouts;
+  const visibleWorkouts = workouts.filter((workout) => workout.status !== "draft" && (!targetStudentId || workout.studentRecordId === targetStudentId || workout.studentId === targetStudentId || workout.studentUserId === targetStudentId));
 
   const shown = visibleWorkouts.filter((item) => matchesSearch(search, item.name, item.studentName, item.workoutCode, item.recommendedDay))
     .sort(compareWorkoutsByCode);
@@ -3647,12 +3650,12 @@ function PublishedWorkouts({ workouts, onEditWorkout, onRemoveWorkout, onPreview
     const level = workout.level ?? "Fundação";
     const audience = workout.audience ?? "Personalizado";
     const duration = estimatedWorkoutDurationLabel(workout.exerciseDetails ?? [], workout.exerciseIds.length);
-    return <div className="published-template-row" key={workout.id}><div className="published-template-copy"><strong>Treino {code}</strong><small className="published-template-name">{displayWorkoutCardName(workout.name)}</small><div className="published-template-meta"><span className={`template-chip template-chip-level level-${machineCode(level)}`}><Trophy size={12} /> {level}</span><span className="template-chip template-chip-day"><Dumbbell size={12} /> Treino {code}</span><span className="template-chip template-chip-audience personalized"><Users size={12} /> {audience}</span><span className="template-chip template-chip-count"><ClipboardList size={12} /> {workout.exerciseIds.length} exercícios</span><span className="template-chip template-chip-duration"><Clock3 size={12} /> {duration}</span></div><small>{workout.studentName}</small></div><div className="published-item-actions has-status"><em>Enviado</em><button type="button" onClick={() => onPreviewWorkout(workout)}><Eye size={13} /> Visualizar</button>{actionMenu(`Ações do Treino ${code}`, () => printWorkoutSheet(workout), () => onEditWorkout(workout), () => onRemoveWorkout(workout))}</div></div>;
+    return <div className="published-template-row" key={workout.id}><div className="published-template-copy"><strong>Treino {code}</strong><small className="published-template-name">{displayWorkoutCardName(workout.name)}</small><div className="published-template-meta"><span className={`template-chip template-chip-level level-${machineCode(level)}`}><Trophy size={12} /> {level}</span><span className="template-chip template-chip-day"><Dumbbell size={12} /> Treino {code}</span><span className="template-chip template-chip-audience personalized"><Users size={12} /> {audience}</span><span className="template-chip template-chip-count"><ClipboardList size={12} /> {workout.exerciseIds.length} exercícios</span><span className="template-chip template-chip-duration"><Clock3 size={12} /> {duration}</span></div><small className="published-template-student"><Users size={12} /> Publicado para {workout.studentName || "aluno não informado"}</small></div><div className="published-item-actions has-status"><em>Publicado</em><button type="button" onClick={() => onPreviewWorkout(workout)}><Eye size={13} /> Visualizar</button>{actionMenu(`Ações do Treino ${code}`, () => printWorkoutSheet(workout), () => onEditWorkout(workout), () => onRemoveWorkout(workout))}</div></div>;
   };
   return <details className="workspace-panel published-workouts training-collapsible-card">
-    <summary className="training-card-summary"><span><small>HISTÓRICO</small><strong>Fichas enviadas ({visibleWorkouts.length})</strong></span><ChevronDown /></summary>
+    <summary className="training-card-summary"><span><small>PUBLICAÇÕES</small><strong>Treinos publicados ({visibleWorkouts.length})</strong><em>Consulte o treino, o código e o aluno que recebeu cada publicação.</em></span><ChevronDown /></summary>
     <div className="training-card-content"><label className="workspace-search"><Search /><input type="search" placeholder="Buscar treino ou aluno" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-      <div className="published-list">{shown.length ? shown.map(renderWorkout) : <p>Nenhuma ficha encontrada.</p>}</div>
+      <div className="published-list">{shown.length ? shown.map(renderWorkout) : <p>Nenhum treino publicado encontrado.</p>}</div>
     </div></details>;
 
 }
@@ -3887,6 +3890,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
   const [assistRound, setAssistRound] = useState(0);
   const [lastAssistName, setLastAssistName] = useState("");
   const [builderStep, setBuilderStep] = useState(0);
+  const [trainingSection, setTrainingSection] = useState<"builder" | "exercise" | "history">("builder");
   const [workoutCode, setWorkoutCode] = useState("A");
   const [drafts, setDrafts] = useState<WorkoutRecord[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -4060,7 +4064,15 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
     scrollToContent(selector, true);
   }
 
+  function openTrainingSection(section: "builder" | "exercise" | "history") {
+    setTrainingSection(section);
+    setGalleryOpen(false);
+    setPickerOpen(false);
+    window.requestAnimationFrame(() => scrollToContent(".training-layout", true));
+  }
+
   function editExercise(exercise: ExerciseRecord) {
+    setTrainingSection("exercise");
     setEditingExerciseId(exercise.id); setExerciseName(exercise.name); setExerciseEquipment(exercise.equipmentName ?? equipmentForExercise(exercise.name)); setMuscleGroup(exercise.muscleGroup); setSecondaryMuscles(exercise.secondaryMuscles ?? ""); setAnatomyRegion(exercise.anatomyRegion ?? ""); setInstructions(exercise.instructions ?? ""); setVideoUrl(exercise.videoUrl ?? ""); setGifFile(null); setSelectedCatalogGif(null); setGifProfile(exercise.gifFemaleUrl && !exercise.gifMaleUrl && !exercise.gifUrl ? "feminino" : "masculino"); setBodyRegion(exercise.bodyRegion ?? "Membros superiores"); setPhase(exercise.phase ?? "Treino principal"); setExerciseType(exercise.exerciseType ?? "Força"); setRecommendedLevels(exercise.recommendedLevels ?? []);
     openTrainingCard("details.exercise-library-panel");
   }
@@ -4320,9 +4332,10 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
   }
 
   function beginWorkoutEdit(workout: WorkoutRecord) {
+    setTrainingSection("builder");
     setEditingWorkoutId(workout.id); setWorkoutCode(normalizeWorkoutCode(workout.workoutCode, workout.name)); setWorkoutName(workout.name); setWorkoutLevel(workout.level ?? "Fundação");  setStudentId(workout.studentRecordId ?? workout.studentId); setSelectedExercises(workout.exerciseIds);
     restoreDetails(workout.exerciseDetails ?? []); setFromGallery(false); setCategory("");
-    setBuilderStep(1); openTrainingCard("details.workout-builder-panel"); onFeedback("Treino carregado para edição.");
+    setBuilderStep(1); window.requestAnimationFrame(() => scrollToContent(".training-layout", true)); onFeedback("Treino carregado para edição.");
   }
 
   function previewWorkout(workout: WorkoutRecord) {
@@ -4348,7 +4361,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
   return <div className="workspace-content module-view">
     <section className="workspace-intro"><div><span>PRESCRIÇÃO · {access.role === "teacher" ? "PROFESSOR" : "GESTÃO"}</span><h2>Treinos</h2><p>Monte fichas A, B, C… e deixe o aluno seguir a sequência nos dias em que conseguir treinar.</p></div></section>
     <section className="training-layout training-layout-redesigned">
-      <details open className="workspace-panel training-form-panel workout-builder-panel training-collapsible-card">
+      {trainingSection === "builder" && <details open className="workspace-panel training-form-panel workout-builder-panel training-collapsible-card">
         <summary className="training-card-summary"><span><small>1 · MONTAR FICHA</small><strong>Fichas A, B, C…</strong><em>Monte a sequência sem prender o aluno a dias fixos.</em></span><ChevronDown /></summary>
         <div className="training-card-content">
         <form className="student-detail-form workout-wizard" onSubmit={(event) => event.preventDefault()}>
@@ -4365,6 +4378,10 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
                 resetDay(); setBuilderStep(1);
               }}>Montar do zero</button>
               <button type="button" className="detail-secondary" disabled={saving} aria-expanded={galleryOpen} onClick={() => setGalleryOpen(!galleryOpen)}>Escolher da minha galeria</button>
+            </div>
+            <div className="training-section-links" aria-label="Outras seções de treinos">
+              <button type="button" onClick={() => openTrainingSection("exercise")}><Plus size={15} /> Cadastrar exercício</button>
+              <button type="button" onClick={() => openTrainingSection("history")}><ClipboardList size={15} /> Ver treinos publicados ({workouts.filter((workout) => workout.status !== "draft").length})</button>
             </div>
             {galleryOpen && <section className="week-review">
               <strong>Minha galeria de treinos</strong>
@@ -4417,40 +4434,38 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
             {fromGallery && <small>Você está editando uma cópia. O treino da galeria permanece igual.</small>}
             <WorkoutComposition exercises={availableExercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={assistRound} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} />
 
-            <div className="training-actions builder-nav"><button className="modal-secondary" type="button" onClick={() => setBuilderStep(0)}>Voltar</button><button className="detail-save" type="button" onClick={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício."); return; } setBuilderStep(2); }}>Continuar · {selectedExercises.length} {selectedExercises.length === 1 ? "exercício" : "exercícios"}</button></div>
+            <div className="training-actions builder-nav"><button className="modal-secondary icon-back-button" type="button" aria-label="Voltar para identificação" title="Voltar" onClick={() => setBuilderStep(0)}><ArrowLeft size={18} /></button><button className="detail-save" type="button" onClick={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício."); return; } setBuilderStep(2); }}>Continuar · {selectedExercises.length} {selectedExercises.length === 1 ? "exercício" : "exercícios"}</button></div>
           </div>}
           {builderStep === 2 && <div className="wizard-panel">
             <div className="workout-builder-fields">
               <label>Nome do treino<input value={workoutName} onChange={(event) => setWorkoutName(event.target.value)} placeholder="Ex.: Fundamentos · Corpo inteiro A" required /></label>
               <label>Categoria da galeria<input list="workout-categories" placeholder="Ex.: Peito" value={category} onChange={(e) => setCategory(e.target.value)} /></label>
               <datalist id="workout-categories">{categories.map((item) => <option value={item} key={item} />)}</datalist>
-              <label>Aluno para envio<select value={studentId} disabled={!!editingWorkoutId || drafts.length > 0 || saving} onChange={(e) => setStudentId(e.target.value)}>
-                <option value="">Somente galeria</option>{students.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select></label>
+              <small className="workout-recipient-summary">{studentId ? `Destino já definido: ${students.find((s) => s.id === studentId)?.name ?? "aluno selecionado"}.` : "Nenhum aluno selecionado. Esta ficha será salva somente na galeria."}</small>
               <strong>Treino {workoutCode} · {selectedExercises.length} exercícios</strong>
             </div>
             <div className="gallery-actions">
-              <button className="modal-secondary" type="button" disabled={saving} onClick={() => setBuilderStep(1)}>Voltar</button>
+              <button className="modal-secondary icon-back-button" type="button" aria-label="Voltar para exercícios" title="Voltar" disabled={saving} onClick={() => setBuilderStep(1)}><ArrowLeft size={18} /></button>
               <button className="detail-secondary" type="button" disabled={saving} onClick={() => void createWorkout("gallery")}>Salvar na minha galeria</button>
               {!!studentId && <>
-                <button className="detail-save" type="button" disabled={saving} onClick={() => void createWorkout("send")}>{editingWorkoutId ? "Atualizar treino do aluno" : "Enviar para o aluno"}</button>
-                <button className="detail-secondary" type="button" disabled={saving} onClick={() => void createWorkout("both")}>{fromGallery ? "Salvar cópia e enviar" : "Salvar e enviar para o aluno"}</button>
-                <button className="detail-secondary" type="button" disabled={saving} onClick={() => void createWorkout("week")}>Adicionar à sequência</button>
+                <button className="detail-save" type="button" disabled={saving} onClick={() => void createWorkout("both")}>{editingWorkoutId ? "Atualizar e enviar" : `Salvar e enviar para ${students.find((s) => s.id === studentId)?.name ?? "o aluno"}`}</button>
+                <button className="detail-secondary" type="button" disabled={saving} onClick={() => void createWorkout("week")}>Adicionar Treino {workoutCode} à sequência</button>
               </>}
             </div>
           </div>}
         </form>
         </div>
-      </details>
-       <details className="workspace-panel training-form-panel exercise-library-panel training-collapsible-card">
+      </details>}
+      {trainingSection === "exercise" && <details open className="workspace-panel training-form-panel exercise-library-panel training-collapsible-card">
+         <div className="training-section-back"><button type="button" aria-label="Voltar para montagem" title="Voltar para montagem" onClick={() => openTrainingSection("builder")}><ArrowLeft size={18} /></button><span>Biblioteca de exercícios</span></div>
          <summary className="training-card-summary"><span><small>2 · NOVO EXERCÍCIO</small><strong>Cadastrar exercício</strong><em>Movimento, máquina, fase e GIF.</em></span><ChevronDown /></summary>
           <div className="training-card-content"><header className="training-inline-tools"><p className="panel-helper">Ao salvar, o exercício entra automaticamente no grupo correto da biblioteca.</p></header><div className="starter-library-box"><p>A biblioteca já reúne musculação, peso corporal, alongamento, mobilidade e cardio. Use o formulário para acrescentar novos movimentos.</p><button className="detail-secondary" type="button" onClick={seedStarterExercises}>Carregar biblioteca inicial</button></div><form className="student-detail-form" onSubmit={createExercise}>{<div className="gif-first-box"><button className="detail-save" type="button" onClick={() => setGifCatalogOpen(true)}><Images size={16} /> {editingExerciseId ? "Escolher GIF" : "Começar pelo GIF"}</button><small>{selectedCatalogGif || gifFile ? "GIF escolhido. Confira os campos abaixo." : "Escolha a demonstração e o app preenche nome, músculos e região."}</small></div>}<label>Nome do exercício<input value={exerciseName} onChange={(event) => setExerciseName(event.target.value)} placeholder="Ex.: Agachamento livre" required /></label><label>Grupo muscular / classe<input value={muscleGroup} onChange={(event) => setMuscleGroup(event.target.value)} placeholder="Ex.: Peito" required /></label><label>Máquina ou equipamento<select value={exerciseEquipment} onChange={(event) => setExerciseEquipment(event.target.value)}><option value="">Sem máquina · peso livre/corporal</option>{stockMachines.map((machine) => <option key={machine.id} value={machine.name}>{machine.name}{machine.machineCode ? ` · ${machine.machineCode}` : ""}</option>)}</select><small>As máquinas vêm do Estoque; o código QR permanece vinculado ao equipamento.</small></label><label>Região corporal<select value={bodyRegion} onChange={(event) => setBodyRegion(event.target.value as BodyRegion)}><option>Membros superiores</option><option>Tronco anterior</option><option>Tronco posterior</option><option>Região central</option><option>Membros inferiores</option></select></label><label>Fase do treino<select value={phase} onChange={(event) => setPhase(event.target.value as ExercisePhase)}><option>Preparação</option><option>Treino principal</option><option>Cardio</option><option>Finalização</option></select></label><label>Tipo de exercício<select value={exerciseType} onChange={(event) => setExerciseType(event.target.value as ExerciseType)}><option>Força</option><option>Peso corporal</option><option>Alongamento</option><option>Cardio</option></select></label><ExerciseLevelSelector value={recommendedLevels} onChange={setRecommendedLevels} /><label>Músculos auxiliares<input value={secondaryMuscles} onChange={(event) => setSecondaryMuscles(event.target.value)} placeholder="Ex.: Tríceps, ombros" /></label><label>Região no corpo anatômico<input value={anatomyRegion} onChange={(event) => setAnatomyRegion(event.target.value)} placeholder="Ex.: Peitoral" /></label><label>Como executar<textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} placeholder="Explicação objetiva da execução" /></label><label>Vídeo próprio<input type="url" value={videoUrl} onChange={(event) => setVideoUrl(event.target.value)} placeholder="Link após gravar" /></label><label>Biblioteca do GIF<select value={gifProfile} onChange={(event) => { setGifProfile(event.target.value === "feminino" ? "feminino" : "masculino"); setGifFile(null); setSelectedCatalogGif(null); }}><option value="masculino">Masculino</option><option value="feminino">Feminino</option></select><small>O perfil será ajustado automaticamente quando você escolher um GIF na galeria.</small></label><label>Importar GIF {gifProfile}<input type="file" accept="image/gif" onChange={(event) => { setGifFile(event.target.files?.[0] ?? null); setSelectedCatalogGif(null); }} /></label>{(gifFile || selectedCatalogGif) && <small className="panel-helper">{uploadingGif ? "Enviando GIF…" : selectedCatalogGif ? `GIF global selecionado para ${gifProfile}.` : `Selecionado para ${gifProfile}: ${gifFile?.name}`}</small>}<div className="exercise-form-actions"><button className="detail-save" type="submit" disabled={uploadingGif}>{editingExerciseId ? "Salvar alterações" : "Cadastrar exercício"}</button>{editingExerciseId && <button className="detail-secondary" type="button" onClick={clearExerciseForm}>Cancelar edição</button>}</div></form><details className="training-subcard"><summary className="training-subcard-summary"><span><small>3.1 · BIBLIOTECA</small><strong>Exercícios já cadastrados</strong><em>Escolha um movimento pronto para adicionar ao programa.</em></span><ChevronDown /></summary><ExerciseLibrary exercises={exercises} accessRole={access.role} onEdit={editExercise} onLinkGif={linkExerciseGif} onRemove={(exercise) => void removeExercise(exercise)} onPreview={(exercise) => setExercisePreview({ exercise, detail: exerciseDetails[exercise.id] })} /></details></div>
-       </details>
+       </details>}
     </section>
-    <PublishedWorkouts workouts={workouts} targetStudentId={studentId} onEditWorkout={(row) => {
+    {trainingSection === "history" && <div className="training-history-section"><div className="training-section-back"><button type="button" aria-label="Voltar para montagem" title="Voltar para montagem" onClick={() => openTrainingSection("builder")}><ArrowLeft size={18} /></button><span>Treinos publicados</span></div><PublishedWorkouts workouts={workouts} targetStudentId="" onEditWorkout={(row) => {
       if (drafts.length && studentId !== (row.studentRecordId ?? row.studentId)) { onFeedback("Envie ou descarte a semana atual primeiro."); return; }
       if (!selectedExercises.length || window.confirm("Descartar as alterações deste dia?")) beginWorkoutEdit(drafts.find((draft) => draft.id === row.id) ?? row);
-    }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} />
+    }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} /></div>}
     {editingExerciseId && <button className="gif-catalog-launcher" type="button" onClick={() => setGifCatalogOpen(true)}>Escolher GIF do catálogo</button>}
     <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} links={links} editingId={editingExerciseId} onClose={() => { setGifCatalogOpen(false); }} onSelect={chooseGifFromCatalog} />
     {pickerOpen && <MovementPicker exercises={exercises} workoutCode={workoutCode} selected={selectedExercises} replacing={replacing} onClose={() => { setReplacing(undefined); setPickerOpen(false); }} onAdd={(exercise, params) => {

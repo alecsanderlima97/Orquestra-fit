@@ -6437,3 +6437,83 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
   padding-right: 0;
   padding-left: 0;
 }
+
+/* O construtor ocupa uma coluna central e abre uma seção por vez. */
+.training-layout-redesigned,
+.training-history-section,
+.module-view > .workspace-intro {
+  width: min(100%, 980px);
+  margin-left: auto;
+  margin-right: auto;
+}
+.training-section-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 18px;
+}
+.training-section-links button,
+.training-section-back button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--bronze-300);
+  padding: 9px 12px;
+  font-weight: 750;
+  cursor: pointer;
+}
+.training-section-links button:hover,
+.training-section-back button:hover {
+  border-color: var(--bronze-300);
+  background: rgba(205, 150, 82, .08);
+}
+.training-section-back {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  color: var(--steel-500);
+  font-size: 12px;
+}
+.training-section-back button { border: 0; padding-left: 0; }
+.icon-back-button { display: inline-grid !important; place-items: center; width: 44px; min-width: 44px; padding: 0 !important; }
+.training-history-section { margin-top: 18px; }
+.workout-recipient-summary {
+  display: block;
+  grid-column: 1 / -1;
+  color: var(--steel-500);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.library-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 520px;
+  margin: 12px 0;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255,255,255,.025);
+  color: var(--steel-500);
+}
+.library-search input { width: 100%; min-width: 0; min-height: 40px; border: 0; outline: 0; background: transparent; color: var(--paper); font-size: 14px; }
+.library-search-empty { margin: 18px 0 0; color: var(--steel-500); font-size: 12px; }
+.published-template-student { display: inline-flex; align-items: center; gap: 5px; }
+.published-template-student svg { color: var(--bronze-300); flex: 0 0 auto; }
+@media (max-width: 640px) {
+  .training-layout-redesigned,
+  .training-history-section,
+  .module-view > .workspace-intro { width: 100%; }
+  .training-section-links { grid-template-columns: 1fr; }
+  .training-section-back { padding: 7px 0; }
+  .training-section-back button { min-height: 38px; font-size: 12px; }
+  .training-history-section { margin-top: 10px; }
+  .training-layout-redesigned > .training-collapsible-card > .training-card-summary { min-height: 62px; padding: 13px 0; }
+}

@@ -8,6 +8,12 @@ test('busca nomes sem acento, sem diferenciar maiúsculas e por múltiplas palav
   assert.equal(matchesSearch('  ', 'Qualquer registro'), true);
 });
 
+test('busca exercícios por trecho, termo em inglês e pequeno erro de digitação', () => {
+  assert.equal(matchesSearch('bench prss', 'Supino reto · Barbell Bench Press'), true);
+  assert.equal(matchesSearch('preacher curl', 'Rosca Scott · Preacher Curl'), true);
+  assert.equal(matchesSearch('rosca', 'Rosca inclinada com halteres'), true);
+});
+
 test('busca documentos e telefones com ou sem pontuação', () => {
   assert.equal(matchesSearch('12345678901', '123.456.789-01'), true);
   assert.equal(matchesSearch('(11) 99999-8888', '(11) 99999-8888'), true);
