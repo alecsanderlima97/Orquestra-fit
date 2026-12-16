@@ -38,6 +38,7 @@ const StockModule = dynamic(() => import("@/components/stock/stock-module").then
 import { announceScreen } from "@/lib/assistant/screen-guides";
 import { applyDiscount, normalizeDiscount } from "@/lib/billing/discount";
 import { planInstallments, planPartialPayment, suggestInstallments } from "@/lib/billing/charge-payments";
+import { chargeBelongsToStudent, isRegistrationCharge } from "@/lib/billing/student-charges";
 const AppGuide = dynamic(() => import("@/components/assistant/app-guide").then((module) => module.AppGuide), { ssr: false });
 
 function ModuleLoading({ label }: { label: string }) {
@@ -3488,15 +3489,89 @@ function ExercisePreviewModal({ exercise, detail, onClose }: { exercise: Exercis
   return <div className="training-preview-backdrop" role="dialog" aria-modal="true" aria-labelledby="exercise-preview-title"><section className="training-preview-panel exercise-preview-panel"><header><div><span>PRÉVIA DO ALUNO</span><h2 id="exercise-preview-title">Como este exercício aparecerá</h2><p>Esta visualização não altera nem salva a ficha.</p></div><button type="button" aria-label="Fechar prévia" onClick={onClose}><X /></button></header><div className="student-exercise-preview"><div className="student-exercise-preview-media">{preview ? <img src={preview} alt={`Demonstração de ${exercise.name}`} /> : <span>GIF ainda não vinculado</span>}</div><div className="student-exercise-preview-copy"><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup}</small><h3>{exercise.name}</h3><p>{exercise.instructions || "A orientação de execução será adicionada pelo professor."}</p>{exercise.equipmentName && <span className="student-preview-equipment">{exercise.equipmentName}</span>}</div><div className="student-preview-metrics"><div><small>{metrics.sets.toUpperCase()}</small><strong>{sets}</strong></div><div><small>{metrics.reps.toUpperCase()}</small><strong>{reps} {metrics.repsUnit}</strong></div><div><small>{metrics.load.toUpperCase()}</small><strong>{load}{metrics.loadUnit ? ` ${metrics.loadUnit}` : ""}</strong></div><div><small>{metrics.rest.toUpperCase()}</small><strong>{detail?.rest ?? defaults.rest} s</strong></div></div><div className="student-preview-series">{Array.from({ length: sets }, (_, index) => <div key={index}><span>{index + 1}</span><strong>{reps} {metrics.repsUnit}</strong><small>{load}{metrics.loadUnit ? ` ${metrics.loadUnit}` : ""}</small><em>Não concluída</em></div>)}</div><button className="detail-save" type="button" onClick={onClose}>Fechar prévia</button></div></section></div>;
 }
 
-function WorkoutExecutionPreviewModal({ exercises, selectedExercises, exerciseDetails, title = "Como a ficha será recebida", onClose }: { exercises: ExerciseRecord[]; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">>; title?: string; onClose: () => void }) {
-  const selected = selectedExercises.map((id) => exercises.find((exercise) => exercise.id === id)).filter((exercise): exercise is ExerciseRecord => Boolean(exercise));
-  return <div className="training-preview-backdrop" role="dialog" aria-modal="true" aria-labelledby="workout-preview-title"><section className="training-preview-panel workout-execution-preview-panel"><header><div><span>PRÉVIA DO ALUNO · TREINO EM EXECUÇÃO</span><h2 id="workout-preview-title">{title}</h2><p>Confira a ordem, os GIFs e os parâmetros antes de salvar ou enviar.</p></div><button type="button" aria-label="Fechar prévia" onClick={onClose}><X /></button></header><div className="workout-execution-preview-list">{selected.map((exercise, index) => { const detail = exerciseDetails[exercise.id]; const preview = exerciseGifSource(exercise); const metrics = exerciseMetricLabels(exercise); const defaults = defaultExerciseDetails(exercise); return <article className="student-execution-preview-card" key={exercise.id}><div className="student-execution-preview-index">{String(index + 1).padStart(2, "0")}</div><div className="student-execution-preview-media">{preview ? <img src={preview} alt={`Demonstração de ${exercise.name}`} /> : <span>Sem GIF</span>}</div><div className="student-execution-preview-copy"><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup}</small><h3>{exercise.name}</h3><p>{exercise.instructions || "Orientação objetiva será adicionada pelo professor."}</p><div className="student-preview-inline-metrics"><span><b>{detail?.sets ?? defaults.sets}</b> {metrics.sets.toLowerCase()}</span><span><b>{detail?.reps ?? defaults.reps}</b> {metrics.reps.toLowerCase()} ({metrics.repsUnit})</span><span><b>{detail?.load ?? defaults.load}</b> {metrics.load.toLowerCase()}{metrics.loadUnit ? ` (${metrics.loadUnit})` : ""}</span><span><b>{detail?.rest ?? defaults.rest}</b> s {metrics.rest.toLowerCase()}</span></div></div></article>; })}</div><button className="detail-save" type="button" onClick={onClose}>Fechar prévia</button></section></div>;
+function moveWorkoutExerciseBefore(ids: string[], sourceId: string | null, targetId: string | null) {
+  if (!sourceId || !targetId || sourceId === targetId) return ids;
+  const sourceIndex = ids.indexOf(sourceId);
+  if (sourceIndex < 0) return ids;
+  const next = ids.filter((id) => id !== sourceId);
+  const targetIndex = next.indexOf(targetId);
+  next.splice(targetIndex < 0 ? next.length : targetIndex, 0, sourceId);
+  return next;
 }
 
-function WorkoutComposition({ exercises, selectedExercises, exerciseDetails, saving, revealKey, onSwap, onPreview, onParameterChange, onRemove }: { exercises: ExerciseRecord[]; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">>; saving: boolean; revealKey: number; onSwap: (exercise: ExerciseRecord) => void; onPreview: () => void; onParameterChange: (exerciseId: string, field: "sets" | "reps" | "load" | "rest", value: string) => void; onRemove: (exercise: ExerciseRecord) => void }) {
+function useWorkoutExerciseReorder(ids: string[], onReorder: (orderedIds: string[]) => void) {
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const touchDragRef = useRef<string | null>(null);
+  const touchTargetRef = useRef<string | null>(null);
+
+  function clearDragState() {
+    touchDragRef.current = null;
+    touchTargetRef.current = null;
+    setDraggedId(null);
+    setDragOverId(null);
+  }
+
+  function finishDrag(destinationId?: string) {
+    const sourceId = touchDragRef.current ?? draggedId;
+    const targetId = destinationId ?? touchTargetRef.current ?? dragOverId;
+    const next = moveWorkoutExerciseBefore(ids, sourceId, targetId);
+    clearDragState();
+    if (next.some((id, index) => id !== ids[index])) onReorder(next);
+  }
+
+  function handleDragStart(event: React.DragEvent<HTMLElement>, exerciseId: string) {
+    event.dataTransfer.effectAllowed = "move";
+    setDraggedId(exerciseId);
+    setDragOverId(exerciseId);
+  }
+
+  function handleDragOver(event: React.DragEvent<HTMLElement>, exerciseId: string) {
+    event.preventDefault();
+    setDragOverId(exerciseId);
+  }
+
+  function handleTouchStart(event: React.TouchEvent<HTMLButtonElement>, exerciseId: string) {
+    event.stopPropagation();
+    touchDragRef.current = exerciseId;
+    touchTargetRef.current = exerciseId;
+    setDraggedId(exerciseId);
+    setDragOverId(exerciseId);
+  }
+
+  function handleTouchMove(event: React.TouchEvent<HTMLButtonElement>) {
+    if (!touchDragRef.current) return;
+    event.preventDefault();
+    const point = event.touches[0];
+    const target = point ? document.elementFromPoint(point.clientX, point.clientY)?.closest<HTMLElement>("[data-workout-exercise-id]") : null;
+    const exerciseId = target?.dataset.workoutExerciseId;
+    if (exerciseId && ids.includes(exerciseId)) {
+      touchTargetRef.current = exerciseId;
+      setDragOverId(exerciseId);
+    }
+  }
+
+  return { draggedId, dragOverId, handleDragStart, handleDragOver, handleDrop: (event: React.DragEvent<HTMLElement>, exerciseId: string) => { event.preventDefault(); finishDrag(exerciseId); }, handleDragEnd: () => finishDrag(), handleTouchStart, handleTouchMove, handleTouchEnd: () => finishDrag() };
+}
+
+function WorkoutExerciseActionMenu({ exercise, editing, onSwap, onAdjust, onRemove }: { exercise: ExerciseRecord; editing: boolean; onSwap: () => void; onAdjust: () => void; onRemove: () => void }) {
+  function closeMenu(event: React.MouseEvent<HTMLButtonElement>) {
+    event.currentTarget.closest("details")?.removeAttribute("open");
+  }
+  return <details className="workout-exercise-actions-menu"><summary aria-label={`Mais ações para ${exercise.name}`} title="Mais ações"><MoreHorizontal size={18} /></summary><div className="published-actions-popover workout-exercise-actions-popover"><button type="button" onClick={(event) => { closeMenu(event); onAdjust(); }}>{editing ? "Concluir ajuste" : "Ajustar"}</button><button type="button" onClick={(event) => { closeMenu(event); onSwap(); }}><Shuffle size={13} /> Trocar</button><button type="button" className="danger" onClick={(event) => { closeMenu(event); onRemove(); }}>Excluir</button></div></details>;
+}
+
+function WorkoutExecutionPreviewModal({ exercises, selectedExercises, exerciseDetails, title = "Como a ficha será recebida", onClose, onReorder }: { exercises: ExerciseRecord[]; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">>; title?: string; onClose: () => void; onReorder: (orderedIds: string[]) => void }) {
+  const selected = selectedExercises.map((id) => exercises.find((exercise) => exercise.id === id)).filter((exercise): exercise is ExerciseRecord => Boolean(exercise));
+  const reorder = useWorkoutExerciseReorder(selectedExercises, onReorder);
+  return <div className="training-preview-backdrop" role="dialog" aria-modal="true" aria-labelledby="workout-preview-title"><section className="training-preview-panel workout-execution-preview-panel"><header><div><span>PRÉVIA DO ALUNO · TREINO EM EXECUÇÃO</span><h2 id="workout-preview-title">{title}</h2><p>Confira a ordem, os GIFs e os parâmetros. Arraste o ícone para reorganizar.</p></div><button type="button" aria-label="Fechar prévia" onClick={onClose}><X /></button></header><div className="workout-execution-preview-list">{selected.map((exercise, index) => { const detail = exerciseDetails[exercise.id]; const preview = exerciseGifSource(exercise); const metrics = exerciseMetricLabels(exercise); const defaults = defaultExerciseDetails(exercise); return <article className={`student-execution-preview-card${reorder.dragOverId === exercise.id ? " is-drag-over" : ""}${reorder.draggedId === exercise.id ? " is-dragging" : ""}`} data-workout-exercise-id={exercise.id} draggable onDragStart={(event) => reorder.handleDragStart(event, exercise.id)} onDragOver={(event) => reorder.handleDragOver(event, exercise.id)} onDrop={(event) => reorder.handleDrop(event, exercise.id)} onDragEnd={reorder.handleDragEnd} key={exercise.id}><div className="student-execution-preview-order"><button type="button" className="student-preview-drag-handle" aria-label={`Arrastar ${exercise.name}`} title="Arraste para mudar a ordem" onTouchStart={(event) => reorder.handleTouchStart(event, exercise.id)} onTouchMove={reorder.handleTouchMove} onTouchEnd={reorder.handleTouchEnd}><GripVertical size={14} /></button><span className="student-execution-preview-index">{String(index + 1).padStart(2, "0")}</span></div><div className="student-execution-preview-media">{preview ? <img src={preview} alt={`Demonstração de ${exercise.name}`} /> : <span>Sem GIF</span>}</div><div className="student-execution-preview-copy"><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup}</small><h3>{exercise.name}</h3><p>{exercise.instructions || "Orientação objetiva será adicionada pelo professor."}</p><div className="student-preview-inline-metrics"><span><b>{detail?.sets ?? defaults.sets}</b> {metrics.sets.toLowerCase()}</span><span><b>{detail?.reps ?? defaults.reps}</b> {metrics.reps.toLowerCase()} ({metrics.repsUnit})</span><span><b>{detail?.load ?? defaults.load}</b> {metrics.load.toLowerCase()}{metrics.loadUnit ? ` (${metrics.loadUnit})` : ""}</span><span><b>{detail?.rest ?? defaults.rest}</b> s {metrics.rest.toLowerCase()}</span></div></div></article>; })}</div><button className="detail-save" type="button" onClick={onClose}>Fechar prévia</button></section></div>;
+}
+
+function WorkoutComposition({ exercises, selectedExercises, exerciseDetails, saving, revealKey, onSwap, onPreview, onParameterChange, onRemove, onReorder }: { exercises: ExerciseRecord[]; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">>; saving: boolean; revealKey: number; onSwap: (exercise: ExerciseRecord) => void; onPreview: () => void; onParameterChange: (exerciseId: string, field: "sets" | "reps" | "load" | "rest", value: string) => void; onRemove: (exercise: ExerciseRecord) => void; onReorder: (orderedIds: string[]) => void }) {
   const [editingExerciseId, setEditingExerciseId] = useState<string | null>(null);
   const selected = selectedExercises.map((id) => exercises.find((exercise) => exercise.id === id)).filter((exercise): exercise is ExerciseRecord => Boolean(exercise));
-  return <section className="workout-composition" aria-label="Exercícios incluídos no treino"><header><div><small>TREINO EM MONTAGEM</small><strong>{selected.length} {selected.length === 1 ? "exercício adicionado" : "exercícios adicionados"}</strong></div><div className="workout-composition-header-actions"><button className="detail-secondary" type="button" onClick={onPreview} disabled={saving}><Eye size={13} /> Prévia do treino</button></div></header>{!selected.length ? <p>Adicione um exercício para iniciar.</p> : <div className={revealKey ? "assist-reveal" : undefined} key={revealKey}>{selected.map((exercise, index) => { const editing = editingExerciseId === exercise.id; const detail = exerciseDetails[exercise.id]; const metrics = exerciseMetricLabels(exercise); const defaults = defaultExerciseDetails(exercise); return <article className={editing ? "editing" : ""} key={exercise.id} style={{ "--i": index } as React.CSSProperties}><div className="workout-composition-row"><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{exercise.name}</strong><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup} · {detail?.sets ?? defaults.sets} {metrics.sets.toLowerCase()} × {detail?.reps ?? defaults.reps} {metrics.repsUnit}</small></div><div className="workout-composition-actions"><button type="button" className="workout-swap-button" title="Escolher outro exercício ou GIF" aria-label={`Trocar ${exercise.name}`} onClick={() => onSwap(exercise)}><Shuffle size={14} /> Trocar</button><button type="button" className="workout-adjust-button" title="Ajustar séries, tempo, velocidade, carga e descanso" aria-label={`Ajustar parâmetros de ${exercise.name}`} onClick={() => setEditingExerciseId(editing ? null : exercise.id)}>{editing ? "Concluir" : "Ajustar"}</button><button type="button" aria-label={`Remover ${exercise.name} do treino`} onClick={() => onRemove(exercise)}><X size={15} /></button></div></div>{editing && <div className="workout-inline-parameters"><label>{metrics.sets}<input inputMode="numeric" value={detail?.sets ?? defaults.sets} onChange={(event) => onParameterChange(exercise.id, "sets", event.target.value)} /></label><label>{metrics.reps}<small className="exercise-field-unit">{metrics.repsUnit}</small><input inputMode={metrics.repsInputMode} value={detail?.reps ?? defaults.reps} onChange={(event) => onParameterChange(exercise.id, "reps", event.target.value)} /></label><label>{metrics.load}<small className="exercise-field-unit">{metrics.loadUnit || "sem unidade"}</small><input inputMode={metrics.loadInputMode} value={detail?.load ?? defaults.load} onChange={(event) => onParameterChange(exercise.id, "load", event.target.value)} /></label><label>{metrics.rest}<small className="exercise-field-unit">s</small><input inputMode="numeric" value={detail?.rest ?? defaults.rest} onChange={(event) => onParameterChange(exercise.id, "rest", event.target.value)} /></label></div>}</article>; })}</div>}</section>;
+  const reorder = useWorkoutExerciseReorder(selectedExercises, onReorder);
+  return <section className="workout-composition" aria-label="Exercícios incluídos no treino"><header><div><small>TREINO EM MONTAGEM</small><strong>{selected.length} {selected.length === 1 ? "exercício adicionado" : "exercícios adicionados"}</strong></div><div className="workout-composition-header-actions"><button className="detail-secondary" type="button" onClick={onPreview} disabled={saving}><Eye size={13} /> Prévia do treino</button></div></header>{!selected.length ? <p>Adicione um exercício para iniciar.</p> : <div className={revealKey ? "assist-reveal" : undefined} key={revealKey}>{selected.map((exercise, index) => { const editing = editingExerciseId === exercise.id; const detail = exerciseDetails[exercise.id]; const metrics = exerciseMetricLabels(exercise); const defaults = defaultExerciseDetails(exercise); const gif = exerciseGifSource(exercise); return <article className={`${editing ? "editing " : ""}${reorder.dragOverId === exercise.id ? "is-drag-over " : ""}${reorder.draggedId === exercise.id ? "is-dragging" : ""}`} data-workout-exercise-id={exercise.id} draggable={!saving} key={exercise.id} style={{ "--i": index } as React.CSSProperties} onDragStart={(event) => reorder.handleDragStart(event, exercise.id)} onDragOver={(event) => reorder.handleDragOver(event, exercise.id)} onDrop={(event) => reorder.handleDrop(event, exercise.id)} onDragEnd={reorder.handleDragEnd}><div className="workout-composition-row"><div className="workout-composition-order"><button type="button" className="workout-exercise-drag-handle" disabled={saving} aria-label={`Arrastar ${exercise.name}`} title="Arraste para mudar a ordem" onTouchStart={(event) => reorder.handleTouchStart(event, exercise.id)} onTouchMove={reorder.handleTouchMove} onTouchEnd={reorder.handleTouchEnd}><GripVertical size={14} /></button><span>{String(index + 1).padStart(2, "0")}</span></div><div className="workout-composition-copy"><strong>{exercise.name}</strong><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup} · {detail?.sets ?? defaults.sets} {metrics.sets.toLowerCase()} × {detail?.reps ?? defaults.reps} {metrics.repsUnit}</small></div><div className="workout-composition-gif" aria-label={gif ? `GIF de ${exercise.name}` : `${exercise.name} sem GIF`}>{gif ? <img loading="lazy" src={gif} alt={`Demonstração de ${exercise.name}`} /> : <span>GIF</span>}</div><div className="workout-composition-actions"><WorkoutExerciseActionMenu exercise={exercise} editing={editing} onSwap={() => onSwap(exercise)} onAdjust={() => setEditingExerciseId(editing ? null : exercise.id)} onRemove={() => onRemove(exercise)} /></div></div>{editing && <div className="workout-inline-parameters"><label>{metrics.sets}<input inputMode="numeric" value={detail?.sets ?? defaults.sets} onChange={(event) => onParameterChange(exercise.id, "sets", event.target.value)} /></label><label>{metrics.reps}<small className="exercise-field-unit">{metrics.repsUnit}</small><input inputMode={metrics.repsInputMode} value={detail?.reps ?? defaults.reps} onChange={(event) => onParameterChange(exercise.id, "reps", event.target.value)} /></label><label>{metrics.load}<small className="exercise-field-unit">{metrics.loadUnit || "sem unidade"}</small><input inputMode={metrics.loadInputMode} value={detail?.load ?? defaults.load} onChange={(event) => onParameterChange(exercise.id, "load", event.target.value)} /></label><label>{metrics.rest}<small className="exercise-field-unit">s</small><input inputMode="numeric" value={detail?.rest ?? defaults.rest} onChange={(event) => onParameterChange(exercise.id, "rest", event.target.value)} /></label></div>}</article>; })}</div>}</section>;
 }
 
 function HoverGifPreview({ src, alt, className, placeholder = "GIF" }: { src?: string; alt: string; className: string; placeholder?: string }) {
@@ -3984,7 +4059,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
 
   const [saving, setSaving] = useState(false);
   const [exercisePreview, setExercisePreview] = useState<{ exercise: ExerciseRecord; detail?: Omit<WorkoutExerciseDetail, "exerciseId" | "name"> } | null>(null);
-  const [workoutPreview, setWorkoutPreview] = useState<{ snapshots?: ExerciseRecord[]; title: string; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">> } | null>(null);
+  const [workoutPreview, setWorkoutPreview] = useState<{ workoutId?: string; snapshots?: ExerciseRecord[]; title: string; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">> } | null>(null);
   const [assistGoal, setAssistGoal] = useState<AssistantGoal>("Hipertrofia");
   const [assistFocus, setAssistFocus] = useState<AssistantFocus>("Corpo inteiro");
   const [assistSize, setAssistSize] = useState<AssistantSize>("Padrão");
@@ -4401,6 +4476,11 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     setPickerOpen(true);
   }
 
+  function reorderSelectedExercises(orderedIds: string[]) {
+    setSelectedExercises(orderedIds);
+    setWorkoutPreview((current) => current ? { ...current, selectedExercises: orderedIds } : current);
+  }
+
   function updateExerciseParameter(exerciseId: string, field: "sets" | "reps" | "load" | "rest", value: string) {
     const exercise = availableExercises.find((item) => item.id === exerciseId);
     const defaults = exercise ? defaultExerciseDetails(exercise) : { sets: "3", reps: "10", load: "0", rest: "60" };
@@ -4455,7 +4535,41 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   }
 
   function previewWorkout(workout: WorkoutRecord) {
-    setWorkoutPreview({ snapshots: workout.exerciseDetails?.map((detail) => ({ ...detail, id: detail.exerciseId, muscleGroup: detail.muscleGroup ?? "" })), title: displayWorkoutName(workout.name), selectedExercises: workout.exerciseIds, exerciseDetails: Object.fromEntries((workout.exerciseDetails ?? []).map((detail) => [detail.exerciseId, { sets: detail.sets, reps: detail.reps, load: detail.load, rest: detail.rest }])) });
+    setWorkoutPreview({ workoutId: workout.id, snapshots: workout.exerciseDetails?.map((detail) => ({ ...detail, id: detail.exerciseId, muscleGroup: detail.muscleGroup ?? "" })), title: displayWorkoutName(workout.name), selectedExercises: workout.exerciseIds, exerciseDetails: Object.fromEntries((workout.exerciseDetails ?? []).map((detail) => [detail.exerciseId, { sets: detail.sets, reps: detail.reps, load: detail.load, rest: detail.rest }])) });
+  }
+
+  async function reorderPublishedWorkoutExercises(workoutId: string, orderedIds: string[]) {
+    const workout = workouts.find((row) => row.id === workoutId);
+    if (!workout || orderedIds.length < 2) return;
+    const detailsById = new Map((workout.exerciseDetails ?? []).map((detail) => [detail.exerciseId, detail]));
+    const orderedDetails = orderedIds.map((id) => detailsById.get(id)).filter((detail): detail is WorkoutExerciseDetail => Boolean(detail));
+    const previousWorkouts = workouts;
+    const nextWorkouts = workouts.map((row) => row.id === workoutId ? { ...row, exerciseIds: orderedIds, exerciseDetails: orderedDetails } : row);
+    setWorkouts(nextWorkouts);
+    setSaving(true);
+    try {
+      if (!db) {
+        writeLocalCollection(access.academyId, "workouts", nextWorkouts);
+      } else {
+        await updateDoc(doc(db, "academies", access.academyId, "workouts", workoutId), { exerciseIds: orderedIds, exerciseDetails: orderedDetails, updatedBy: access.userId, updatedAt: serverTimestamp() });
+      }
+      onFeedback("Ordem dos exercícios atualizada para o aluno.");
+    } catch {
+      setWorkouts(previousWorkouts);
+      onFeedback("Não foi possível salvar a nova ordem dos exercícios.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function reorderPreviewExercises(orderedIds: string[]) {
+    const previewWorkoutId = workoutPreview?.workoutId;
+    setWorkoutPreview((current) => current ? { ...current, selectedExercises: orderedIds } : current);
+    if (previewWorkoutId) {
+      void reorderPublishedWorkoutExercises(previewWorkoutId, orderedIds);
+      return;
+    }
+    setSelectedExercises(orderedIds);
   }
 
   async function removeWorkout(workout: WorkoutRecord) {
@@ -4583,7 +4697,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
             </div>
             {studentId && <strong>{students.find((s) => s.id === studentId)?.name}</strong>}
             {fromGallery && <small>{editingGalleryId ? "Você está editando o modelo original da galeria." : "Você está editando uma cópia. O modelo da galeria permanece igual."}</small>}
-            <WorkoutComposition exercises={availableExercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={assistRound} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} />
+            <WorkoutComposition exercises={availableExercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={assistRound} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} onReorder={reorderSelectedExercises} />
 
             <div className="training-actions builder-nav"><button className="modal-secondary icon-back-button" type="button" aria-label="Voltar para identificação" title="Voltar" onClick={() => setBuilderStep(0)}><ArrowLeft size={18} /></button><button className="detail-save" type="button" onClick={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício."); return; } setBuilderStep(2); }}>Continuar · {selectedExercises.length} {selectedExercises.length === 1 ? "exercício" : "exercícios"}</button></div>
           </div>}
@@ -4633,7 +4747,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
       setPickerOpen(false);
     }} />}
     {exercisePreview && <ExercisePreviewModal exercise={exercisePreview.exercise} detail={exercisePreview.detail} onClose={() => setExercisePreview(null)} />}
-    {workoutPreview && <WorkoutExecutionPreviewModal exercises={workoutPreview.snapshots?.length ? workoutPreview.snapshots : availableExercises} selectedExercises={workoutPreview.selectedExercises} exerciseDetails={workoutPreview.exerciseDetails} title={workoutPreview.title} onClose={() => setWorkoutPreview(null)} />}
+    {workoutPreview && <WorkoutExecutionPreviewModal exercises={workoutPreview.snapshots?.length ? workoutPreview.snapshots : availableExercises} selectedExercises={workoutPreview.selectedExercises} exerciseDetails={workoutPreview.exerciseDetails} title={workoutPreview.title} onClose={() => setWorkoutPreview(null)} onReorder={reorderPreviewExercises} />}
     <button className="training-scroll-top" type="button" onClick={() => scrollToContent(".workspace-intro")}><ArrowUp size={15} /> Voltar ao topo</button>
   </div>;
 
@@ -5768,7 +5882,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   for (const item of pendingStudents) waitingById.set(item.id, { ...item, registrationFee: item.registrationFee ?? waitingById.get(item.id)?.registrationFee });
 
   const studentProgram = (student: RegisteredStudent) => studentRankProgram[normalizeStudentRank(student.approvedRank)];
-  const chargesForStudent = (student: RegisteredStudent) => directoryCharges.filter((charge) => charge.studentId === student.id || charge.studentId === student.userId);
+  const chargesForStudent = (student: RegisteredStudent) => directoryCharges.filter((charge) => chargeBelongsToStudent(charge, student));
   const paymentForStudent = (student: RegisteredStudent) => {
     const pending = chargesForStudent(student).filter((charge) => charge.status !== "paid").sort((a, b) => a.dueDate.localeCompare(b.dueDate));
     if (!pending.length) return chargesForStudent(student).length ? "paid" : "none";
@@ -5836,6 +5950,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     }
   }
   const selectedStudent = visibleDirectoryStudents.find((student) => student.id === selectedId) ?? null;
+  const selectedStudentUserId = selectedStudent?.userId ?? "";
+  const selectedStudentActivationCode = selectedStudent?.activationCodeId ?? "";
   const canAccessStudentMessages = access.role === "admin" || (access.role === "teacher" && selectedStudent?.teacherId === access.userId);
   const selectedStudentRank = normalizeStudentRank(selectedStudent?.approvedRank);
   const selectedStudentRankIndex = studentRankOrder.indexOf(selectedStudentRank);
@@ -5873,7 +5989,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       }
       setStudentWorkouts(readLocalCollection<WorkoutRecord>(access.academyId, "workouts").filter((item) => item.studentId === selectedId && item.status === "published"));
       setStudentAssessments(readLocalCollection<AssessmentRecord>(access.academyId, "assessments").filter((item) => item.studentId === selectedId).sort((a, b) => b.date.localeCompare(a.date)));
-      setStudentCharges(access.role === "admin" ? readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => item.studentId === selectedId) : []);
+      setStudentCharges(access.role === "admin" ? readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => chargeBelongsToStudent(item, { id: selectedId, userId: selectedStudentUserId || null, activationCodeId: selectedStudentActivationCode || null })) : []);
       setStudentExecutions([]);
       setStudentAttendance(readLocalCollection<AttendanceRecord>(access.academyId, "attendance").filter((item) => item.studentId === selectedId));
       setStudentFeedback(readLocalCollection<WorkoutFeedbackRecord>(access.academyId, "workoutFeedback").filter((item) => item.studentId === selectedId).sort((a, b) => (workoutExecutionTime(a.createdAt as WorkoutExecution["completedAt"]) - workoutExecutionTime(b.createdAt as WorkoutExecution["completedAt"]))).reverse());
@@ -5886,9 +6002,34 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     const unsubscribeAssessments = onSnapshot(query(collection(db, "academies", access.academyId, "assessments"), where("studentId", "==", selectedId)), (snapshot) => {
       setStudentAssessments(snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<AssessmentRecord, "id">) })).sort((a, b) => b.date.localeCompare(a.date)));
     });
-    const unsubscribeCharges = access.role === "admin" ? onSnapshot(query(collection(db, "academies", access.academyId, "monthlyCharges"), where("studentId", "==", selectedId)), (snapshot) => {
-      setStudentCharges(snapshot.docs.map((item) => { const data = item.data() as Omit<MonthlyCharge, "id">; return { id: item.id, ...data, amount: Number(data.amount ?? 0), status: (data.status === "paid" ? "paid" : "pending") as MonthlyCharge["status"] }; }).sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
-    }) : () => setStudentCharges([]);
+    const unsubscribeCharges = access.role === "admin" ? (() => {
+      const chargesRef = collection(db, "academies", access.academyId, "monthlyCharges");
+      const studentIds = Array.from(new Set([selectedId, selectedStudentUserId, selectedStudentActivationCode].filter(Boolean)));
+      const rowsByIdentity = new Map<string, MonthlyCharge[]>();
+      const normalizeCharges = (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => snapshot.docs.map((item) => {
+        const data = item.data() as Omit<MonthlyCharge, "id">;
+        return { id: item.id, ...data, amount: Number(data.amount ?? 0), status: (data.status === "paid" ? "paid" : "pending") as MonthlyCharge["status"] };
+      });
+      const publishCharges = () => {
+        const merged = new Map<string, MonthlyCharge>();
+        rowsByIdentity.forEach((rows) => rows.forEach((row) => merged.set(row.id, row)));
+        setStudentCharges([...merged.values()].sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
+      };
+      const unsubscribers: Array<() => void> = [];
+      if (studentIds.length) {
+        unsubscribers.push(onSnapshot(query(chargesRef, where("studentId", "in", studentIds)), (snapshot) => {
+          rowsByIdentity.set("studentId", normalizeCharges(snapshot));
+          publishCharges();
+        }, (error) => console.error("Não foi possível carregar os lançamentos do aluno por identificador.", error)));
+      }
+      if (selectedStudentActivationCode) {
+        unsubscribers.push(onSnapshot(query(chargesRef, where("accessCodeId", "==", selectedStudentActivationCode)), (snapshot) => {
+          rowsByIdentity.set("accessCodeId", normalizeCharges(snapshot));
+          publishCharges();
+        }, (error) => console.error("Não foi possível carregar os lançamentos vinculados ao convite.", error)));
+      }
+      return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+    })() : () => setStudentCharges([]);
     const unsubscribeExecutions = onSnapshot(query(collection(db, "academies", access.academyId, "workoutExecutions"), where("studentId", "==", selectedId)), (snapshot) => {
       setStudentExecutions(snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<WorkoutExecution, "id">) })).sort((a, b) => workoutExecutionTime(b.completedAt) - workoutExecutionTime(a.completedAt)));
     });
@@ -5902,7 +6043,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       setStudentMessages(snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<InternalMessage, "id">) })).sort((a, b) => (firestoreDate(b.createdAt)?.getTime() ?? 0) - (firestoreDate(a.createdAt)?.getTime() ?? 0)));
     }) : () => setStudentMessages([]);
     return () => { unsubscribeWorkouts(); unsubscribeAssessments(); unsubscribeCharges(); unsubscribeExecutions(); unsubscribeAttendance(); unsubscribeFeedback(); unsubscribeMessages(); };
-  }, [access.academyId, access.role, access.userId, canAccessStudentMessages, selectedId]);
+  }, [access.academyId, access.role, access.userId, canAccessStudentMessages, selectedId, selectedStudentUserId, selectedStudentActivationCode]);
 
   useEffect(() => {
     if (db || !selectedId) return;
@@ -6207,7 +6348,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
 
   const orderedCharges = [...studentCharges].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const pendingCharges = orderedCharges.filter((charge) => charge.status !== "paid");
-  const registrationCharge = orderedCharges.find((charge) => charge.chargeType === "registration");
+  const registrationCharge = orderedCharges.find(isRegistrationCharge);
   const entryDate = selectedStudent?.planStartedAt ?? selectedStudent?.joinedAt ?? orderedCharges[0]?.dueDate;
   const nextDue = pendingCharges[0] ?? orderedCharges[orderedCharges.length - 1];
   const financialStatus = pendingCharges.length === 0 && orderedCharges.length > 0 ? "Pagamentos em dia" : pendingCharges.some((charge) => chargeViewStatus(charge) === "overdue") ? "Há vencimento atrasado" : pendingCharges.length > 0 ? "Há cobrança pendente" : "Sem lançamentos";
@@ -6253,7 +6394,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
              <StudentRankReviewPanel student={selectedStudent} workouts={studentWorkouts} executions={studentExecutions} canPromote={access.role === "admin" || access.role === "teacher"} saving={approvingRank} onPromote={() => void approveNextStudentRank()} />
             <div className="student-profile-sections"><section><span>PROGRAMA ATUAL</span>{studentWorkouts.length > 0 ? studentWorkouts.slice(0, 3).map((workout) => <div className="student-profile-row" key={workout.id}><div><strong>{displayWorkoutName(workout.name)}</strong><small>{workout.exerciseIds.length} exercícios · publicado para o aluno</small></div><em>Ativo</em></div>) : <p className="student-profile-empty">Nenhum treino publicado ainda.</p>}</section><section><span>EVOLUÇÃO FÍSICA</span>{studentAssessments.length > 0 ? <div className="student-profile-metrics"><div><small>Peso atual</small><strong>{studentAssessments[0].weight} kg</strong></div><div><small>Altura</small><strong>{studentAssessments[0].height} cm</strong></div><div><small>Bíceps</small><strong>{studentAssessments[0].biceps ? `${studentAssessments[0].biceps} cm` : "Não informado"}</strong></div><div><small>Gordura</small><strong>{studentAssessments[0].bodyFat ? `${studentAssessments[0].bodyFat}%` : "Não informado"}</strong></div></div> : <p className="student-profile-empty">Nenhuma avaliação física registrada.</p>}</section><section><span>FINANCEIRO</span>{studentCharges.length > 0 ? <div className="student-profile-row"><div><strong>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Há cobrança pendente" : "Pagamentos em dia"}</strong><small>{studentCharges.length} cobrança(s) · próxima: {formatDate(studentCharges[0].dueDate)}</small></div><em>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Acompanhar" : "Regular"}</em></div> : <p className="student-profile-empty">Nenhuma cobrança registrada.</p>}</section></div>
             <div className="student-profile-actions"><button type="button" onClick={() => onNavigate("Treinos", selectedStudent.id)}><Dumbbell size={15} /> Montar treino</button><button type="button" onClick={() => onNavigate("Avaliações", selectedStudent.id)}><Activity size={15} /> Nova avaliação</button>{access.role === "admin" && <><button type="button" className={financialOpen ? "is-open" : ""} onClick={() => setFinancialOpen((current) => !current)}><WalletCards size={15} /> {financialOpen ? "Ocultar financeiro" : "Ver financeiro"}</button><details className="student-more-options"><summary><MoreHorizontal size={15} /> Mais opções</summary><div className="published-actions-popover"><button type="button" onClick={() => void syncStudentWithControlId()} disabled={syncingControlId}><ShieldCheck size={15} /> {syncingControlId ? "Enfileirando…" : "Sincronizar catraca"}</button>{!selectedStudent.controlIdUserId && <button type="button" onClick={() => void linkExistingControlIdStudent()} disabled={syncingControlId}><ShieldCheck size={15} /> Vincular ID existente</button>}</div></details></>}</div>
-            {access.role === "admin" && financialOpen && <section className="student-finance-inline"><header><div><span>CONDIÇÃO FINANCEIRA</span><strong>Resumo de {selectedStudent.name}</strong><small>Visão exclusiva deste cadastro; nenhuma navegação para o financeiro geral.</small></div><WalletCards /></header><div className="student-finance-grid"><div><small>Mês de entrada</small><strong>{formatMonth(entryDate)}</strong></div><div><small>Plano atual</small><strong>{selectedStudent.plan || "Sem plano"}</strong></div><div><small>Início do plano</small><strong>{selectedStudent.planStartedAt ? formatDate(selectedStudent.planStartedAt) : "Não informado"}</strong></div><div><small>Fim do plano</small><strong>{selectedStudent.planEndsAt ? formatDate(selectedStudent.planEndsAt) : nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Inscrição</small><strong>{registrationCharge ? registrationCharge.status === "paid" ? "Paga" : "Pendente" : "Não lançada"}</strong></div><div><small>Próximo vencimento</small><strong>{nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Status</small><strong className={financialStatus === "Pagamentos em dia" ? "finance-ok" : financialStatus === "Há vencimento atrasado" ? "finance-alert" : ""}>{financialStatus}</strong></div><div><small>Total já pago</small><strong className="finance-ok">{moneyBRL(orderedCharges.filter((charge) => charge.status === "paid").reduce((sum, charge) => sum + charge.amount, 0) + studentSales.reduce((sum, sale) => sum + sale.amount, 0))}</strong></div></div>{orderedCharges.length + studentSales.length > 0 ? <><h4 className="student-finance-history-title">Histórico · {orderedCharges.length + studentSales.length} {orderedCharges.length + studentSales.length === 1 ? "lançamento" : "lançamentos"}</h4><div className="student-finance-history">{[...orderedCharges.map((charge) => ({ id: charge.id, date: charge.dueDate, title: charge.planName, kind: charge.chargeType === "registration" ? "Inscrição" : charge.chargeType === "service" ? "Compra / serviço" : "Mensalidade", amount: charge.amount, paid: charge.status === "paid", method: charge.paymentMethod ? paymentMethodLabel(charge.paymentMethod) : null })), ...studentSales.map((sale) => ({ id: `sale-${sale.id}`, date: sale.date, title: sale.description, kind: "Compra no balcão", amount: sale.amount, paid: true, method: sale.paymentMethod ? paymentMethodLabel(sale.paymentMethod as PaymentMethod) : null }))].sort((a, b) => b.date.localeCompare(a.date)).map((entry) => <div key={entry.id}><span><strong>{entry.title}</strong><small>{entry.kind} · {entry.date ? formatDate(entry.date) : "sem data"}{entry.method ? ` · ${entry.method}` : ""}</small></span><b>{moneyBRL(entry.amount)}</b><em className={entry.paid ? "finance-paid" : "finance-pending"}>{entry.paid ? "Paga" : "Pendente"}</em></div>)}</div></> : <p className="student-finance-empty">Nenhuma cobrança foi lançada para este aluno. Gere a inscrição ou a mensalidade no financeiro para acompanhar aqui.</p>}</section>}
+            {access.role === "admin" && financialOpen && <section className="student-finance-inline"><header><div><span>CONDIÇÃO FINANCEIRA</span><strong>Resumo de {selectedStudent.name}</strong><small>Visão exclusiva deste cadastro; nenhuma navegação para o financeiro geral.</small></div><WalletCards /></header><div className="student-finance-grid"><div><small>Mês de entrada</small><strong>{formatMonth(entryDate)}</strong></div><div><small>Plano atual</small><strong>{selectedStudent.plan || "Sem plano"}</strong></div><div><small>Início do plano</small><strong>{selectedStudent.planStartedAt ? formatDate(selectedStudent.planStartedAt) : "Não informado"}</strong></div><div><small>Fim do plano</small><strong>{selectedStudent.planEndsAt ? formatDate(selectedStudent.planEndsAt) : nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Inscrição</small><strong>{registrationCharge ? registrationCharge.status === "paid" ? "Paga" : "Pendente" : "Não lançada"}</strong></div><div><small>Próximo vencimento</small><strong>{nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Status</small><strong className={financialStatus === "Pagamentos em dia" ? "finance-ok" : financialStatus === "Há vencimento atrasado" ? "finance-alert" : ""}>{financialStatus}</strong></div><div><small>Total já pago</small><strong className="finance-ok">{moneyBRL(orderedCharges.filter((charge) => charge.status === "paid").reduce((sum, charge) => sum + charge.amount, 0) + studentSales.reduce((sum, sale) => sum + sale.amount, 0))}</strong></div></div>{orderedCharges.length + studentSales.length > 0 ? <><h4 className="student-finance-history-title">Histórico · {orderedCharges.length + studentSales.length} {orderedCharges.length + studentSales.length === 1 ? "lançamento" : "lançamentos"}</h4><div className="student-finance-history">{[...orderedCharges.map((charge) => ({ id: charge.id, date: charge.dueDate, title: charge.planName, kind: isRegistrationCharge(charge) ? "Inscrição" : charge.chargeType === "service" ? "Compra / serviço" : "Mensalidade", amount: charge.amount, paid: charge.status === "paid", method: charge.paymentMethod ? paymentMethodLabel(charge.paymentMethod) : null })), ...studentSales.map((sale) => ({ id: `sale-${sale.id}`, date: sale.date, title: sale.description, kind: "Compra no balcão", amount: sale.amount, paid: true, method: sale.paymentMethod ? paymentMethodLabel(sale.paymentMethod as PaymentMethod) : null }))].sort((a, b) => b.date.localeCompare(a.date)).map((entry) => <div key={entry.id}><span><strong>{entry.title}</strong><small>{entry.kind} · {entry.date ? formatDate(entry.date) : "sem data"}{entry.method ? ` · ${entry.method}` : ""}</small></span><b>{moneyBRL(entry.amount)}</b><em className={entry.paid ? "finance-paid" : "finance-pending"}>{entry.paid ? "Paga" : "Pendente"}</em></div>)}</div></> : <p className="student-finance-empty">Nenhuma cobrança foi lançada para este aluno. Gere a inscrição ou a mensalidade no financeiro para acompanhar aqui.</p>}</section>}
             {canAccessStudentMessages && <StudentMessagesPanel messages={studentMessages} body={messageBody} sending={sendingMessage} onBodyChange={setMessageBody} onSend={sendInternalMessage} />}
             {canAccessStudentMessages && <StudentWhatsAppPanel student={selectedStudent} onFeedback={onFeedback} />}
             {access.role === "admin" && <StudentAnamnesisPanel student={selectedStudent} onFeedback={onFeedback} />}
