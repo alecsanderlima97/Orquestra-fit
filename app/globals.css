@@ -2145,7 +2145,10 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .tutorial-video-card video:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px; }
 .plan-date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 2px 0 8px; }
 .plan-date-fields > label { min-width: 0; }
+.plan-date-fields input { box-sizing: border-box; width: 100%; min-width: 0; }
 .plan-date-fields > small { grid-column: 1 / -1; color: var(--steel-500); font-size: 10px; line-height: 1.45; }
+.student-detail-form { min-width: 0; }
+.student-detail-form > label, .student-detail-form > fieldset, .student-detail-form > .plan-date-fields { min-width: 0; }
 .metric-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 11px; margin-bottom: 15px; }
 .metric-card {
   min-height: 139px; border: 1px solid var(--line); background: #111315;

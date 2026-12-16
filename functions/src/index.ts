@@ -1144,7 +1144,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       (planId !== null && requestedDueDate !== null && requestedDueDate !== code.initialDueDate) ||
       (planId !== null && requestedPlanStartedAt !== null && requestedPlanStartedAt !== code.planStartedAt) ||
       (planId !== null && requestedPlanEndsAt !== null && requestedPlanEndsAt !== code.planEndsAt);
-    const billingChanged = Boolean(payload.monthlyPayment || payload.feePayment || Number(payload.installments) > 1 || Number(payload.feeInstallments) > 1) ||
+    const billingChanged = Boolean(payload.monthlyPayment || payload.feePayment || Number(payload.installments) > 1 || Number(payload.feeInstallments) > 1 || (typeof payload.paymentNote === "string" && payload.paymentNote.trim())) ||
       registrationFee !== Number(code.registrationFee ?? 0) || (registrationFee > 0 && !fee) ||
       Boolean(planId && !monthly && Number(code.planPrice ?? 1) > 0) || monthlyChanged;
 
@@ -1175,11 +1175,13 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
         if (!alreadyBilled && planId) chargeOps.push(...enrollmentWrites({
           ...actor, id: monthlySnap.id, original: monthly, preserve: chargesPreserved || (!monthlyChanged && Number(payload.installments ?? 1) === 1),
           payment: payload.monthlyPayment, count: payload.installments,
+          paymentNote: payload.paymentNote,
           proposed: { ...common, planName: plan.name, amount: applyDiscount(plan.price, discount?.type, discount?.value), dueDate: firstDueDate, chargeType: "monthly" },
         }));
         chargeOps.push(...enrollmentWrites({
           ...actor, id: feeSnap.id, original: fee, preserve: chargeHasActivity(fee ?? null),
           payment: payload.feePayment, count: payload.feeInstallments,
+          paymentNote: payload.paymentNote,
           proposed: { ...common, planName: "Taxa de matrícula", amount: plan.registrationFee, dueDate: fee?.dueDate ?? todayInSaoPaulo(), chargeType: "registration" },
         }));
       } catch (error) {

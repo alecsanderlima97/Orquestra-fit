@@ -2711,12 +2711,12 @@ const controlAccessWeekdays = [[1, "Segunda"], [2, "Terça"], [3, "Quarta"], [4,
 type AcademyPlan = { id: string; name: string; price: number; interval: string; active: boolean; registrationFee?: number; weeklyVisitLimit?: number | null; dailyEntryLimit?: number | null; allowedWeekdays?: number[] | null };
 type BillingStudent = { id: string; name: string; active: boolean; userId?: string | null; teacherId?: string | null; birthDate?: string | null; anatomyProfile?: "masculino" | "feminino" };
 type BillingPlan = { id: string; name: string; price: number; interval?: string; active: boolean; registrationFee?: number; weeklyVisitLimit?: number | null; dailyEntryLimit?: number | null; allowedWeekdays?: number[] | null };
-type PaymentMethod = "pix" | "cartao_credito" | "cartao_debito" | "maquininha" | "dinheiro" | "transferencia" | "boleto";
+type PaymentMethod = "pix" | "cartao_credito" | "cartao_debito" | "maquininha" | "dinheiro" | "cheque" | "outros" | "transferencia" | "boleto";
 type ChargeType = "monthly" | "registration" | "service";
 type StudentSaleRecord = { id: string; studentId: string; description: string; amount: number; paymentMethod: string | null; date: string };
-type MonthlyCharge = { id: string; studentId: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; paymentMethod?: PaymentMethod; chargeType?: ChargeType; planId?: string | null; accessCodeId?: string | null; origin?: string; originalAmount?: number; receivedAmount?: number; basePlanName?: string; installmentGroupId?: string; billingCycleDate?: string; parentChargeId?: string };
+type MonthlyCharge = { id: string; studentId: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; paymentMethod?: PaymentMethod; paymentNote?: string; chargeType?: ChargeType; planId?: string | null; accessCodeId?: string | null; origin?: string; originalAmount?: number; receivedAmount?: number; basePlanName?: string; installmentGroupId?: string; billingCycleDate?: string; parentChargeId?: string };
 function moneyBRL(value: number) { return `R$ ${value.toFixed(2).replace(".", ",")}`; }
-function paymentMethodLabel(method?: PaymentMethod) { return method === "cartao_credito" ? "Cartão de crédito" : method === "cartao_debito" ? "Cartão de débito" : method === "maquininha" ? "Cartão (registro antigo)" : method === "pix" ? "Pix" : method === "dinheiro" ? "Dinheiro" : method === "transferencia" ? "Transferência" : method === "boleto" ? "Boleto" : method || ""; }
+function paymentMethodLabel(method?: PaymentMethod) { return method === "cartao_credito" ? "Cartão de crédito" : method === "cartao_debito" ? "Cartão de débito" : method === "maquininha" ? "Cartão (registro antigo)" : method === "pix" ? "Pix" : method === "dinheiro" ? "Dinheiro" : method === "cheque" ? "Cheque" : method === "outros" ? "Outro meio" : method === "transferencia" ? "Transferência" : method === "boleto" ? "Boleto" : method || ""; }
 type BodyRegion = "Membros superiores" | "Tronco anterior" | "Tronco posterior" | "Região central" | "Membros inferiores";
 type ExercisePhase = "Preparação" | "Treino principal" | "Cardio" | "Finalização";
 type ExerciseType = "Força" | "Peso corporal" | "Alongamento" | "Cardio";
@@ -5500,12 +5500,12 @@ function StudentRankReviewPanel({ student, workouts, executions, canPromote, sav
 }
 
 function enrollmentForm(fee = 0) {
-  return { chargeFee: fee > 0, fee: fee > 0 ? fee.toFixed(2).replace(".", ",") : "", monthlyPayment: "", feePayment: "", installments: 1, feeInstallments: 1 };
+  return { chargeFee: fee > 0, fee: fee > 0 ? fee.toFixed(2).replace(".", ",") : "", monthlyPayment: "", feePayment: "", paymentNote: "", installments: 1, feeInstallments: 1 };
 }
 type EnrollmentForm = ReturnType<typeof enrollmentForm>;
 function enrollmentPayload(value: EnrollmentForm, monthly: number) {
   const registrationFee = value.chargeFee ? Number(value.fee.replace(",", ".")) : 0;
-  return { registrationFee, monthlyPayment: value.monthlyPayment, feePayment: registrationFee > 0 ? value.feePayment : "",
+  return { registrationFee, monthlyPayment: value.monthlyPayment, feePayment: registrationFee > 0 ? value.feePayment : "", paymentNote: value.paymentNote.trim().slice(0, 240),
     installments: monthly > 0 ? value.installments : 1, feeInstallments: registrationFee > 0 ? value.feeInstallments : 1 };
 }
 function enrollmentError(value: EnrollmentForm, monthly: number) {
@@ -5544,7 +5544,7 @@ function EnrollmentFields({ value, change, monthly, due, charges = [], code }: {
         }}>
           <option value="">{paid ? "Pago · " + paymentMethodLabel(row.paymentMethod) + " (manter)" : "A receber"}</option>
           {!locked(row) && <option value="split">Parcelar no Financeiro</option>}
-          {(["pix","cartao_credito","cartao_debito","dinheiro","transferencia","boleto"] as const).map((method) =>
+          {(["pix","cartao_credito","cartao_debito","dinheiro","cheque","outros","transferencia","boleto"] as const).map((method) =>
             <option key={method} value={method}>{paid ? "Corrigir para" : "Já pagou em"} {paymentMethodLabel(method)}</option>)}
         </select>
       </label>
@@ -5559,6 +5559,7 @@ function EnrollmentFields({ value, change, monthly, due, charges = [], code }: {
     {payment(false)}
     <label className="fee-toggle"><input type="checkbox" checked={value.chargeFee} disabled={locked(fee)} onChange={(e) => change({ ...value, chargeFee: e.target.checked, feePayment: "", feeInstallments: 1 })} />Cobrar matrícula</label>
     {value.chargeFee && <><label>Valor da matrícula (R$)<input required disabled={locked(fee)} inputMode="decimal" placeholder="0,00" value={value.fee} onChange={(e) => change({ ...value, fee: e.target.value.replace(/[^0-9.,]/g, "") })} /></label>{payment(true)}</>}
+    <label>Observação do pagamento<input maxLength={240} value={value.paymentNote} onChange={(event) => change({ ...value, paymentNote: event.target.value })} placeholder="Ex.: parte no Pix e parte em dinheiro" /></label>
     <small>Ao salvar, os valores entram no Financeiro. Marque como pago somente após conferir o recebimento.</small>
   </fieldset>;
 }
@@ -6415,7 +6416,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
                 <PlanDateFields start={editStart} end={editDue} interval={plans.find((plan) => plan.id === editPlan)?.interval ?? selectedStudent.planInterval} onStartChange={(value) => { setEditStart(value); if (!editEndManual) setEditDue(addPlanMonthsIso(value, planIntervalMonths(plans.find((plan) => plan.id === editPlan)?.interval ?? selectedStudent.planInterval))); }} onEndChange={(value) => { setEditDue(value); setEditEndManual(true); }} />
                 {db && <EnrollmentFields value={editBilling} change={setEditBilling} monthly={editMonthly} due={editDue} charges={directoryCharges} code={selectedStudent.activationCodeId || selectedStudent.id} />}
               </>}
-              {access.role === "admin" && <label>Professor responsável<select value={editTeacherId} onChange={(event) => setEditTeacherId(event.target.value)}><option value="">Sem professor definido</option>{teachers.filter((teacher) => teacher.active !== false).map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.name}</option>)}</select></label>}
+              {access.role === "admin" && <label>Professor responsável<select value={editTeacherId} onChange={(event) => setEditTeacherId(event.target.value)}><option value="">Sem professor definido</option>{teachers.filter((teacher) => teacher.active !== false || teacher.id === editTeacherId).map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.name}{teacher.active === false ? " · inativo" : ""}</option>)}</select><small>Lista os professores vinculados a esta academia.</small></label>}
               <button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : "Salvar alterações"}</button>
             </form> : <p className="student-profile-empty student-profile-readonly">A edição de dados pessoais e permissões é exclusiva da gestão.</p>}
             {access.role === "admin" && <section className="member-password-reset"><div><span>SEGURANÇA DE ACESSO</span><strong>Senha temporária</strong><p>A senha não é salva no sistema. Ao entrar, o aluno será obrigado a criar a própria senha.</p></div><button className="detail-secondary" type="button" onClick={() => { setShowPasswordReset((current) => !current); setTemporaryPassword(""); }}>{showPasswordReset ? "Cancelar" : "Redefinir senha"}</button>{showPasswordReset && <form onSubmit={resetStudentPassword}><label>Senha temporária<input type="text" value={temporaryPassword} onChange={(event) => setTemporaryPassword(event.target.value)} autoComplete="off" minLength={10} required /></label><div><button className="detail-secondary" type="button" onClick={generateTemporaryPassword}>Gerar senha forte</button><button className="detail-save" type="submit" disabled={resettingPassword || !temporaryPassword}>{resettingPassword ? "Definindo..." : "Confirmar senha temporária"}</button></div></form>}</section>}

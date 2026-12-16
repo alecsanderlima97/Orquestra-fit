@@ -4,7 +4,7 @@
  * Trabalha em centavos para não acumular erro de arredondamento.
  */
 
-export const PAYMENT_METHODS = ["pix", "cartao_credito", "cartao_debito", "dinheiro", "transferencia", "boleto"] as const;
+export const PAYMENT_METHODS = ["pix", "cartao_credito", "cartao_debito", "dinheiro", "cheque", "outros", "transferencia", "boleto"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export function toCents(value: number) {

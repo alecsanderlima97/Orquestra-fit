@@ -3,14 +3,15 @@ import { chargeHasActivity, type ChargeOp } from "./pending-plan.js";
 
 type Row = Record<string, unknown>;
 type Input = {
-  id: string; original?: Row; proposed: Row; payment?: unknown; count?: unknown;
+  id: string; original?: Row; proposed: Row; payment?: unknown; count?: unknown; paymentNote?: unknown;
   uid: string; now: unknown; preserve: boolean;
 };
 
 /** Só uma ação explícita da gestão registra recebimento. Nunca reabre uma baixa. */
-export function enrollmentWrites({ id, original, proposed, payment, count, uid, now, preserve }: Input): ChargeOp[] {
+export function enrollmentWrites({ id, original, proposed, payment, count, paymentNote, uid, now, preserve }: Input): ChargeOp[] {
   const locked = !!original && (preserve || chargeHasActivity(original));
   const data: Row = locked ? { ...original } : { ...proposed, createdAt: original?.createdAt ?? now, createdBy: original?.createdBy ?? uid };
+  if (typeof paymentNote === "string" && paymentNote.trim()) data.paymentNote = paymentNote.trim().slice(0, 240);
   if (payment && !isPaymentMethod(payment)) throw new Error("Forma de pagamento inválida.");
   const n = Number(count ?? 1);
   if (!Number.isInteger(n) || n < 1 || n > 12) throw new Error("Escolha de 1 a 12 parcelas.");
