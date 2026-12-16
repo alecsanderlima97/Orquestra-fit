@@ -6517,3 +6517,66 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
   .training-history-section { margin-top: 10px; }
   .training-layout-redesigned > .training-collapsible-card > .training-card-summary { min-height: 62px; padding: 13px 0; }
 }
+
+/* Navegação e controles: mesmo padrão em desktop e celular. */
+.workspace-heading { min-width: 0; }
+.workspace-heading > div:last-child { min-width: 0; }
+.workspace-back-button,
+.module-back-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 38px;
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--steel-300);
+  padding: 7px 10px;
+  font-size: 11px;
+  font-weight: 750;
+}
+.workspace-back-button:hover,
+.module-back-button:hover { border-color: var(--bronze-300); color: var(--bronze-300); background: rgba(205,150,82,.08); }
+.workspace-intro > .module-back-button { background: transparent; color: var(--steel-300); }
+.training-module-intro { align-items: start; justify-content: flex-start; gap: 12px; }
+.training-module-intro > div { min-width: 0; }
+.training-module-intro .module-back-button { margin-top: 4px; }
+
+:is(.detail-save, .detail-secondary, .modal-secondary, .secondary-action, .directory-empty-cta, .workspace-intro > button, .training-section-links button) {
+  min-height: 38px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.2;
+}
+.workspace-intro > button { height: auto; }
+.workout-wizard :is(.movement-toolbar, .workout-start-actions, .gallery-actions) button { min-height: 40px; padding: 8px 11px; }
+.movement-toolbar { grid-template-columns: minmax(0, 360px) auto; justify-content: start; }
+.movement-toolbar .add-exercise-trigger { width: auto; min-width: 176px; }
+.workout-composition > div { max-height: min(42dvh, 360px); }
+.workout-composition article { padding-block: 7px; }
+.workout-composition article button { min-height: 30px; }
+.library-phase-group > .collapse-content { max-height: min(54dvh, 520px); overflow-y: auto; overscroll-behavior: contain; }
+.library-exercise-row { padding-block: 8px; }
+.movement-results { max-height: min(50dvh, 430px); }
+
+@media (max-width: 760px) {
+  .workspace-heading { gap: 8px; }
+  .workspace-back-button { min-width: 36px; min-height: 36px; padding: 7px; }
+  .training-module-intro { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; }
+  .training-module-intro .module-back-button { margin-top: 0; }
+  .training-module-intro .module-back-button { width: 38px; min-width: 38px; padding: 7px; font-size: 0; }
+  .training-module-intro .module-back-button span { display: none; }
+  .movement-toolbar { grid-template-columns: 1fr; justify-content: stretch; }
+  .movement-toolbar .add-exercise-trigger { width: 100%; min-width: 0; }
+  .workout-composition > div { max-height: min(48dvh, 390px); }
+}
+
+@media (min-width: 761px) {
+  .training-layout-redesigned,
+  .training-history-section,
+  .module-view > .workspace-intro { width: min(calc(100% - 32px), 1080px); }
+}

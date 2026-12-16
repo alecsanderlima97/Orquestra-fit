@@ -2554,7 +2554,7 @@ function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent 
       </aside>
       <div className="workspace-main">
         <header className="workspace-topbar">
-          <div className="workspace-heading"><button className="workspace-mobile-menu" aria-label="Abrir menu" onClick={() => setMobileMenuOpen(true)}><Menu /></button><div><span>DAMA DE FERRO ACADEMIA</span><h1>{activeModule === "Visão geral" ? (profile === "Gestão" ? "Visão geral" : "Área do professor") : activeModule}</h1></div></div>
+          <div className="workspace-heading"><button className="workspace-mobile-menu" aria-label="Abrir menu" onClick={() => setMobileMenuOpen(true)}><Menu /></button>{activeModule !== "Visão geral" && <button className="workspace-back-button" type="button" aria-label="Voltar para a visão geral" title="Voltar" onClick={() => navigateToModule("Visão geral")}><ArrowLeft size={18} /></button>}<div><span>DAMA DE FERRO ACADEMIA</span><h1>{activeModule === "Visão geral" ? (profile === "Gestão" ? "Visão geral" : "Área do professor") : activeModule}</h1></div></div>
           <div className="workspace-actions">
             {searchOpen && <form className="workspace-search-inline" onSubmit={(event) => { event.preventDefault(); const term = searchTerm.trim(); if (!term) { feedback("Digite algo para pesquisar."); return; } navigateWorkspace("Alunos", undefined, term); setSearchOpen(false); }}><input autoFocus value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Pesquisar alunos" aria-label="Pesquisar alunos" /></form>}
             <button aria-label="Buscar" onClick={() => setSearchOpen((open) => !open)}><Search /></button>
@@ -3461,7 +3461,7 @@ function WorkoutExecutionPreviewModal({ exercises, selectedExercises, exerciseDe
 function WorkoutComposition({ exercises, selectedExercises, exerciseDetails, saving, revealKey, onSwap, onPreview, onParameterChange, onRemove }: { exercises: ExerciseRecord[]; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">>; saving: boolean; revealKey: number; onSwap: (exercise: ExerciseRecord) => void; onPreview: () => void; onParameterChange: (exerciseId: string, field: "sets" | "reps" | "load" | "rest", value: string) => void; onRemove: (exercise: ExerciseRecord) => void }) {
   const [editingExerciseId, setEditingExerciseId] = useState<string | null>(null);
   const selected = selectedExercises.map((id) => exercises.find((exercise) => exercise.id === id)).filter((exercise): exercise is ExerciseRecord => Boolean(exercise));
-  return <section className="workout-composition" aria-label="Exercícios incluídos no treino"><header><div><small>TREINO EM MONTAGEM</small><strong>{selected.length} {selected.length === 1 ? "exercício adicionado" : "exercícios adicionados"}</strong></div><div className="workout-composition-header-actions"><button className="detail-secondary" type="button" onClick={onPreview} disabled={saving}><Eye size={13} /> Ver em execução</button></div></header>{!selected.length ? <p>Escolha um exercício ou GIF para começar.</p> : <div className={revealKey ? "assist-reveal" : undefined} key={revealKey}>{selected.map((exercise, index) => { const editing = editingExerciseId === exercise.id; const detail = exerciseDetails[exercise.id]; const metrics = exerciseMetricLabels(exercise); const defaults = defaultExerciseDetails(exercise); return <article className={editing ? "editing" : ""} key={exercise.id} style={{ "--i": index } as React.CSSProperties}><div className="workout-composition-row"><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{exercise.name}</strong><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup} · {detail?.sets ?? defaults.sets} {metrics.sets.toLowerCase()} × {detail?.reps ?? defaults.reps} {metrics.repsUnit}</small></div><div className="workout-composition-actions"><button type="button" className="workout-swap-button" title="Escolher outro exercício ou GIF" aria-label={`Trocar ${exercise.name}`} onClick={() => onSwap(exercise)}><Shuffle size={14} /> Trocar</button><button type="button" className="workout-adjust-button" title="Ajustar séries, tempo, velocidade, carga e descanso" aria-label={`Ajustar parâmetros de ${exercise.name}`} onClick={() => setEditingExerciseId(editing ? null : exercise.id)}>{editing ? "Concluir" : "Ajustar"}</button><button type="button" aria-label={`Remover ${exercise.name} do treino`} onClick={() => onRemove(exercise)}><X size={15} /></button></div></div>{editing && <div className="workout-inline-parameters"><label>{metrics.sets}<input inputMode="numeric" value={detail?.sets ?? defaults.sets} onChange={(event) => onParameterChange(exercise.id, "sets", event.target.value)} /></label><label>{metrics.reps}<small className="exercise-field-unit">{metrics.repsUnit}</small><input inputMode={metrics.repsInputMode} value={detail?.reps ?? defaults.reps} onChange={(event) => onParameterChange(exercise.id, "reps", event.target.value)} /></label><label>{metrics.load}<small className="exercise-field-unit">{metrics.loadUnit || "sem unidade"}</small><input inputMode={metrics.loadInputMode} value={detail?.load ?? defaults.load} onChange={(event) => onParameterChange(exercise.id, "load", event.target.value)} /></label><label>{metrics.rest}<small className="exercise-field-unit">s</small><input inputMode="numeric" value={detail?.rest ?? defaults.rest} onChange={(event) => onParameterChange(exercise.id, "rest", event.target.value)} /></label></div>}</article>; })}</div>}</section>;
+  return <section className="workout-composition" aria-label="Exercícios incluídos no treino"><header><div><small>TREINO EM MONTAGEM</small><strong>{selected.length} {selected.length === 1 ? "exercício adicionado" : "exercícios adicionados"}</strong></div><div className="workout-composition-header-actions"><button className="detail-secondary" type="button" onClick={onPreview} disabled={saving}><Eye size={13} /> Prévia do treino</button></div></header>{!selected.length ? <p>Adicione um exercício para iniciar.</p> : <div className={revealKey ? "assist-reveal" : undefined} key={revealKey}>{selected.map((exercise, index) => { const editing = editingExerciseId === exercise.id; const detail = exerciseDetails[exercise.id]; const metrics = exerciseMetricLabels(exercise); const defaults = defaultExerciseDetails(exercise); return <article className={editing ? "editing" : ""} key={exercise.id} style={{ "--i": index } as React.CSSProperties}><div className="workout-composition-row"><span>{String(index + 1).padStart(2, "0")}</span><div><strong>{exercise.name}</strong><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup} · {detail?.sets ?? defaults.sets} {metrics.sets.toLowerCase()} × {detail?.reps ?? defaults.reps} {metrics.repsUnit}</small></div><div className="workout-composition-actions"><button type="button" className="workout-swap-button" title="Escolher outro exercício ou GIF" aria-label={`Trocar ${exercise.name}`} onClick={() => onSwap(exercise)}><Shuffle size={14} /> Trocar</button><button type="button" className="workout-adjust-button" title="Ajustar séries, tempo, velocidade, carga e descanso" aria-label={`Ajustar parâmetros de ${exercise.name}`} onClick={() => setEditingExerciseId(editing ? null : exercise.id)}>{editing ? "Concluir" : "Ajustar"}</button><button type="button" aria-label={`Remover ${exercise.name} do treino`} onClick={() => onRemove(exercise)}><X size={15} /></button></div></div>{editing && <div className="workout-inline-parameters"><label>{metrics.sets}<input inputMode="numeric" value={detail?.sets ?? defaults.sets} onChange={(event) => onParameterChange(exercise.id, "sets", event.target.value)} /></label><label>{metrics.reps}<small className="exercise-field-unit">{metrics.repsUnit}</small><input inputMode={metrics.repsInputMode} value={detail?.reps ?? defaults.reps} onChange={(event) => onParameterChange(exercise.id, "reps", event.target.value)} /></label><label>{metrics.load}<small className="exercise-field-unit">{metrics.loadUnit || "sem unidade"}</small><input inputMode={metrics.loadInputMode} value={detail?.load ?? defaults.load} onChange={(event) => onParameterChange(exercise.id, "load", event.target.value)} /></label><label>{metrics.rest}<small className="exercise-field-unit">s</small><input inputMode="numeric" value={detail?.rest ?? defaults.rest} onChange={(event) => onParameterChange(exercise.id, "rest", event.target.value)} /></label></div>}</article>; })}</div>}</section>;
 }
 
 function HoverGifPreview({ src, alt, className, placeholder = "GIF" }: { src?: string; alt: string; className: string; placeholder?: string }) {
@@ -3847,7 +3847,7 @@ function PrintWorkoutsModule() {
   </>;
 }
 
-function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (message: string) => void; initialStudentId?: string }) {
+function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedback: (message: string) => void; initialStudentId?: string; onBack?: () => void }) {
   const access = useAccess();
   const [students, setStudents] = useState<BillingStudent[]>([]);
   const [exercises, setExercises] = useState<ExerciseRecord[]>([]);
@@ -4359,10 +4359,10 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
   const links = useMemo(() => exerciseLinks(exercises), [exercises]);
 
   return <div className="workspace-content module-view">
-    <section className="workspace-intro"><div><span>PRESCRIÇÃO · {access.role === "teacher" ? "PROFESSOR" : "GESTÃO"}</span><h2>Treinos</h2><p>Monte fichas A, B, C… e deixe o aluno seguir a sequência nos dias em que conseguir treinar.</p></div></section>
+    <section className="workspace-intro training-module-intro">{onBack && <button className="module-back-button" type="button" aria-label="Voltar para a visão geral" title="Voltar" onClick={onBack}><ArrowLeft size={18} /><span>Voltar</span></button>}<div><span>PRESCRIÇÃO · {access.role === "teacher" ? "PROFESSOR" : "GESTÃO"}</span><h2>Treinos</h2><p>Crie treinos A, B, C e atribua exercícios ao aluno.</p></div></section>
     <section className="training-layout training-layout-redesigned">
       {trainingSection === "builder" && <details open className="workspace-panel training-form-panel workout-builder-panel training-collapsible-card">
-        <summary className="training-card-summary"><span><small>1 · MONTAR FICHA</small><strong>Fichas A, B, C…</strong><em>Monte a sequência sem prender o aluno a dias fixos.</em></span><ChevronDown /></summary>
+        <summary className="training-card-summary"><span><small>1 · MONTAR TREINO</small><strong>Treinos A, B, C…</strong><em>Monte a sequência e deixe os dias livres.</em></span><ChevronDown /></summary>
         <div className="training-card-content">
         <form className="student-detail-form workout-wizard" onSubmit={(event) => event.preventDefault()}>
           <ol className="wizard-steps" aria-label="Etapas da montagem">{["Começar", "Exercícios", "Salvar"].map((label, index) => <li key={label} className={index === builderStep ? "current" : index < builderStep ? "done" : ""} aria-current={index === builderStep ? "step" : undefined}><button type="button" disabled={saving || index > builderStep} onClick={() => setBuilderStep(index)}><span>{index < builderStep ? <Check size={12} /> : index + 1}</span>{label}</button></li>)}</ol>
@@ -4395,7 +4395,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
               </>}
             </section>}
             {studentId && !galleryOpen && <>
-              <div className="sequence-selector"><small className="panel-helper">Escolha a ficha que está montando. Os dias da semana ficam livres para o aluno.</small>{workoutCodeOptions.map((value) => {
+              <div className="sequence-selector"><small className="panel-helper">Escolha o treino da sequência. Os dias da semana ficam livres para o aluno.</small>{workoutCodeOptions.map((value) => {
                 const row = codeWorkout(value);
                 return <button type="button" key={value} disabled={saving} aria-pressed={workoutCode === value} onClick={() => {
                   if (workoutCode === value && selectedExercises.length) { setBuilderStep(1); return; }
@@ -4405,7 +4405,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
               })}</div>
               {drafts.length > 0 && <section className="week-review"><strong>Sequência para enviar</strong>
                 {[...drafts].sort(compareWorkoutsByCode).map((row) => <div key={row.id}>Treino {normalizeWorkoutCode(row.workoutCode, row.name)} · {row.name} <button type="button" disabled={saving} onClick={() => setDrafts(drafts.filter((item) => item.id !== row.id))}>Descartar</button></div>)}
-                <small>Envie as fichas A, B, C… O aluno poderá treinar em qualquer dia e seguir a sequência.</small>
+                <small>Envie os treinos A, B, C. O aluno poderá treinar em qualquer dia e seguir a sequência.</small>
                 {selectedExercises.length > 0 && <button type="button" onClick={() => setBuilderStep(1)}>Concluir edição do Treino {workoutCode}</button>}
                 <button type="button" className="detail-save" disabled={saving || !!selectedExercises.length} onClick={() => void saveWork(drafts, undefined, true)}>{saving ? "Enviando…" : "Enviar sequência para " + students.find((s) => s.id === studentId)?.name}</button>
               </section>}
@@ -4414,7 +4414,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
               {!!selectedExercises.length && <button type="button" className="detail-secondary" onClick={() => setBuilderStep(1)}>Continuar edição</button>}
               {(!codeWorkout(workoutCode) || editingWorkoutId) && !saving && <>
             <details><summary>Gerar uma sugestão</summary><section className="workout-assistant" aria-label="Assistente de montagem">
-              <header><Sparkles size={18} /><div><strong>Montar pra mim</strong><small>Escolha 3 opções e receba a ficha pronta.</small></div></header>
+              <header><Sparkles size={18} /><div><strong>Gerar treino</strong><small>Escolha três opções para gerar uma sugestão.</small></div></header>
               <fieldset><legend>Objetivo</legend><div className="assist-chips">{assistantGoals.map((goal) => <button key={goal} type="button" aria-pressed={assistGoal === goal} onClick={() => setAssistGoal(goal)}>{goal}</button>)}</div></fieldset>
               <fieldset><legend>Foco</legend><div className="assist-chips">{assistantFocuses.map((focus) => <button key={focus} type="button" aria-pressed={assistFocus === focus} onClick={() => setAssistFocus(focus)}>{focus}</button>)}</div></fieldset>
               <fieldset><legend>Duração</legend><div className="assist-chips">{assistantSizes.map((size) => <button key={size.value} type="button" aria-pressed={assistSize === size.value} onClick={() => setAssistSize(size.value)}>{size.value} · ~{size.minutes} min</button>)}</div></fieldset>
@@ -4427,8 +4427,8 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
             <div className="movement-toolbar">
               <label>Identificação do treino<select value={workoutCode} disabled={!!editingWorkoutId} onChange={(e) => { setWorkoutCode(e.target.value); if (!workoutName || /^Treino [A-Z]$/.test(workoutName)) setWorkoutName(`Treino ${e.target.value}`); }}>
                 {workoutCodeOptions.map((value) => <option key={value} value={value}>Treino {value}</option>)}
-              </select><small>O aluno pode fazer esta ficha em qualquer dia.</small></label>
-              <button className="detail-save" type="button" onClick={() => setPickerOpen(true)}><Plus size={16} /> Exercício ou GIF</button>
+              </select><small>O aluno pode executar este treino em qualquer dia.</small></label>
+              <button className="detail-save add-exercise-trigger" type="button" onClick={() => setPickerOpen(true)}><Plus size={16} /> Adicionar exercício</button>
             </div>
             {studentId && <strong>{students.find((s) => s.id === studentId)?.name}</strong>}
             {fromGallery && <small>Você está editando uma cópia. O treino da galeria permanece igual.</small>}
@@ -4441,7 +4441,7 @@ function TrainingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (me
               <label>Nome do treino<input value={workoutName} onChange={(event) => setWorkoutName(event.target.value)} placeholder="Ex.: Fundamentos · Corpo inteiro A" required /></label>
               <label>Categoria da galeria<input list="workout-categories" placeholder="Ex.: Peito" value={category} onChange={(e) => setCategory(e.target.value)} /></label>
               <datalist id="workout-categories">{categories.map((item) => <option value={item} key={item} />)}</datalist>
-              <small className="workout-recipient-summary">{studentId ? `Destino já definido: ${students.find((s) => s.id === studentId)?.name ?? "aluno selecionado"}.` : "Nenhum aluno selecionado. Esta ficha será salva somente na galeria."}</small>
+              <small className="workout-recipient-summary">{studentId ? `Destino: ${students.find((s) => s.id === studentId)?.name ?? "aluno selecionado"}.` : "Sem aluno selecionado. Salvará somente na galeria."}</small>
               <strong>Treino {workoutCode} · {selectedExercises.length} exercícios</strong>
             </div>
             <div className="gallery-actions">
@@ -7067,7 +7067,7 @@ function ProfessorWorkspace({ theme, onThemeChange }: { theme: Theme; onThemeCha
   const today: Array<{ time: string; name: string; focus: string; status: string }> = [];
   return (
     <WorkspaceShell profile="Professor" theme={theme} onThemeChange={onThemeChange}>
-      {trainingOpen ? <TrainingModule onFeedback={feedback} /> : <div className="workspace-content">
+      {trainingOpen ? <TrainingModule onFeedback={feedback} onBack={() => setTrainingOpen(false)} /> : <div className="workspace-content">
         <section className="workspace-intro">
           <div><span>{brazilLongDate()}</span><h2>{brazilGreeting()}, {firstName(registeredProfile?.name || registeredProfile?.displayName || access.user.displayName, access.user.email)}.</h2></div>
           <button onClick={() => setTrainingOpen(true)}><Plus /> Criar treino</button>
