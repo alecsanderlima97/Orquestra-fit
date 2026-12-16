@@ -248,6 +248,8 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         discountType?: string | null;
         discountValue?: number | null;
         initialDueDate?: string | null;
+        planStartedAt?: string | null;
+        planEndsAt?: string | null;
         anatomyProfile?: "masculino" | "feminino";
         birthDate?: string | null;
         phone?: string | null;
@@ -303,7 +305,8 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
           nextBillingDate: invitation.initialDueDate ?? null,
           discountType: invitation.discountType === "amount" || invitation.discountType === "percent" ? invitation.discountType : null,
           discountValue: typeof invitation.discountValue === "number" ? invitation.discountValue : 0,
-          planStartedAt: new Date().toISOString(),
+          planStartedAt: invitation.planStartedAt ?? new Date().toISOString().slice(0, 10),
+          planEndsAt: invitation.planEndsAt ?? invitation.initialDueDate ?? null,
           joinedAt: new Date().toISOString(),
           anatomyProfile: invitation.anatomyProfile === "feminino" ? "feminino" : "masculino",
           birthDate: invitation.birthDate ?? null,

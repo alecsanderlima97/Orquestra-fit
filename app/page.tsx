@@ -13,7 +13,7 @@ import {
   Activity, ArrowLeft, ArrowRight, ArrowUp, Banknote, BarChart3, Bell, CalendarDays, Camera, Check, Footprints,
   ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardList, Clock3, Dumbbell, Flame, Gauge,
   House, LayoutDashboard, LockKeyhole, Menu, MoreHorizontal, Palette, Play, Plus, Printer, Search, Settings,
-  Eye, EyeOff, Pencil, PersonStanding, QrCode, Share2, ShieldCheck, Shuffle, Sparkles, Trophy, Dices, Images, User, UserRoundCheck, Users, WalletCards, MessageCircle, Package, X,
+  Eye, EyeOff, Pencil, PersonStanding, QrCode, Share2, ShieldCheck, Shuffle, Sparkles, Trophy, Dices, Images, User, UserRoundCheck, Users, WalletCards, MessageCircle, Package, GripVertical, X,
 } from "lucide-react";
 import { useAccess } from "@/components/auth/access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
@@ -27,6 +27,7 @@ import { verifiedFemaleGifUrls } from "@/lib/workouts/verified-female-gifs";
 import { assistantFocuses, assistantGoals, assistantSizes, buildWorkoutPlan, describeCatalogGif, type AssistantFocus, type AssistantGoal, type AssistantSize } from "@/lib/workouts/assistant";
 import { AssessmentPhotoComparison, AssessmentPhotoInputs, deleteAssessmentPhotoFiles, uploadAssessmentPhotoFiles, type AssessmentPhotoFiles, type AssessmentPhotoPaths } from "@/components/assessments/assessment-photos";
 import { ControlIdConnectionSettings } from "@/components/settings/controlid-connection-settings";
+import { TutorialVideoLibrary } from "@/components/assistant/tutorial-video-library";
 
 import type { BodyMeasurements } from "@/lib/anatomy-3d/proportions";
 const Anatomy3DViewer = dynamic(() => import("@/components/workouts/anatomy-3d-viewer").then((module) => module.Anatomy3DViewer), { ssr: false });
@@ -2454,6 +2455,7 @@ type RegisteredStudent = {
   allowedWeekdays?: number[] | null;
   planInterval?: string | null;
   initialDueDate?: string | null;
+  planEndsAt?: string | null;
   nextBillingDate?: string | null;
   accessBlocked?: boolean;
   accessOverrideChargeIds?: string[];
@@ -2663,7 +2665,7 @@ function StudentPlanPanel() {
     if (!db) {
       const syncLocalPlan = () => {
         const studentId = localStudentId(access.academyId, access.userId);
-        const localStudent = readLocalCollection<{ id: string; plan?: string }>(access.academyId, "students").find((item) => item.id === studentId);
+        const localStudent = readLocalCollection<{ id: string; plan?: string; planStartedAt?: string; planEndsAt?: string }>(access.academyId, "students").find((item) => item.id === studentId);
         setStudent(localStudent ?? null);
         setCharges(readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => item.studentId === studentId).sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
       };
@@ -2767,7 +2769,7 @@ function estimatedWorkoutDurationLabel(details: WorkoutExerciseDetail[], exercis
   return minutes >= 60 ? `≈ ${Math.floor(minutes / 60)}h ${minutes % 60}min` : `≈ ${minutes}min`;
 }
 
-type WorkoutRecord = { id: string; name: string; studentId: string; studentName: string; studentRecordId?: string | null; studentUserId?: string | null; workoutCode?: string; recommendedDay?: WorkoutTemplateDay; level?: WorkoutLevel; audience?: WorkoutTemplateAudience; focusLabel?: string; sourceTemplateId?: string | null; isLocked?: boolean; exerciseRevision?: number; exerciseIds: string[]; exerciseDetails?: WorkoutExerciseDetail[]; createdAt?: unknown; publishedAt?: unknown; updatedAt?: unknown; status: "draft" | "published" };
+type WorkoutRecord = { id: string; name: string; studentId: string; studentName: string; studentRecordId?: string | null; studentUserId?: string | null; workoutCode?: string; sequenceOrder?: number | null; recommendedDay?: WorkoutTemplateDay; level?: WorkoutLevel; audience?: WorkoutTemplateAudience; focusLabel?: string; sourceTemplateId?: string | null; isLocked?: boolean; exerciseRevision?: number; exerciseIds: string[]; exerciseDetails?: WorkoutExerciseDetail[]; createdAt?: unknown; publishedAt?: unknown; updatedAt?: unknown; status: "draft" | "published" };
 type WorkoutLevel = "Fundação" | "Evolução" | "Performance" | "Elite";
 type WorkoutTemplateAudience = "Geral" | "Personalizado";
 type WorkoutTemplateDay = "Flexível" | "Segunda-feira" | "Terça-feira" | "Quarta-feira" | "Quinta-feira" | "Sexta-feira" | "Sábado" | "Domingo";
@@ -2783,8 +2785,13 @@ function workoutCodeIndex(workout: { workoutCode?: string; name?: string }) {
   const index = workoutCodeOptions.indexOf(code as (typeof workoutCodeOptions)[number]);
   return index >= 0 ? index : workoutCodeOptions.length;
 }
-function compareWorkoutsByCode(first: { workoutCode?: string; name?: string }, second: { workoutCode?: string; name?: string }) {
-  return workoutCodeIndex(first) - workoutCodeIndex(second) || (first.name ?? "").localeCompare(second.name ?? "", "pt-BR");
+function workoutSequenceIndex(workout: { sequenceOrder?: number | null; workoutCode?: string; name?: string }) {
+  return typeof workout.sequenceOrder === "number" && Number.isFinite(workout.sequenceOrder)
+    ? workout.sequenceOrder
+    : workoutCodeIndex(workout);
+}
+function compareWorkoutsByCode(first: { sequenceOrder?: number | null; workoutCode?: string; name?: string }, second: { sequenceOrder?: number | null; workoutCode?: string; name?: string }) {
+  return workoutSequenceIndex(first) - workoutSequenceIndex(second) || workoutCodeIndex(first) - workoutCodeIndex(second) || (first.name ?? "").localeCompare(second.name ?? "", "pt-BR");
 }
 function nextWorkoutCode(rows: Array<{ workoutCode?: string; name?: string }>) {
   const used = new Set(rows.map((row) => normalizeWorkoutCode(row.workoutCode, row.name ?? "")));
@@ -2856,6 +2863,24 @@ function todayIso() {
   const month = String(today.getMonth() + 1).padStart(2, "0");
   const day = String(today.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function planIntervalMonths(interval?: string | null) {
+  const label = String(interval ?? "Mensal").toLocaleLowerCase("pt-BR");
+  if (label.includes("anual") || label.includes("ano")) return 12;
+  if (label.includes("semestral") || label.includes("semestre")) return 6;
+  if (label.includes("trimestral") || label.includes("trimestre")) return 3;
+  return 1;
+}
+
+function addPlanMonthsIso(startDate: string, months: number) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return "";
+  const [year, month, day] = startDate.split("-").map(Number);
+  const target = new Date(Date.UTC(year, month - 1, 1));
+  target.setUTCMonth(target.getUTCMonth() + Math.max(0, months));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(day, lastDay));
+  return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}-${String(target.getUTCDate()).padStart(2, "0")}`;
 }
 
 function maskCpf(value: string) {
@@ -3633,15 +3658,77 @@ function GifCatalogPicker({ open, initialQuery, initialEquipment, initialMuscle,
   return <div className="gif-catalog-modal" role="dialog" aria-modal="true" aria-label="Catálogo de GIFs"><div className="gif-catalog-panel"><header><div><span>CATÁLOGO DA BIBLIOTECA · TODOS OS PERFIS</span><h3>Escolher demonstração</h3><p>Navegue pelas pastas de perfil, equipamento, grupo muscular e exercício.</p></div><button type="button" aria-label="Fechar catálogo" onClick={onClose}><X /></button></header>{loading ? <p className="panel-helper">Carregando os catálogos masculino, feminino e geral…</p> : <><div className="gif-catalog-summary" aria-label="Resumo da biblioteca"><div><small>CATÁLOGO TOTAL</small><strong>{items.length.toLocaleString("pt-BR")}</strong><span>GIFs disponíveis</span></div><div><small>EM USO NESTA ACADEMIA</small><strong>{usedCount.toLocaleString("pt-BR")}</strong><span>já vinculados a exercícios</span></div><div><small>DISPONÍVEIS</small><strong>{Math.max(0, items.length - usedCount).toLocaleString("pt-BR")}</strong><span>prontos para usar</span></div></div><p className="panel-helper">Escolha Masculino, Feminino ou Geral / neutro para separar as demonstrações sem misturar perfis.</p><div className="gif-folder-browser"><div><small>1 · PERFIL DA DEMONSTRAÇÃO</small><div className="gif-folder-list"><button type="button" className={!profileFilter ? "active" : ""} onClick={() => { setProfileFilter(""); setEquipment(""); setMuscle(""); setQuery(""); }}>TODOS OS GIFS</button><button type="button" className={profileFilter === "masculino" ? "active" : ""} onClick={() => { setProfileFilter("masculino"); setEquipment(""); setMuscle(""); setQuery(""); }}>MASCULINO</button><button type="button" className={profileFilter === "feminino" ? "active" : ""} onClick={() => { setProfileFilter("feminino"); setEquipment(""); setMuscle(""); setQuery(""); }}>FEMININO</button><button type="button" className={profileFilter === "geral" ? "active" : ""} onClick={() => { setProfileFilter("geral"); setEquipment(""); setMuscle(""); setQuery(""); }}>GERAL / NEUTRO</button></div></div><div><small>2 · EQUIPAMENTO</small><div className="gif-folder-list">{equipmentFolders.map((folder) => <button type="button" className={equipment === folder ? "active" : ""} key={folder} onClick={() => { setEquipment(folder); setMuscle(""); setQuery(""); }}>{folder.replace("EXERCÍCIOS ", "")}</button>)}</div></div><div><small>3 · GRUPO MUSCULAR</small><div className="gif-folder-list">{muscleFolders.map((folder) => <button type="button" className={muscle === folder ? "active" : ""} key={folder} onClick={() => { setMuscle(folder); setQuery(""); }}>{folder}</button>)}</div></div></div><input value={query} onChange={(event) => setQuery(event.target.value)} type="search" aria-label="Buscar GIF por nome, equipamento ou músculo" placeholder="Buscar GIF, equipamento ou músculo…" />{!equipment && <p className="panel-helper">Escolha uma pasta de equipamento para refinar os movimentos.</p>}<div className="gif-catalog-grid">{filtered.slice(0, limit).map((item) => { const rows = linked(item); const inUse = rows.length > 0; return <div key={item.file + item.id}><button type="button" className={inUse ? "is-in-use" : ""} key={`${item.file}-${item.id}`} disabled={selectingId === item.id} onClick={async () => { const others = rows.filter(row => row.id !== editingId); if (others.length && !window.confirm("GIF já vinculado a " + others.map(row => row.name).join(", ") + ". Usar também neste exercício?")) return; setSelectingId(item.id); await onSelect(item); setSelectingId(null); }}><CatalogGifPreview item={item} /><span><strong>{item.name.replace(/[-_]+/g, " ")}</strong><small>{gifAudienceLabel(item.audience)} · {item.equipment} · {item.muscle}</small><em className={inUse ? "gif-use-badge used" : "gif-use-badge"}>{inUse ? "Já vinculado" : "Disponível"}</em></span></button>{inUse && <details><summary>Ver vínculos ({rows.length})</summary>{rows.map(row => <p key={row.id}>{row.name}</p>)}</details>}</div>; })}</div>{filtered.length > limit && <button type="button" className="detail-secondary" onClick={() => setLimit(limit + 48)}>Mostrar mais GIFs</button>}{!filtered.length && equipment && <p className="panel-helper">Não há GIF nessa combinação de pastas.</p>}</>}</div></div>;
 }
 
-function PublishedWorkouts({ workouts, onEditWorkout, onRemoveWorkout, onPreviewWorkout, targetStudentId }: {
+function PublishedWorkouts({ workouts, onEditWorkout, onRemoveWorkout, onPreviewWorkout, onReorderWorkouts, targetStudentId }: {
   workouts: WorkoutRecord[]; targetStudentId: string;
   onEditWorkout: (item: WorkoutRecord) => void; onRemoveWorkout: (item: WorkoutRecord) => void; onPreviewWorkout: (item: WorkoutRecord) => void;
+  onReorderWorkouts: (orderedIds: string[]) => void | Promise<void>;
 }) {
   const [search, setSearch] = useState("");
-  const visibleWorkouts = workouts.filter((workout) => workout.status !== "draft" && (!targetStudentId || workout.studentRecordId === targetStudentId || workout.studentId === targetStudentId || workout.studentUserId === targetStudentId));
+  const [selectedStudentId, setSelectedStudentId] = useState(targetStudentId);
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const touchDragRef = useRef<string | null>(null);
+  const touchTargetRef = useRef<string | null>(null);
+  const visibleWorkouts = workouts.filter((workout) => workout.status !== "draft");
+  const studentChoices = Array.from(new Map(visibleWorkouts.map((workout) => {
+    const id = workout.studentRecordId ?? workout.studentId ?? workout.studentUserId ?? workout.studentName;
+    return [id, { id, name: workout.studentName || "Aluno sem nome" }];
+  })).values()).sort((first, second) => first.name.localeCompare(second.name, "pt-BR"));
+  const scopedWorkouts = visibleWorkouts.filter((workout) => !selectedStudentId || workout.studentRecordId === selectedStudentId || workout.studentId === selectedStudentId || workout.studentUserId === selectedStudentId);
+  const shown = scopedWorkouts.filter((item) => matchesSearch(search, item.name, item.studentName, item.workoutCode, item.recommendedDay)).sort(compareWorkoutsByCode);
+  const canReorder = Boolean(selectedStudentId) && !search.trim() && shown.length > 1;
 
-  const shown = visibleWorkouts.filter((item) => matchesSearch(search, item.name, item.studentName, item.workoutCode, item.recommendedDay))
-    .sort(compareWorkoutsByCode);
+  useEffect(() => {
+    setSelectedStudentId(targetStudentId);
+    setDraggedId(null);
+    setDragOverId(null);
+  }, [targetStudentId]);
+
+  function clearDragState() {
+    touchDragRef.current = null;
+    touchTargetRef.current = null;
+    setDraggedId(null);
+    setDragOverId(null);
+  }
+
+  function reorderFrom(sourceId: string | null, destinationId: string | null) {
+    if (!canReorder || !sourceId || !destinationId || sourceId === destinationId) return;
+    const next = [...shown];
+    const sourceIndex = next.findIndex((item) => item.id === sourceId);
+    const destinationIndex = next.findIndex((item) => item.id === destinationId);
+    if (sourceIndex < 0 || destinationIndex < 0) return;
+    const [moved] = next.splice(sourceIndex, 1);
+    next.splice(destinationIndex, 0, moved);
+    void onReorderWorkouts(next.map((item) => item.id));
+  }
+
+  function finishDrag(destinationId?: string) {
+    const sourceId = touchDragRef.current ?? draggedId;
+    const targetId = destinationId ?? touchTargetRef.current ?? dragOverId;
+    clearDragState();
+    reorderFrom(sourceId, targetId);
+  }
+
+  function handleTouchStart(event: React.TouchEvent<HTMLButtonElement>, workoutId: string) {
+    if (!canReorder) return;
+    event.stopPropagation();
+    touchDragRef.current = workoutId;
+    touchTargetRef.current = workoutId;
+    setDraggedId(workoutId);
+    setDragOverId(workoutId);
+  }
+
+  function handleTouchMove(event: React.TouchEvent<HTMLButtonElement>) {
+    if (!touchDragRef.current) return;
+    event.preventDefault();
+    const point = event.touches[0];
+    const target = point ? document.elementFromPoint(point.clientX, point.clientY)?.closest<HTMLElement>("[data-workout-id]") : null;
+    const workoutId = target?.dataset.workoutId;
+    if (workoutId && shown.some((item) => item.id === workoutId)) {
+      touchTargetRef.current = workoutId;
+      setDragOverId(workoutId);
+    }
+  }
 
   const actionMenu = (label: string, onPrint: () => void, onEdit: () => void, onRemove: () => void) => <details className="published-actions-menu"><summary aria-label={label} title="Mais ações"><MoreHorizontal size={17} /></summary><div className="published-actions-popover"><button type="button" onClick={onPrint}><Printer size={13} /> Imprimir</button><button type="button" onClick={onEdit}>Editar</button><button type="button" className="danger" onClick={onRemove}>Excluir</button></div></details>;
 
@@ -3650,11 +3737,14 @@ function PublishedWorkouts({ workouts, onEditWorkout, onRemoveWorkout, onPreview
     const level = workout.level ?? "Fundação";
     const audience = workout.audience ?? "Personalizado";
     const duration = estimatedWorkoutDurationLabel(workout.exerciseDetails ?? [], workout.exerciseIds.length);
-    return <div className="published-template-row" key={workout.id}><div className="published-template-copy"><strong>Treino {code}</strong><small className="published-template-name">{displayWorkoutCardName(workout.name)}</small><div className="published-template-meta"><span className={`template-chip template-chip-level level-${machineCode(level)}`}><Trophy size={12} /> {level}</span><span className="template-chip template-chip-day"><Dumbbell size={12} /> Treino {code}</span><span className="template-chip template-chip-audience personalized"><Users size={12} /> {audience}</span><span className="template-chip template-chip-count"><ClipboardList size={12} /> {workout.exerciseIds.length} exercícios</span><span className="template-chip template-chip-duration"><Clock3 size={12} /> {duration}</span></div><small className="published-template-student"><Users size={12} /> Publicado para {workout.studentName || "aluno não informado"}</small></div><div className="published-item-actions has-status"><em>Publicado</em><button type="button" onClick={() => onPreviewWorkout(workout)}><Eye size={13} /> Visualizar</button>{actionMenu(`Ações do Treino ${code}`, () => printWorkoutSheet(workout), () => onEditWorkout(workout), () => onRemoveWorkout(workout))}</div></div>;
+    return <div className={`published-template-row${dragOverId === workout.id ? " is-drag-over" : ""}${draggedId === workout.id ? " is-dragging" : ""}`} data-workout-id={workout.id} key={workout.id} draggable={canReorder} onDragStart={(event) => { if (!canReorder) { event.preventDefault(); return; } event.dataTransfer.effectAllowed = "move"; setDraggedId(workout.id); setDragOverId(workout.id); }} onDragOver={(event) => { if (!canReorder) return; event.preventDefault(); setDragOverId(workout.id); }} onDrop={(event) => { event.preventDefault(); finishDrag(workout.id); }} onDragEnd={() => finishDrag()}>
+      <div className="published-template-main"><button className="published-drag-handle" type="button" disabled={!canReorder} aria-label={canReorder ? `Arrastar Treino ${code}` : "Selecione um aluno para ordenar"} title={canReorder ? "Arraste para mudar a ordem" : "Selecione um aluno para ordenar"} onTouchStart={(event) => handleTouchStart(event, workout.id)} onTouchMove={handleTouchMove} onTouchEnd={() => finishDrag()}><GripVertical size={16} /><span>Arraste</span></button><div className="published-template-copy"><strong>Treino {code}</strong><small className="published-template-name">{displayWorkoutCardName(workout.name)}</small><div className="published-template-meta"><span className={`template-chip template-chip-level level-${machineCode(level)}`}><Trophy size={12} /> {level}</span><span className="template-chip template-chip-day"><Dumbbell size={12} /> Treino {code}</span><span className="template-chip template-chip-audience personalized"><Users size={12} /> {audience}</span><span className="template-chip template-chip-count"><ClipboardList size={12} /> {workout.exerciseIds.length} exercícios</span><span className="template-chip template-chip-duration"><Clock3 size={12} /> {duration}</span></div><small className="published-template-student"><Users size={12} /> Publicado para {workout.studentName || "aluno não informado"}</small></div></div><div className="published-item-actions has-status"><em>Publicado</em><button type="button" onClick={() => onPreviewWorkout(workout)}><Eye size={13} /> Visualizar</button>{actionMenu(`Ações do Treino ${code}`, () => printWorkoutSheet(workout), () => onEditWorkout(workout), () => onRemoveWorkout(workout))}</div>
+    </div>;
   };
   return <details className="workspace-panel published-workouts training-collapsible-card">
-    <summary className="training-card-summary"><span><small>PUBLICAÇÕES</small><strong>Treinos publicados ({visibleWorkouts.length})</strong><em>Consulte o treino, o código e o aluno que recebeu cada publicação.</em></span><ChevronDown /></summary>
+    <summary className="training-card-summary"><span><small>PUBLICAÇÕES</small><strong>Treinos publicados ({visibleWorkouts.length})</strong><em>Consulte e reorganize a sequência de cada aluno.</em></span><ChevronDown /></summary>
     <div className="training-card-content"><label className="workspace-search"><Search /><input type="search" placeholder="Buscar treino ou aluno" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+      <div className="published-reorder-toolbar"><label><span>Aluno da sequência</span><select aria-label="Aluno para reorganizar" value={selectedStudentId} onChange={(event) => { setSelectedStudentId(event.target.value); setSearch(""); clearDragState(); }}><option value="">Selecione um aluno</option>{studentChoices.map((student) => <option value={student.id} key={student.id}>{student.name}</option>)}</select></label><p>{canReorder ? "Arraste uma ficha para definir a ordem A, B, C…" : selectedStudentId ? (search.trim() ? "Limpe a busca para reorganizar a sequência." : "É preciso ter pelo menos dois treinos publicados para reorganizar.") : "Selecione um aluno para reorganizar a sequência."}</p></div>
       <div className="published-list">{shown.length ? shown.map(renderWorkout) : <p>Nenhum treino publicado encontrado.</p>}</div>
     </div></details>;
 
@@ -4319,7 +4409,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     const draft: WorkoutRecord = {
       id: destinationId ?? crypto.randomUUID(), name: workoutName.trim(), studentId: studentUserId, studentRecordId: student.id,
       studentUserId, studentName: student.name, workoutCode, recommendedDay: "Flexível", level: workoutLevel, audience: "Personalizado",
-      focusLabel, exerciseRevision, exerciseIds: selectedExercises,
+      sequenceOrder: previousWorkout?.sequenceOrder ?? workoutCodeIndex({ workoutCode }), focusLabel, exerciseRevision, exerciseIds: selectedExercises,
       exerciseDetails: exerciseList, status: "published",
     };
     if (action !== "week") return saveWork([draft], entry);
@@ -4356,10 +4446,46 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     catch { onFeedback("Não foi possível excluir o treino."); }
   }
 
+  async function reorderPublishedWorkouts(orderedIds: string[]) {
+    if (saving || orderedIds.length < 2) return;
+    const previousWorkouts = workouts;
+    const sequenceById = new Map(orderedIds.map((id, index) => [id, index]));
+    const nextWorkouts = workouts.map((workout) => {
+      const sequence = sequenceById.get(workout.id);
+      if (sequence === undefined) return workout;
+      return {
+        ...workout,
+        sequenceOrder: sequence,
+        workoutCode: workoutCodeOptions[sequence] ?? String.fromCharCode(65 + sequence),
+      };
+    });
+    setWorkouts(nextWorkouts);
+    setSaving(true);
+    try {
+      if (!db) {
+        writeLocalCollection(access.academyId, "workouts", nextWorkouts);
+      } else {
+        await Promise.all(orderedIds.map((id, index) => updateDoc(doc(db!, "academies", access.academyId, "workouts", id), {
+          sequenceOrder: index,
+          workoutCode: workoutCodeOptions[index] ?? String.fromCharCode(65 + index),
+          updatedBy: access.userId,
+          updatedAt: serverTimestamp(),
+        })));
+      }
+      onFeedback("Ordem dos treinos atualizada para o aluno.");
+    } catch {
+      setWorkouts(previousWorkouts);
+      onFeedback("Não foi possível salvar a nova ordem. A sequência anterior foi mantida.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const links = useMemo(() => exerciseLinks(exercises), [exercises]);
 
   return <div className="workspace-content module-view">
     <section className="workspace-intro training-module-intro">{onBack && <button className="module-back-button" type="button" aria-label="Voltar para a visão geral" title="Voltar" onClick={onBack}><ArrowLeft size={18} /><span>Voltar</span></button>}<div><span>PRESCRIÇÃO · {access.role === "teacher" ? "PROFESSOR" : "GESTÃO"}</span><h2>Treinos</h2><p>Crie treinos A, B, C e atribua exercícios ao aluno.</p></div></section>
+    <TutorialVideoLibrary videos={[{ id: "montagem-treinos", title: "Monte uma sequência A, B, C", description: "Veja como iniciar do zero, selecionar um exercício da biblioteca, ajustar os parâmetros e revisar a composição.", duration: "01:10", src: "/tutorials/montagem-treinos.mp4" }]} />
     <section className="training-layout training-layout-redesigned">
       {trainingSection === "builder" && <details open className="workspace-panel training-form-panel workout-builder-panel training-collapsible-card">
         <summary className="training-card-summary"><span><small>1 · MONTAR TREINO</small><strong>Treinos A, B, C…</strong><em>Monte a sequência e deixe os dias livres.</em></span><ChevronDown /></summary>
@@ -4462,7 +4588,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
           <div className="training-card-content"><header className="training-inline-tools"><p className="panel-helper">Ao salvar, o exercício entra automaticamente no grupo correto da biblioteca.</p></header><div className="starter-library-box"><p>A biblioteca já reúne musculação, peso corporal, alongamento, mobilidade e cardio. Use o formulário para acrescentar novos movimentos.</p><button className="detail-secondary" type="button" onClick={seedStarterExercises}>Carregar biblioteca inicial</button></div><form className="student-detail-form" onSubmit={createExercise}>{<div className="gif-first-box"><button className="detail-save" type="button" onClick={() => setGifCatalogOpen(true)}><Images size={16} /> {editingExerciseId ? "Escolher GIF" : "Começar pelo GIF"}</button><small>{selectedCatalogGif || gifFile ? "GIF escolhido. Confira os campos abaixo." : "Escolha a demonstração e o app preenche nome, músculos e região."}</small></div>}<label>Nome do exercício<input value={exerciseName} onChange={(event) => setExerciseName(event.target.value)} placeholder="Ex.: Agachamento livre" required /></label><label>Grupo muscular / classe<input value={muscleGroup} onChange={(event) => setMuscleGroup(event.target.value)} placeholder="Ex.: Peito" required /></label><label>Máquina ou equipamento<select value={exerciseEquipment} onChange={(event) => setExerciseEquipment(event.target.value)}><option value="">Sem máquina · peso livre/corporal</option>{stockMachines.map((machine) => <option key={machine.id} value={machine.name}>{machine.name}{machine.machineCode ? ` · ${machine.machineCode}` : ""}</option>)}</select><small>As máquinas vêm do Estoque; o código QR permanece vinculado ao equipamento.</small></label><label>Região corporal<select value={bodyRegion} onChange={(event) => setBodyRegion(event.target.value as BodyRegion)}><option>Membros superiores</option><option>Tronco anterior</option><option>Tronco posterior</option><option>Região central</option><option>Membros inferiores</option></select></label><label>Fase do treino<select value={phase} onChange={(event) => setPhase(event.target.value as ExercisePhase)}><option>Preparação</option><option>Treino principal</option><option>Cardio</option><option>Finalização</option></select></label><label>Tipo de exercício<select value={exerciseType} onChange={(event) => setExerciseType(event.target.value as ExerciseType)}><option>Força</option><option>Peso corporal</option><option>Alongamento</option><option>Cardio</option></select></label><ExerciseLevelSelector value={recommendedLevels} onChange={setRecommendedLevels} /><label>Músculos auxiliares<input value={secondaryMuscles} onChange={(event) => setSecondaryMuscles(event.target.value)} placeholder="Ex.: Tríceps, ombros" /></label><label>Região no corpo anatômico<input value={anatomyRegion} onChange={(event) => setAnatomyRegion(event.target.value)} placeholder="Ex.: Peitoral" /></label><label>Como executar<textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} placeholder="Explicação objetiva da execução" /></label><label>Vídeo próprio<input type="url" value={videoUrl} onChange={(event) => setVideoUrl(event.target.value)} placeholder="Link após gravar" /></label><label>Biblioteca do GIF<select value={gifProfile} onChange={(event) => { setGifProfile(event.target.value === "feminino" ? "feminino" : "masculino"); setGifFile(null); setSelectedCatalogGif(null); }}><option value="masculino">Masculino</option><option value="feminino">Feminino</option></select><small>O perfil será ajustado automaticamente quando você escolher um GIF na galeria.</small></label><label>Importar GIF {gifProfile}<input type="file" accept="image/gif" onChange={(event) => { setGifFile(event.target.files?.[0] ?? null); setSelectedCatalogGif(null); }} /></label>{(gifFile || selectedCatalogGif) && <small className="panel-helper">{uploadingGif ? "Enviando GIF…" : selectedCatalogGif ? `GIF global selecionado para ${gifProfile}.` : `Selecionado para ${gifProfile}: ${gifFile?.name}`}</small>}<div className="exercise-form-actions"><button className="detail-save" type="submit" disabled={uploadingGif}>{editingExerciseId ? "Salvar alterações" : "Cadastrar exercício"}</button>{editingExerciseId && <button className="detail-secondary" type="button" onClick={clearExerciseForm}>Cancelar edição</button>}</div></form><details className="training-subcard"><summary className="training-subcard-summary"><span><small>3.1 · BIBLIOTECA</small><strong>Exercícios já cadastrados</strong><em>Escolha um movimento pronto para adicionar ao programa.</em></span><ChevronDown /></summary><ExerciseLibrary exercises={exercises} accessRole={access.role} onEdit={editExercise} onLinkGif={linkExerciseGif} onRemove={(exercise) => void removeExercise(exercise)} onPreview={(exercise) => setExercisePreview({ exercise, detail: exerciseDetails[exercise.id] })} /></details></div>
        </details>}
     </section>
-    {trainingSection === "history" && <div className="training-history-section"><div className="training-section-back"><button type="button" aria-label="Voltar para montagem" title="Voltar para montagem" onClick={() => openTrainingSection("builder")}><ArrowLeft size={18} /></button><span>Treinos publicados</span></div><PublishedWorkouts workouts={workouts} targetStudentId="" onEditWorkout={(row) => {
+    {trainingSection === "history" && <div className="training-history-section"><div className="training-section-back"><button type="button" aria-label="Voltar para montagem" title="Voltar para montagem" onClick={() => openTrainingSection("builder")}><ArrowLeft size={18} /></button><span>Treinos publicados</span></div><PublishedWorkouts workouts={workouts} targetStudentId={studentId} onReorderWorkouts={reorderPublishedWorkouts} onEditWorkout={(row) => {
       if (drafts.length && studentId !== (row.studentRecordId ?? row.studentId)) { onFeedback("Envie ou descarte a semana atual primeiro."); return; }
       if (!selectedExercises.length || window.confirm("Descartar as alterações deste dia?")) beginWorkoutEdit(drafts.find((draft) => draft.id === row.id) ?? row);
     }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} /></div>}
@@ -4505,6 +4631,7 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
   const [planInterval, setPlanInterval] = useState("Mensal");
   const [planWeeklyVisitLimit, setPlanWeeklyVisitLimit] = useState("");
   const [planDailyEntryLimit, setPlanDailyEntryLimit] = useState("1");
+  // Mantido apenas para compatibilidade com planos antigos; a nova interface não exige dias fixos.
   const [planAllowedWeekdays, setPlanAllowedWeekdays] = useState<number[]>([]);
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | ChargeViewStatus>("all");
@@ -4588,7 +4715,8 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
       interval: planInterval,
       weeklyVisitLimit: weeklyLimit,
       dailyEntryLimit: dailyLimit,
-      allowedWeekdays: planAllowedWeekdays,
+      // O limite semanal vale em qualquer dia aberto; não há dias fixos no plano.
+      allowedWeekdays: [],
     };
     if (!db) {
       const nextPlans = editingPlanId
@@ -4596,7 +4724,7 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
         : [...plans, { id: `local-plan-${Date.now()}`, ...planValues, active: true }];
       setPlans(nextPlans);
       writeLocalCollection(access.academyId, "plans", nextPlans);
-      setPlanName(""); setPlanPrice(""); setPlanRegistrationFee(""); setPlanInterval("Mensal"); setPlanWeeklyVisitLimit(""); setPlanDailyEntryLimit("1"); setPlanAllowedWeekdays([]); setEditingPlanId(null);
+      setPlanName(""); setPlanPrice(""); setPlanRegistrationFee(""); setPlanInterval("Mensal"); setPlanWeeklyVisitLimit(""); setPlanDailyEntryLimit("1"); setEditingPlanId(null);
       onFeedback(editingPlanId ? "Plano atualizado no modo local." : "Plano cadastrado no modo local.");
       return;
     }
@@ -4607,7 +4735,7 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
       } else {
         await addDoc(collection(db, "academies", access.academyId, "plans"), { ...planValues, active: true, createdBy: access.userId, createdAt: serverTimestamp() });
       }
-      setPlanName(""); setPlanPrice(""); setPlanRegistrationFee(""); setPlanInterval("Mensal"); setPlanWeeklyVisitLimit(""); setPlanDailyEntryLimit("1"); setPlanAllowedWeekdays([]); setEditingPlanId(null);
+      setPlanName(""); setPlanPrice(""); setPlanRegistrationFee(""); setPlanInterval("Mensal"); setPlanWeeklyVisitLimit(""); setPlanDailyEntryLimit("1"); setEditingPlanId(null);
       onFeedback(editingPlanId ? "Plano atualizado com sucesso." : "Plano cadastrado com sucesso.");
     } catch { onFeedback("Não foi possível cadastrar o plano."); }
     finally { setSaving(false); }
@@ -4621,7 +4749,6 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
     setPlanInterval(plan.interval ?? "Mensal");
     setPlanWeeklyVisitLimit(plan.weeklyVisitLimit == null ? "" : String(plan.weeklyVisitLimit));
     setPlanDailyEntryLimit(plan.dailyEntryLimit == null ? "1" : String(plan.dailyEntryLimit));
-    setPlanAllowedWeekdays(plan.allowedWeekdays ?? []);
   }
 
   function clearPlanForm() {
@@ -4632,7 +4759,6 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
     setPlanInterval("Mensal");
     setPlanWeeklyVisitLimit("");
     setPlanDailyEntryLimit("1");
-    setPlanAllowedWeekdays([]);
   }
 
   const money = moneyBRL;
@@ -4762,10 +4888,10 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
     <div className="workspace-content module-view">
       <section className="workspace-intro"><div><span>RECEITA · GESTÃO</span><h2>Planos e mensalidades</h2><p>Gere cobranças vinculadas aos alunos e acompanhe os recebimentos.</p></div></section>
       <section className="billing-layout">
-        <div className="billing-form-stack"><article className="workspace-panel plan-form-panel"><header><div><span>{editingPlanId ? "EDITAR PLANO" : "NOVO PLANO"}</span><h3>{editingPlanId ? "Atualizar plano" : "Cadastrar plano"}</h3></div></header><form className="student-detail-form" onSubmit={createPlan}><label>Nome do plano<input value={planName} onChange={(event) => setPlanName(capitalizeName(event.target.value))} placeholder="Ex.: Plano mensal" required /></label><label>Mensalidade<input value={planPrice} onChange={(event) => setPlanPrice(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00" required /></label><label>Taxa de inscrição <small>Valor único cobrado uma vez no cadastro do aluno.</small><input value={planRegistrationFee} onChange={(event) => setPlanRegistrationFee(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00 · opcional" /></label><label>Periodicidade<select value={planInterval} onChange={(event) => setPlanInterval(event.target.value)}><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select></label><label>Dias permitidos por semana <small>Opcional. Regra de acesso futuro; não altera a presença em aulas.</small><input type="number" min={1} max={7} step={1} inputMode="numeric" value={planWeeklyVisitLimit} onChange={(event) => setPlanWeeklyVisitLimit(event.target.value)} placeholder="Sem limite" /></label><div className="form-actions"><button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : editingPlanId ? "Salvar plano" : "Cadastrar plano"}</button>{editingPlanId && <button className="secondary-action" type="button" onClick={clearPlanForm}>Cancelar</button>}</div></form></article><article className="workspace-panel plan-form-panel"><header><div><span>NOVA COBRANÇA</span><h3>Gerar cobrança</h3></div></header><form className="student-detail-form" onSubmit={createCharge}><label>Tipo<select value={chargeType} onChange={(event) => setChargeType(event.target.value as ChargeType)}><option value="monthly">Mensalidade</option><option value="registration">Taxa de inscrição</option><option value="service">Serviço avulso</option></select></label><label>Aluno<select value={studentId} onChange={(event) => setStudentId(event.target.value)} required><option value="">Selecione um aluno</option>{students.filter((student) => student.active).map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select></label>{chargeType === "monthly" ? <label>Plano<select value={planId} onChange={(event) => setPlanId(event.target.value)} required><option value="">Selecione um plano</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · R$ {plan.price.toFixed(2).replace(".", ",")}{(plan.registrationFee ?? 0) > 0 ? ` · inscrição única R$ ${plan.registrationFee!.toFixed(2).replace(".", ",")}` : ""}</option>)}</select></label> : <><label>Descrição<input value={chargeDescription} onChange={(event) => setChargeDescription(capitalizeName(event.target.value))} placeholder={chargeType === "registration" ? "Taxa de inscrição" : "Ex.: Avaliação física"} /></label><label>Valor<input value={chargeAmount} onChange={(event) => setChargeAmount(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00" required /></label></>}<label>Vencimento<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} required /></label><button className="detail-save" type="submit" disabled={saving || students.length === 0 || (chargeType === "monthly" && plans.length === 0)}>{saving ? "Gerando..." : "Gerar cobrança"}</button></form></article></div>
+        <div className="billing-form-stack"><article className="workspace-panel plan-form-panel"><header><div><span>{editingPlanId ? "EDITAR PLANO" : "NOVO PLANO"}</span><h3>{editingPlanId ? "Atualizar plano" : "Cadastrar plano"}</h3></div></header><form className="student-detail-form" onSubmit={createPlan}><label>Nome do plano<input value={planName} onChange={(event) => setPlanName(capitalizeName(event.target.value))} placeholder="Ex.: Plano mensal" required /></label><label>Mensalidade<input value={planPrice} onChange={(event) => setPlanPrice(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00" required /></label><label>Taxa de inscrição <small>Valor único cobrado uma vez no cadastro do aluno.</small><input value={planRegistrationFee} onChange={(event) => setPlanRegistrationFee(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00 · opcional" /></label><label>Periodicidade<select value={planInterval} onChange={(event) => setPlanInterval(event.target.value)}><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select></label><label>Entradas por semana <small>3 significa até 3 acessos em cada semana do calendário. O limite máximo é 7; deixe vazio para não limitar.</small><input type="number" min={1} max={7} step={1} inputMode="numeric" value={planWeeklyVisitLimit} onChange={(event) => setPlanWeeklyVisitLimit(event.target.value)} placeholder="Sem limite" /></label><fieldset className="academy-hours-days access-policy-days"><legend>Dias fixos permitidos (opcional)</legend><div>{controlAccessWeekdays.map(([value, label]) => <button type="button" key={value} className={planAllowedWeekdays.includes(value) ? "active" : ""} aria-pressed={planAllowedWeekdays.includes(value)} onClick={() => setPlanAllowedWeekdays((current) => current.includes(value) ? current.filter((day) => day !== value) : [...current, value])}>{label}</button>)}</div><small>Sem dias marcados, o limite semanal vale em qualquer dia aberto.</small></fieldset><div className="form-actions"><button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : editingPlanId ? "Salvar plano" : "Cadastrar plano"}</button>{editingPlanId && <button className="secondary-action" type="button" onClick={clearPlanForm}>Cancelar</button>}</div></form></article><article className="workspace-panel plan-form-panel"><header><div><span>NOVA COBRANÇA</span><h3>Gerar cobrança</h3></div></header><form className="student-detail-form" onSubmit={createCharge}><label>Tipo<select value={chargeType} onChange={(event) => setChargeType(event.target.value as ChargeType)}><option value="monthly">Mensalidade</option><option value="registration">Taxa de inscrição</option><option value="service">Serviço avulso</option></select></label><label>Aluno<select value={studentId} onChange={(event) => setStudentId(event.target.value)} required><option value="">Selecione um aluno</option>{students.filter((student) => student.active).map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select></label>{chargeType === "monthly" ? <label>Plano<select value={planId} onChange={(event) => setPlanId(event.target.value)} required><option value="">Selecione um plano</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · R$ {plan.price.toFixed(2).replace(".", ",")}{(plan.registrationFee ?? 0) > 0 ? ` · inscrição única R$ ${plan.registrationFee!.toFixed(2).replace(".", ",")}` : ""}</option>)}</select></label> : <><label>Descrição<input value={chargeDescription} onChange={(event) => setChargeDescription(capitalizeName(event.target.value))} placeholder={chargeType === "registration" ? "Taxa de inscrição" : "Ex.: Avaliação física"} /></label><label>Valor<input value={chargeAmount} onChange={(event) => setChargeAmount(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00" required /></label></>}<label>Vencimento<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} required /></label><button className="detail-save" type="submit" disabled={saving || students.length === 0 || (chargeType === "monthly" && plans.length === 0)}>{saving ? "Gerando..." : "Gerar cobrança"}</button></form></article></div>
         <article className="workspace-panel billing-overview"><header><div><span>LEITURA DO MÊS</span><h3>Resumo financeiro</h3></div><small>{upcomingCount ? `${upcomingCount} vencendo em até 7 dias` : "Nenhum vencimento próximo"}</small></header><div className="billing-automation-note"><Check size={14} /> Cobranças recorrentes geradas automaticamente todos os dias</div><div className="billing-summary-grid"><div><small>Previsto</small><strong>R$ {totals.total.toFixed(2).replace(".", ",")}</strong></div><div className="received"><small>Recebido</small><strong>R$ {totals.received.toFixed(2).replace(".", ",")}</strong></div><div className="overdue"><small>Vencido</small><strong>R$ {totals.overdue.toFixed(2).replace(".", ",")}</strong></div></div><div className="billing-progress"><span style={{ width: `${totals.total ? Math.min(100, (totals.received / totals.total) * 100) : 0}%` }} /></div><div className="billing-progress-label"><span>{totals.total ? Math.round((totals.received / totals.total) * 100) : 0}% recebido</span><span>Em aberto: R$ {totals.open.toFixed(2).replace(".", ",")}</span></div></article>
       </section>
-      <section className="workspace-panel plans-list-panel billing-plans-panel"><header><div><span>PLANOS CADASTRADOS</span><h3>{visiblePlans.length} de {plans.length} planos</h3></div></header><div className="finance-account-filters"><input type="search" aria-label="Buscar planos" placeholder="Nome, periodicidade ou valor" value={planSearch} onChange={(event) => setPlanSearch(event.target.value)} /><select aria-label="Filtrar situação dos planos" value={planStatus} onChange={(event) => setPlanStatus(event.target.value)}><option>Todos</option><option>Ativos</option><option>Inativos</option></select></div><div className="plans-list">{visiblePlans.length === 0 ? <div className="directory-empty"><WalletCards /><p>Nenhum plano cadastrado ainda.</p></div> : visiblePlans.map((plan) => { const interval = plan.interval ?? "Mensal"; return <div className="plan-row" key={plan.id}><div><strong>{plan.name}</strong><small>{interval} · {plan.active ? "Disponível" : "Desativado"} · {plan.weeklyVisitLimit ? "Até " + plan.weeklyVisitLimit + " dias de acesso/semana" : "Sem limite semanal"}{(plan.registrationFee ?? 0) > 0 ? ` · Inscrição única ${moneyLabel(plan.registrationFee ?? 0)}` : " · Sem taxa de inscrição"}</small></div><b>{moneyLabel(plan.price)} / {interval.toLowerCase()}</b><div className="row-actions"><button type="button" className="plan-edit" onClick={() => editPlan(plan)}>Editar</button><button type="button" className={plan.active ? "plan-disable" : "plan-enable"} onClick={() => void toggleBillingPlan(plan)}>{plan.active ? "Desativar" : "Ativar"}</button></div></div>; })}</div></section>
+      <section className="workspace-panel plans-list-panel billing-plans-panel"><header><div><span>PLANOS CADASTRADOS</span><h3>{visiblePlans.length} de {plans.length} planos</h3></div></header><div className="finance-account-filters"><input type="search" aria-label="Buscar planos" placeholder="Nome, periodicidade ou valor" value={planSearch} onChange={(event) => setPlanSearch(event.target.value)} /><select aria-label="Filtrar situação dos planos" value={planStatus} onChange={(event) => setPlanStatus(event.target.value)}><option>Todos</option><option>Ativos</option><option>Inativos</option></select></div><div className="plans-list">{visiblePlans.length === 0 ? <div className="directory-empty"><WalletCards /><p>Nenhum plano cadastrado ainda.</p></div> : visiblePlans.map((plan) => { const interval = plan.interval ?? "Mensal"; return <div className="plan-row" key={plan.id}><div><strong>{plan.name}</strong><small>{interval} · {plan.active ? "Disponível" : "Desativado"} · {plan.weeklyVisitLimit ? "Até " + plan.weeklyVisitLimit + " entradas/semana" : "Sem limite semanal"}{plan.allowedWeekdays?.length ? ` · ${plan.allowedWeekdays.length} dia(s) fixo(s)` : ""}{(plan.registrationFee ?? 0) > 0 ? ` · Inscrição única ${moneyLabel(plan.registrationFee ?? 0)}` : " · Sem taxa de inscrição"}</small></div><b>{moneyLabel(plan.price)} / {interval.toLowerCase()}</b><div className="row-actions"><button type="button" className="plan-edit" onClick={() => editPlan(plan)}>Editar</button><button type="button" className={plan.active ? "plan-disable" : "plan-enable"} onClick={() => void toggleBillingPlan(plan)}>{plan.active ? "Desativar" : "Ativar"}</button></div></div>; })}</div></section>
       <section className="workspace-panel charges-panel"><header><div><span>ACOMPANHAMENTO</span><h3>{charges.length} {charges.length === 1 ? "lançamento" : "lançamentos"}</h3></div><div className="charge-filters" role="tablist" aria-label="Filtrar lançamentos">{([["all", "Todas"], ["dueSoon", "Próximas"], ["overdue", "Vencidas"], ["paid", "Pagas"]] as const).map(([value, label]) => <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>{label}</button>)}</div></header><div className="workspace-search"><Search /><input type="search" aria-label="Buscar cobranças" placeholder="Aluno, plano, vencimento ou valor" value={chargeSearch} onChange={(event) => setChargeSearch(event.target.value)} /></div><div className="charges-list">{visibleCharges.length === 0 ? <div className="directory-empty"><WalletCards /><p>{charges.length === 0 ? "Nenhum lançamento gerado ainda." : "Nenhum lançamento neste filtro."}</p></div> : visibleCharges.map((charge) => <div className="charge-row" key={charge.id}><div className="charge-main"><strong>{charge.studentName}</strong><small>{charge.planName} · Vencimento {formatDate(charge.dueDate)}{charge.paymentMethod ? ` · ${paymentMethodLabel(charge.paymentMethod)}` : ""}</small></div><b>R$ {charge.amount.toFixed(2).replace(".", ",")}</b><span className={`charge-status ${charge.viewStatus}`}>{chargeStatusLabel(charge.viewStatus)}</span><button className={charge.status === "paid" ? "charge-action" : "charge-action charge-action-receive"} onClick={() => charge.status === "paid" ? toggleCharge(charge) : openPayment(charge)} aria-label={charge.status === "paid" ? `Desfazer baixa de ${charge.studentName}` : `Receber ${charge.studentName}`}>{charge.status === "paid" ? "Desfazer baixa" : "Receber"}</button></div>)}</div></section>
       {paymentCharge && <div className="permissions-backdrop" role="dialog" aria-modal="true" aria-labelledby="payment-title"><section className="payment-modal"><header><div><span>BAIXA MANUAL</span><h2 id="payment-title">{splitMode ? "Parcelar cobrança" : "Registrar pagamento"}</h2><p>{paymentCharge.studentName} · saldo {money(paymentCharge.amount)}{paymentCharge.receivedAmount ? ` · já recebido ${money(paymentCharge.receivedAmount)}` : ""}</p></div><button aria-label="Fechar registro de pagamento" onClick={() => setPaymentCharge(null)}><X /></button></header>
         <div className="payment-mode-switch" role="tablist" aria-label="Tipo de baixa"><button type="button" role="tab" aria-selected={!splitMode} className={!splitMode ? "active" : ""} onClick={() => setSplitMode(false)}>Receber</button><button type="button" role="tab" aria-selected={splitMode} className={splitMode ? "active" : ""} onClick={() => setSplitMode(true)}>Parcelar</button></div>
@@ -4822,7 +4948,7 @@ function ControlAccessPolicySettings({ onFeedback }: { onFeedback: (message: str
     if (!Number.isInteger(daily) || daily < 1 || daily > 10) { onFeedback("O limite diário deve ser um número inteiro entre 1 e 10."); return; }
     if (weekly !== null && (!Number.isInteger(weekly) || weekly < 1 || weekly > 7)) { onFeedback("O limite semanal deve ser um número inteiro entre 1 e 7."); return; }
     setSaving(true);
-    const values = { dailyEntryLimit: daily, weeklyVisitLimit: weekly, allowedWeekdays: [...new Set(allowedWeekdays)].sort((a, b) => a - b) };
+    const values = { dailyEntryLimit: daily, weeklyVisitLimit: weekly, allowedWeekdays: [] as number[] };
     try {
       if (!db) {
         const nextPlans = plans.map((plan) => plan.id === selectedPlan.id ? { ...plan, ...values } : plan);
@@ -4835,7 +4961,7 @@ function ControlAccessPolicySettings({ onFeedback }: { onFeedback: (message: str
     finally { setSaving(false); }
   }
 
-  return <section className="workspace-panel access-policy-panel"><header><div><span>CONTROLE DE ACESSO</span><h3>Regras da catraca por plano</h3><p>A decisão é feita no Orquestra Fit; a catraca apenas executa a liberação.</p></div></header><div className="access-policy-form"><label>Plano<select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}><option value="">Selecione um plano</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.price.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</option>)}</select></label><label>Entradas por dia<small>Saída não consome este limite.</small><input type="number" min={1} max={10} value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value)} /></label><label>Entradas por semana<small>Deixe vazio para não limitar.</small><input type="number" min={1} max={7} value={weeklyLimit} onChange={(event) => setWeeklyLimit(event.target.value)} placeholder="Sem limite" /></label></div><fieldset className="academy-hours-days access-policy-days"><legend>Dias permitidos para entrada</legend><div>{controlAccessWeekdays.map(([value, label]) => <button type="button" key={value} className={allowedWeekdays.includes(value) ? "active" : ""} aria-pressed={allowedWeekdays.includes(value)} onClick={() => setAllowedWeekdays((current) => current.includes(value) ? current.filter((day) => day !== value) : [...current, value])}>{label}</button>)}</div><small>Nenhum dia marcado = qualquer dia em que a academia esteja aberta.</small></fieldset><button type="button" className="detail-save" onClick={() => void savePolicy()} disabled={saving || !selectedPlan}>{saving ? "Salvando..." : "Salvar regra de acesso"}</button></section>;
+  return <section className="workspace-panel access-policy-panel"><header><div><span>CONTROLE DE ACESSO</span><h3>Regras da catraca por plano</h3><p>A decisão é feita no Orquestra Fit; a catraca apenas executa a liberação.</p></div></header><div className="access-policy-form"><label>Plano<select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}><option value="">Selecione um plano</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.price.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</option>)}</select></label><label>Entradas por dia<small>Saída não consome este limite.</small><input type="number" min={1} max={10} value={dailyLimit} onChange={(event) => setDailyLimit(event.target.value)} /></label><label>Entradas por semana<small>3 = até 12 entradas em quatro semanas. Deixe vazio para não limitar.</small><input type="number" min={1} max={7} value={weeklyLimit} onChange={(event) => setWeeklyLimit(event.target.value)} placeholder="Sem limite" /></label></div><fieldset className="academy-hours-days access-policy-days"><legend>Dias permitidos para entrada</legend><div>{controlAccessWeekdays.map(([value, label]) => <button type="button" key={value} className={allowedWeekdays.includes(value) ? "active" : ""} aria-pressed={allowedWeekdays.includes(value)} onClick={() => setAllowedWeekdays((current) => current.includes(value) ? current.filter((day) => day !== value) : [...current, value])}>{label}</button>)}</div><small>Nenhum dia marcado = qualquer dia em que a academia esteja aberta.</small></fieldset><button type="button" className="detail-save" onClick={() => void savePolicy()} disabled={saving || !selectedPlan}>{saving ? "Salvando..." : "Salvar regra de acesso"}</button></section>;
 }
 
 function PlansModule({ onFeedback }: { onFeedback: (message: string) => void }) {
@@ -5249,6 +5375,13 @@ function enrollmentError(value: EnrollmentForm, monthly: number) {
   if ((installments > 1 && monthly * 100 < installments) || (feeInstallments > 1 && registrationFee * 100 < feeInstallments)) return "Cada parcela precisa ter pelo menos um centavo.";
   return null;
 }
+function PlanDateFields({ start, end, interval, onStartChange, onEndChange }: { start: string; end: string; interval?: string | null; onStartChange: (value: string) => void; onEndChange: (value: string) => void }) {
+  return <div className="plan-date-fields">
+    <label>Início do plano<input type="date" value={start} onChange={(event) => onStartChange(event.target.value)} /></label>
+    <label>Fim do plano / vencimento<input type="date" value={end} min={start || undefined} onChange={(event) => onEndChange(event.target.value)} /></label>
+    <small>O fim é calculado pela periodicidade ({planIntervalMonths(interval)} {planIntervalMonths(interval) === 1 ? "mês" : "meses"}) e pode ser alterado manualmente.</small>
+  </div>;
+}
 function EnrollmentFields({ value, change, monthly, due, charges = [], code }: {
   value: EnrollmentForm; change: (next: EnrollmentForm) => void; monthly: number; due: string; charges?: MonthlyCharge[]; code?: string;
 }) {
@@ -5291,7 +5424,7 @@ function EnrollmentFields({ value, change, monthly, due, charges = [], code }: {
   </fieldset>;
 }
 
-type PendingStudent = { registrationFee?: number; id: string; name: string; email: string | null; phone: string | null; plan: string | null; planId: string | null; discountType: "amount" | "percent" | null; discountValue: number; firstDueDate: string | null; cpf: string | null; birthDate: string | null; address: string | null; controlIdUserId: number | null; faceEnrolled: boolean };
+type PendingStudent = { registrationFee?: number; id: string; name: string; email: string | null; phone: string | null; plan: string | null; planId: string | null; discountType: "amount" | "percent" | null; discountValue: number; firstDueDate: string | null; planStartedAt?: string | null; planEndsAt?: string | null; cpf: string | null; birthDate: string | null; address: string | null; controlIdUserId: number | null; faceEnrolled: boolean };
 
 const pendingFields: Array<[keyof PendingStudent, string]> = [["phone", "Telefone / WhatsApp"], ["email", "E-mail"], ["cpf", "CPF"], ["birthDate", "Data de nascimento"], ["address", "Endereço"], ["plan", "Plano"]];
 
@@ -5304,7 +5437,7 @@ function pendingMissing(item: PendingStudent) {
 
 function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, onCancel }: { items: PendingStudent[]; charges: MonthlyCharge[]; academyId: string; plans: BillingPlan[]; onFeedback: (message: string) => void; onCancel: (item: PendingStudent) => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: "", phone: "", email: "", cpf: "", birthDate: "", address: "", controlIdUserId: "", faceEnrolled: false, planId: "", discountType: "" as "" | "amount" | "percent", discountValue: "", firstDueDate: "" });
+  const [form, setForm] = useState({ name: "", phone: "", email: "", cpf: "", birthDate: "", address: "", controlIdUserId: "", faceEnrolled: false, planId: "", discountType: "" as "" | "amount" | "percent", discountValue: "", planStartedAt: "", planEndsAt: "", planEndsAtManual: false });
   const [billing, setBilling] = useState(enrollmentForm);
   const monthly = applyDiscount(plans.find((p) => p.id === form.planId)?.price ?? 0, form.discountType, form.discountValue.replace(",", "."));
   const [saving, setSaving] = useState(false);
@@ -5315,7 +5448,7 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
     if (openId === item.id) { setOpenId(null); return; }
     setOpenId(item.id);
     const currentPlanId = item.planId ?? "";
-    setForm({ name: item.name, planId: currentPlanId, discountType: item.discountType ?? "", discountValue: item.discountValue ? String(item.discountValue).replace(".", ",") : "", firstDueDate: item.firstDueDate ?? "", phone: item.phone ?? "", email: item.email ?? "", cpf: item.cpf ?? "", birthDate: item.birthDate ?? "", address: item.address ?? "", controlIdUserId: item.controlIdUserId === null ? "" : String(item.controlIdUserId), faceEnrolled: item.faceEnrolled });
+    setForm({ name: item.name, planId: currentPlanId, discountType: item.discountType ?? "", discountValue: item.discountValue ? String(item.discountValue).replace(".", ",") : "", planStartedAt: item.planStartedAt ?? item.firstDueDate ?? todayIso(), planEndsAt: item.planEndsAt ?? item.firstDueDate ?? "", planEndsAtManual: Boolean(item.planEndsAt), phone: item.phone ?? "", email: item.email ?? "", cpf: item.cpf ?? "", birthDate: item.birthDate ?? "", address: item.address ?? "", controlIdUserId: item.controlIdUserId === null ? "" : String(item.controlIdUserId), faceEnrolled: item.faceEnrolled });
     setBilling(enrollmentForm(item.registrationFee ?? charges.find((row) => row.id === "registration-fee-" + item.id)?.amount));
   }
 
@@ -5346,7 +5479,7 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
       const result = await httpsCallable<Record<string, unknown>, { ok: boolean; plan: string; billingChanged: boolean; chargesPreserved: boolean }>(functions, "updatePendingStudent")({
         academyId, codeId: item.id, name: capitalizeName(form.name.trim()), email: form.email.trim() || null, phone: form.phone || null, cpf: form.cpf || null,
         birthDate: form.birthDate || null, address: form.address.trim() || null, planId: form.planId || null,
-        discountType: discount?.type ?? null, discountValue: discount?.value ?? 0, firstDueDate: form.firstDueDate && form.firstDueDate !== item.firstDueDate ? form.firstDueDate : null,
+        discountType: discount?.type ?? null, discountValue: discount?.value ?? 0, planStartedAt: form.planStartedAt || null, planEndsAt: form.planEndsAt || null, firstDueDate: form.planEndsAt && form.planEndsAt !== item.firstDueDate ? form.planEndsAt : null,
         ...enrollmentPayload(billing, monthly),
       });
       setOpenId(null);
@@ -5386,7 +5519,7 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
           {missing.length > 0 ? <div className="pending-missing"><strong>Pendente</strong><ul>{missing.map((label) => <li key={label}>{label}</li>)}</ul></div> : <p className="pending-complete">Nada pendente. Falta só o aluno ativar o acesso.</p>}
           <form className="pending-form" onSubmit={(event) => void save(event, item)}>
             <label className="wide">Plano do aluno
-              <select value={form.planId} onChange={(event) => setForm({ ...form, planId: event.target.value })}>
+              <select value={form.planId} onChange={(event) => { const nextPlanId = event.target.value; const nextPlan = plans.find((plan) => plan.id === nextPlanId); setForm({ ...form, planId: nextPlanId, planEndsAt: form.planStartedAt ? addPlanMonthsIso(form.planStartedAt, planIntervalMonths(nextPlan?.interval)) : form.planEndsAt, planEndsAtManual: false }); }}>
                 <option value="" disabled={Boolean(item.planId)}>Sem plano</option>
                 {item.planId && !plans.some((plan) => plan.id === item.planId) && (
                   <option value={item.planId} disabled>{item.plan || "Plano atual"} (indisponível)</option>
@@ -5400,11 +5533,11 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
               <small>A troca vale antes do primeiro acesso. Se a mensalidade já teve pagamento ou parcelamento, o valor lançado e o primeiro vencimento são mantidos. O novo valor vale para as próximas mensalidades.</small>
             </label>
             <label className="wide">Nome completo<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} autoComplete="off" /></label>
-            <label>1º vencimento<input type="date" value={form.firstDueDate} onChange={(event) => setForm({ ...form, firstDueDate: event.target.value })} /></label>
+            <PlanDateFields start={form.planStartedAt} end={form.planEndsAt} interval={plans.find((plan) => plan.id === form.planId)?.interval} onStartChange={(value) => setForm({ ...form, planStartedAt: value, planEndsAt: form.planEndsAtManual ? form.planEndsAt : addPlanMonthsIso(value, planIntervalMonths(plans.find((plan) => plan.id === form.planId)?.interval)) })} onEndChange={(value) => setForm({ ...form, planEndsAt: value, planEndsAtManual: true })} />
             <label>Desconto<select value={form.discountType} onChange={(event) => setForm({ ...form, discountType: event.target.value as "" | "amount" | "percent" })}><option value="">Sem desconto</option><option value="amount">Em reais (R$)</option><option value="percent">Em porcentagem (%)</option></select></label>
             {form.discountType && <label>{form.discountType === "percent" ? "Porcentagem" : "Valor do desconto"}<input inputMode="decimal" value={form.discountValue} onChange={(event) => setForm({ ...form, discountValue: event.target.value.replace(/[^0-9.,]/g, "") })} placeholder={form.discountType === "percent" ? "Ex.: 10" : "Ex.: 20,00"} /></label>}
             {(() => { const plan = plans.find((entry) => entry.id === form.planId); if (!plan) return null; const discount = normalizeDiscount(form.discountType, form.discountValue.replace(",", ".")); return <p className="pending-price wide">Mensalidade: <strong>R$ {applyDiscount(plan.price, discount?.type, discount?.value).toFixed(2).replace(".", ",")}</strong>{discount ? ` (de R$ ${plan.price.toFixed(2).replace(".", ",")})` : ""}. Sem pagamento ou parcelamento, o Financeiro é atualizado ao salvar.</p>; })()}
-            <EnrollmentFields value={billing} change={setBilling} monthly={monthly} due={form.firstDueDate} charges={charges} code={item.id} />
+            <EnrollmentFields value={billing} change={setBilling} monthly={monthly} due={form.planEndsAt} charges={charges} code={item.id} />
             <label>Telefone / WhatsApp<input value={form.phone} onChange={(event) => setForm({ ...form, phone: maskPhone(event.target.value) })} inputMode="tel" placeholder="(00) 00000-0000" /></label>
             <label>E-mail<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="nome@exemplo.com" /></label>
             <label>CPF<input value={form.cpf} onChange={(event) => setForm({ ...form, cpf: maskCpf(event.target.value) })} inputMode="numeric" placeholder="000.000.000-00" /></label>
@@ -5449,7 +5582,9 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   const [editDiscountType, setEditDiscountType] = useState<"" | "amount" | "percent">("");
   const [editDiscountValue, setEditDiscountValue] = useState("");
   const [editBilling, setEditBilling] = useState(enrollmentForm);
+  const [editStart, setEditStart] = useState("");
   const [editDue, setEditDue] = useState("");
+  const [editEndManual, setEditEndManual] = useState(false);
   const editMonthly = applyDiscount(plans.find((p) => p.id === editPlan)?.price ?? 0, editDiscountType, editDiscountValue.replace(",", "."));
   const [editTeacherId, setEditTeacherId] = useState("");
   const [editAnatomyProfile, setEditAnatomyProfile] = useState<"masculino" | "feminino">("masculino");
@@ -5506,7 +5641,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       setClaimedCodes(new Map(snapshot.docs.filter((student) => typeof student.data().activationCodeId === "string").map((student) => [student.data().activationCodeId as string, student.id])));
       setStudents(snapshot.docs.map((student) => {
         const data = student.data() as Partial<RegisteredStudent> & { authUid?: string | null };
-        return { activationCodeId: data.activationCodeId, registrationFee: data.registrationFee, discountType: data.discountType, discountValue: data.discountValue, id: student.id, userId: data.userId ?? data.authUid ?? student.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, plan: data.plan ?? "Sem plano", planId: data.planId ?? null, planPrice: data.planPrice ?? null, weeklyVisitLimit: typeof data.weeklyVisitLimit === "number" && Number.isInteger(data.weeklyVisitLimit) ? data.weeklyVisitLimit : null, dailyEntryLimit: typeof data.dailyEntryLimit === "number" && Number.isInteger(data.dailyEntryLimit) ? data.dailyEntryLimit : 1, allowedWeekdays: Array.isArray(data.allowedWeekdays) ? data.allowedWeekdays.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6) : [], planInterval: data.planInterval ?? null, initialDueDate: data.initialDueDate ?? null, nextBillingDate: data.nextBillingDate ?? null, accessBlocked: data.accessBlocked === true, accessOverrideChargeIds: Array.isArray(data.accessOverrideChargeIds) ? data.accessOverrideChargeIds : [], joinedAt: data.joinedAt ?? null, planStartedAt: data.planStartedAt ?? null, teacherId: data.teacherId ?? null, anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" : "masculino", approvedRank: normalizeStudentRank(data.approvedRank), rankApprovedAt: data.rankApprovedAt, rankApprovedBy: data.rankApprovedBy ?? null, controlIdUserId: typeof data.controlIdUserId === "number" ? data.controlIdUserId : null, controlIdSyncStatus: data.controlIdSyncStatus ?? null, lastAccessAt: data.lastAccessAt, archived: data.archived === true, active: data.active !== false };
+        return { activationCodeId: data.activationCodeId, registrationFee: data.registrationFee, discountType: data.discountType, discountValue: data.discountValue, id: student.id, userId: data.userId ?? data.authUid ?? student.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, plan: data.plan ?? "Sem plano", planId: data.planId ?? null, planPrice: data.planPrice ?? null, weeklyVisitLimit: typeof data.weeklyVisitLimit === "number" && Number.isInteger(data.weeklyVisitLimit) ? data.weeklyVisitLimit : null, dailyEntryLimit: typeof data.dailyEntryLimit === "number" && Number.isInteger(data.dailyEntryLimit) ? data.dailyEntryLimit : 1, allowedWeekdays: Array.isArray(data.allowedWeekdays) ? data.allowedWeekdays.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6) : [], planInterval: data.planInterval ?? null, initialDueDate: data.initialDueDate ?? null, nextBillingDate: data.nextBillingDate ?? null, accessBlocked: data.accessBlocked === true, accessOverrideChargeIds: Array.isArray(data.accessOverrideChargeIds) ? data.accessOverrideChargeIds : [], joinedAt: data.joinedAt ?? null, planStartedAt: data.planStartedAt ?? null, planEndsAt: data.planEndsAt ?? null, teacherId: data.teacherId ?? null, anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" : "masculino", approvedRank: normalizeStudentRank(data.approvedRank), rankApprovedAt: data.rankApprovedAt, rankApprovedBy: data.rankApprovedBy ?? null, controlIdUserId: typeof data.controlIdUserId === "number" ? data.controlIdUserId : null, controlIdSyncStatus: data.controlIdSyncStatus ?? null, lastAccessAt: data.lastAccessAt, archived: data.archived === true, active: data.active !== false };
       }));
     }, (error) => console.error("Não foi possível carregar os alunos.", error));
     const unsubscribeCharges = access.role === "admin" ? onSnapshot(collection(db, "academies", access.academyId, "monthlyCharges"), (snapshot) => {
@@ -5533,8 +5668,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     }, (error) => console.error("Não foi possível carregar os professores.", error));
     const unsubscribePending = onSnapshot(collection(db, "academies", access.academyId, "pendingStudents"), (snapshot) => {
       setPendingStudents(snapshot.docs.map((item) => {
-        const data = item.data() as { name?: string; email?: string | null; phone?: string | null; plan?: string | null; planId?: string | null; discountType?: string | null; discountValue?: number | null; firstDueDate?: string | null; cpf?: string | null; birthDate?: string | null; address?: string | null; controlIdUserId?: number | null; faceEnrolled?: boolean };
-        return { registrationFee: item.data().registrationFee, id: item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, plan: data.plan ?? null, planId: data.planId ?? null, discountType: data.discountType === "amount" || data.discountType === "percent" ? data.discountType : null, discountValue: Number(data.discountValue ?? 0), firstDueDate: data.firstDueDate ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, address: data.address ?? null, controlIdUserId: Number.isInteger(data.controlIdUserId) ? Number(data.controlIdUserId) : null, faceEnrolled: data.faceEnrolled === true };
+        const data = item.data() as { name?: string; email?: string | null; phone?: string | null; plan?: string | null; planId?: string | null; discountType?: string | null; discountValue?: number | null; firstDueDate?: string | null; planStartedAt?: string | null; planEndsAt?: string | null; cpf?: string | null; birthDate?: string | null; address?: string | null; controlIdUserId?: number | null; faceEnrolled?: boolean };
+        return { registrationFee: item.data().registrationFee, id: item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, plan: data.plan ?? null, planId: data.planId ?? null, discountType: data.discountType === "amount" || data.discountType === "percent" ? data.discountType : null, discountValue: Number(data.discountValue ?? 0), firstDueDate: data.firstDueDate ?? null, planStartedAt: data.planStartedAt ?? null, planEndsAt: data.planEndsAt ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, address: data.address ?? null, controlIdUserId: Number.isInteger(data.controlIdUserId) ? Number(data.controlIdUserId) : null, faceEnrolled: data.faceEnrolled === true };
       }));
     }, () => setPendingStudents([]));
     const unsubscribePlans = onSnapshot(collection(db, "academies", access.academyId, "plans"), (snapshot) => {
@@ -5573,6 +5708,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
           allowedWeekdays: invite.allowedWeekdays ?? [],
           planInterval: invite.planInterval ?? null,
           initialDueDate: invite.initialDueDate ?? null,
+          planStartedAt: invite.planStartedAt ?? null,
+          planEndsAt: invite.planEndsAt ?? null,
           anatomyProfile: invite.anatomyProfile === "feminino" ? "feminino" : "masculino",
           activationCodeId: invite.activationCodeId,
           pendingActivation: true,
@@ -5601,7 +5738,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     waitingById.set(invite.id, { id: invite.id, name: invite.name, phone: invite.phone ?? null, email: invite.email ?? null,
       cpf: invite.cpf ?? null, birthDate: invite.birthDate ?? null, address: invite.address ?? null, plan: invite.plan,
       planId: invite.planId ?? null, registrationFee: invite.registrationFee, discountType: invite.discountType ?? null,
-      discountValue: invite.discountValue ?? 0, firstDueDate: invite.initialDueDate ?? null, controlIdUserId: null, faceEnrolled: false });
+      discountValue: invite.discountValue ?? 0, firstDueDate: invite.initialDueDate ?? null, planStartedAt: invite.planStartedAt ?? null, planEndsAt: invite.planEndsAt ?? null, controlIdUserId: null, faceEnrolled: false });
   }
   for (const item of pendingStudents) waitingById.set(item.id, { ...item, registrationFee: item.registrationFee ?? waitingById.get(item.id)?.registrationFee });
 
@@ -5694,7 +5831,9 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     setEditBirthDate(selectedStudent.birthDate ?? "");
     setEditPlan(selectedStudent.planId ?? "");
     setEditBilling(enrollmentForm(selectedStudent.registrationFee));
-    setEditDue(selectedStudent.initialDueDate ?? todayIso());
+    setEditStart(selectedStudent.planStartedAt ?? selectedStudent.joinedAt ?? todayIso());
+    setEditDue(selectedStudent.planEndsAt ?? selectedStudent.initialDueDate ?? todayIso());
+    setEditEndManual(Boolean(selectedStudent.planEndsAt));
     setEditDiscountType(selectedStudent.discountType ?? "");
     setEditDiscountValue(selectedStudent.discountValue ? String(selectedStudent.discountValue).replace(".", ",") : "");
     setEditTeacherId(selectedStudent.teacherId ?? "");
@@ -5764,6 +5903,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       planPrice: selectedBillingPlan?.price ?? null,
       planInterval: selectedBillingPlan?.interval ?? null,
       weeklyVisitLimit: selectedBillingPlan?.weeklyVisitLimit ?? null,
+      allowedWeekdays: selectedBillingPlan?.allowedWeekdays ?? [],
     } : {};
     const nextDiscount = normalizeDiscount(editDiscountType, editDiscountValue.replace(",", "."));
     const billingProblem = enrollmentError(editBilling, editMonthly);
@@ -5771,7 +5911,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
 
     if (editDiscountType && !nextDiscount) { onFeedback("Informe o valor do desconto ou escolha Sem desconto."); return; }
     if (!db) {
-      const nextStudents = students.map((student) => student.id === selectedStudent.id ? { ...student, name: capitalizeName(editName.trim()), email: editEmail.trim() || null, phone: editPhone.trim() || null, cpf: editCpf.trim() || null, birthDate: editBirthDate || null, plan: selectedBillingPlan?.name ?? selectedStudent.plan, ...planChanges, discountType: nextDiscount?.type ?? null, discountValue: nextDiscount?.value ?? 0, teacherId: editTeacherId || null, anatomyProfile: editAnatomyProfile } : student);
+      const nextStudents = students.map((student) => student.id === selectedStudent.id ? { ...student, name: capitalizeName(editName.trim()), email: editEmail.trim() || null, phone: editPhone.trim() || null, cpf: editCpf.trim() || null, birthDate: editBirthDate || null, plan: selectedBillingPlan?.name ?? selectedStudent.plan, planStartedAt: editStart || null, planEndsAt: editDue || null, initialDueDate: editDue || null, nextBillingDate: editDue || null, ...planChanges, discountType: nextDiscount?.type ?? null, discountValue: nextDiscount?.value ?? 0, teacherId: editTeacherId || null, anatomyProfile: editAnatomyProfile } : student);
       setStudents(nextStudents);
       writeLocalCollection(access.academyId, "students", nextStudents);
       void recordAuditEvent({ academyId: access.academyId, userId: access.userId, userName: access.user.displayName, userEmail: access.user.email, role: access.role, action: "student_updated", label: "Cadastro de aluno atualizado", details: selectedStudent.name });
@@ -5790,7 +5930,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       if (!functions) throw new Error("Serviço financeiro indisponível.");
       await httpsCallable(functions, "updatePendingStudent")({
         ...personalData, academyId: access.academyId, studentId: selectedStudent.id, teacherId: editTeacherId || null, anatomyProfile: editAnatomyProfile,
-        planId: selectedBillingPlan?.id ?? selectedStudent.planId ?? null, firstDueDate: editDue || null,
+        planId: selectedBillingPlan?.id ?? selectedStudent.planId ?? null, planStartedAt: editStart || null, planEndsAt: editDue || null, firstDueDate: editDue || null,
         discountType: nextDiscount?.type ?? null, discountValue: nextDiscount?.value ?? 0,
         ...enrollmentPayload(editBilling, editMonthly),
       });
@@ -6053,6 +6193,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
         <div><span>RELACIONAMENTO · GESTÃO</span><h2>Alunos</h2></div>
         {onNewStudent && <button onClick={onNewStudent}><Plus /> Novo aluno</button>}
       </section>
+      <TutorialVideoLibrary videos={[{ id: "cadastro-aluno", title: "Cadastre o aluno com segurança", description: "Preencha os dados de contato, avance para plano e matrícula e confirme somente depois de revisar as informações.", duration: "01:09", src: "/tutorials/cadastro-aluno.mp4" }]} />
       <section className="directory-layout">
         <article className="workspace-panel directory-panel">
           <header><div><span>CADASTROS DA ACADEMIA</span><h3>{filteredStudents.length} de {visibleDirectoryStudents.length} alunos</h3></div>{access.role === "admin" && <div className="directory-controlid-actions compact-actions"><small className="compact-actions-note">{selectedControlIdStudents.length ? `${selectedControlIdStudents.length} selecionado(s)` : "Marque alunos para sincronizar"}</small><button type="button" onClick={() => void syncSelectedStudentsWithControlId()} disabled={syncingControlIdSelection || selectedControlIdStudents.length === 0}>{syncingControlIdSelection ? "Sincronizando..." : "Sincronizar selecionados"}</button><button type="button" onClick={() => void syncAllStudentsWithControlId()} disabled={syncingControlIdSelection || visibleDirectoryStudents.every((student) => student.pendingActivation)}>{syncingControlIdSelection ? "Aguarde..." : "Sincronizar todos"}</button></div>}</header>
@@ -6088,7 +6229,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
              <StudentRankReviewPanel student={selectedStudent} workouts={studentWorkouts} executions={studentExecutions} canPromote={access.role === "admin" || access.role === "teacher"} saving={approvingRank} onPromote={() => void approveNextStudentRank()} />
             <div className="student-profile-sections"><section><span>PROGRAMA ATUAL</span>{studentWorkouts.length > 0 ? studentWorkouts.slice(0, 3).map((workout) => <div className="student-profile-row" key={workout.id}><div><strong>{displayWorkoutName(workout.name)}</strong><small>{workout.exerciseIds.length} exercícios · publicado para o aluno</small></div><em>Ativo</em></div>) : <p className="student-profile-empty">Nenhum treino publicado ainda.</p>}</section><section><span>EVOLUÇÃO FÍSICA</span>{studentAssessments.length > 0 ? <div className="student-profile-metrics"><div><small>Peso atual</small><strong>{studentAssessments[0].weight} kg</strong></div><div><small>Altura</small><strong>{studentAssessments[0].height} cm</strong></div><div><small>Bíceps</small><strong>{studentAssessments[0].biceps ? `${studentAssessments[0].biceps} cm` : "Não informado"}</strong></div><div><small>Gordura</small><strong>{studentAssessments[0].bodyFat ? `${studentAssessments[0].bodyFat}%` : "Não informado"}</strong></div></div> : <p className="student-profile-empty">Nenhuma avaliação física registrada.</p>}</section><section><span>FINANCEIRO</span>{studentCharges.length > 0 ? <div className="student-profile-row"><div><strong>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Há cobrança pendente" : "Pagamentos em dia"}</strong><small>{studentCharges.length} cobrança(s) · próxima: {formatDate(studentCharges[0].dueDate)}</small></div><em>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Acompanhar" : "Regular"}</em></div> : <p className="student-profile-empty">Nenhuma cobrança registrada.</p>}</section></div>
             <div className="student-profile-actions"><button type="button" onClick={() => onNavigate("Treinos", selectedStudent.id)}><Dumbbell size={15} /> Montar treino</button><button type="button" onClick={() => onNavigate("Avaliações", selectedStudent.id)}><Activity size={15} /> Nova avaliação</button>{access.role === "admin" && <><button type="button" className={financialOpen ? "is-open" : ""} onClick={() => setFinancialOpen((current) => !current)}><WalletCards size={15} /> {financialOpen ? "Ocultar financeiro" : "Ver financeiro"}</button><details className="student-more-options"><summary><MoreHorizontal size={15} /> Mais opções</summary><div className="published-actions-popover"><button type="button" onClick={() => void syncStudentWithControlId()} disabled={syncingControlId}><ShieldCheck size={15} /> {syncingControlId ? "Enfileirando…" : "Sincronizar catraca"}</button>{!selectedStudent.controlIdUserId && <button type="button" onClick={() => void linkExistingControlIdStudent()} disabled={syncingControlId}><ShieldCheck size={15} /> Vincular ID existente</button>}</div></details></>}</div>
-            {access.role === "admin" && financialOpen && <section className="student-finance-inline"><header><div><span>CONDIÇÃO FINANCEIRA</span><strong>Resumo de {selectedStudent.name}</strong><small>Visão exclusiva deste cadastro; nenhuma navegação para o financeiro geral.</small></div><WalletCards /></header><div className="student-finance-grid"><div><small>Mês de entrada</small><strong>{formatMonth(entryDate)}</strong></div><div><small>Plano atual</small><strong>{selectedStudent.plan || "Sem plano"}</strong></div><div><small>Inscrição</small><strong>{registrationCharge ? registrationCharge.status === "paid" ? "Paga" : "Pendente" : "Não lançada"}</strong></div><div><small>Próximo vencimento</small><strong>{nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Status</small><strong className={financialStatus === "Pagamentos em dia" ? "finance-ok" : financialStatus === "Há vencimento atrasado" ? "finance-alert" : ""}>{financialStatus}</strong></div><div><small>Total já pago</small><strong className="finance-ok">{moneyBRL(orderedCharges.filter((charge) => charge.status === "paid").reduce((sum, charge) => sum + charge.amount, 0) + studentSales.reduce((sum, sale) => sum + sale.amount, 0))}</strong></div></div>{orderedCharges.length + studentSales.length > 0 ? <><h4 className="student-finance-history-title">Histórico · {orderedCharges.length + studentSales.length} {orderedCharges.length + studentSales.length === 1 ? "lançamento" : "lançamentos"}</h4><div className="student-finance-history">{[...orderedCharges.map((charge) => ({ id: charge.id, date: charge.dueDate, title: charge.planName, kind: charge.chargeType === "registration" ? "Inscrição" : charge.chargeType === "service" ? "Compra / serviço" : "Mensalidade", amount: charge.amount, paid: charge.status === "paid", method: charge.paymentMethod ? paymentMethodLabel(charge.paymentMethod) : null })), ...studentSales.map((sale) => ({ id: `sale-${sale.id}`, date: sale.date, title: sale.description, kind: "Compra no balcão", amount: sale.amount, paid: true, method: sale.paymentMethod ? paymentMethodLabel(sale.paymentMethod as PaymentMethod) : null }))].sort((a, b) => b.date.localeCompare(a.date)).map((entry) => <div key={entry.id}><span><strong>{entry.title}</strong><small>{entry.kind} · {entry.date ? formatDate(entry.date) : "sem data"}{entry.method ? ` · ${entry.method}` : ""}</small></span><b>{moneyBRL(entry.amount)}</b><em className={entry.paid ? "finance-paid" : "finance-pending"}>{entry.paid ? "Paga" : "Pendente"}</em></div>)}</div></> : <p className="student-finance-empty">Nenhuma cobrança foi lançada para este aluno. Gere a inscrição ou a mensalidade no financeiro para acompanhar aqui.</p>}</section>}
+            {access.role === "admin" && financialOpen && <section className="student-finance-inline"><header><div><span>CONDIÇÃO FINANCEIRA</span><strong>Resumo de {selectedStudent.name}</strong><small>Visão exclusiva deste cadastro; nenhuma navegação para o financeiro geral.</small></div><WalletCards /></header><div className="student-finance-grid"><div><small>Mês de entrada</small><strong>{formatMonth(entryDate)}</strong></div><div><small>Plano atual</small><strong>{selectedStudent.plan || "Sem plano"}</strong></div><div><small>Início do plano</small><strong>{selectedStudent.planStartedAt ? formatDate(selectedStudent.planStartedAt) : "Não informado"}</strong></div><div><small>Fim do plano</small><strong>{selectedStudent.planEndsAt ? formatDate(selectedStudent.planEndsAt) : nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Inscrição</small><strong>{registrationCharge ? registrationCharge.status === "paid" ? "Paga" : "Pendente" : "Não lançada"}</strong></div><div><small>Próximo vencimento</small><strong>{nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Status</small><strong className={financialStatus === "Pagamentos em dia" ? "finance-ok" : financialStatus === "Há vencimento atrasado" ? "finance-alert" : ""}>{financialStatus}</strong></div><div><small>Total já pago</small><strong className="finance-ok">{moneyBRL(orderedCharges.filter((charge) => charge.status === "paid").reduce((sum, charge) => sum + charge.amount, 0) + studentSales.reduce((sum, sale) => sum + sale.amount, 0))}</strong></div></div>{orderedCharges.length + studentSales.length > 0 ? <><h4 className="student-finance-history-title">Histórico · {orderedCharges.length + studentSales.length} {orderedCharges.length + studentSales.length === 1 ? "lançamento" : "lançamentos"}</h4><div className="student-finance-history">{[...orderedCharges.map((charge) => ({ id: charge.id, date: charge.dueDate, title: charge.planName, kind: charge.chargeType === "registration" ? "Inscrição" : charge.chargeType === "service" ? "Compra / serviço" : "Mensalidade", amount: charge.amount, paid: charge.status === "paid", method: charge.paymentMethod ? paymentMethodLabel(charge.paymentMethod) : null })), ...studentSales.map((sale) => ({ id: `sale-${sale.id}`, date: sale.date, title: sale.description, kind: "Compra no balcão", amount: sale.amount, paid: true, method: sale.paymentMethod ? paymentMethodLabel(sale.paymentMethod as PaymentMethod) : null }))].sort((a, b) => b.date.localeCompare(a.date)).map((entry) => <div key={entry.id}><span><strong>{entry.title}</strong><small>{entry.kind} · {entry.date ? formatDate(entry.date) : "sem data"}{entry.method ? ` · ${entry.method}` : ""}</small></span><b>{moneyBRL(entry.amount)}</b><em className={entry.paid ? "finance-paid" : "finance-pending"}>{entry.paid ? "Paga" : "Pendente"}</em></div>)}</div></> : <p className="student-finance-empty">Nenhuma cobrança foi lançada para este aluno. Gere a inscrição ou a mensalidade no financeiro para acompanhar aqui.</p>}</section>}
             {canAccessStudentMessages && <StudentMessagesPanel messages={studentMessages} body={messageBody} sending={sendingMessage} onBodyChange={setMessageBody} onSend={sendInternalMessage} />}
             {canAccessStudentMessages && <StudentWhatsAppPanel student={selectedStudent} onFeedback={onFeedback} />}
             {access.role === "admin" && <StudentAnamnesisPanel student={selectedStudent} onFeedback={onFeedback} />}
@@ -6102,12 +6243,12 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
               <label>CPF<input value={editCpf} onChange={(event) => setEditCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label>
               <label>Data de nascimento<input type="date" value={editBirthDate} onChange={(event) => setEditBirthDate(event.target.value)} max={todayIso()} /><small>{calculateAge(editBirthDate) !== null ? `${calculateAge(editBirthDate)} anos` : "Usada para idade e mensagem de aniversário."}</small></label>
               <label>Perfil anatômico<select value={editAnatomyProfile} onChange={(event) => setEditAnatomyProfile(event.target.value === "feminino" ? "feminino" : "masculino")}><option value="masculino">Masculino</option><option value="feminino">Feminino</option></select><small>Usado para mostrar o boneco correspondente no treino.</small></label>
-              {access.role === "admin" ? <label>Plano<select value={editPlan} onChange={(event) => setEditPlan(event.target.value)}><option value="" disabled={!!selectedStudent.planId}>Sem plano</option>{plans.filter((plan) => plan.active || plan.id === selectedStudent.planId).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · R$ {plan.price.toFixed(2).replace(".", ",")}</option>)}</select></label> : <div className="protected-field"><span>Plano atual</span><strong>{selectedStudent.plan}</strong><small>Alteração exclusiva da gestão.</small></div>}
+              {access.role === "admin" ? <label>Plano<select value={editPlan} onChange={(event) => { const nextPlanId = event.target.value; const nextPlan = plans.find((plan) => plan.id === nextPlanId); setEditPlan(nextPlanId); setEditEndManual(false); if (nextPlan) setEditDue(addPlanMonthsIso(editStart, planIntervalMonths(nextPlan.interval))); }}><option value="" disabled={!!selectedStudent.planId}>Sem plano</option>{plans.filter((plan) => plan.active || plan.id === selectedStudent.planId).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · R$ {plan.price.toFixed(2).replace(".", ",")}</option>)}</select></label> : <div className="protected-field"><span>Plano atual</span><strong>{selectedStudent.plan}</strong><small>Alteração exclusiva da gestão.</small></div>}
               {access.role === "admin" && <label>Desconto na mensalidade<select value={editDiscountType} onChange={(event) => setEditDiscountType(event.target.value as "" | "amount" | "percent")}><option value="">Sem desconto</option><option value="amount">Em reais (R$)</option><option value="percent">Em porcentagem (%)</option></select></label>}
               {access.role === "admin" && editDiscountType && <label>{editDiscountType === "percent" ? "Porcentagem" : "Valor do desconto"}<input inputMode="decimal" value={editDiscountValue} onChange={(event) => setEditDiscountValue(event.target.value.replace(/[^0-9.,]/g, ""))} placeholder={editDiscountType === "percent" ? "Ex.: 10" : "Ex.: 20,00"} /><small>Vale para as próximas mensalidades geradas.</small></label>}
-              {access.role === "admin" && db && <>
-                <label>Primeiro vencimento<input type="date" value={editDue} onChange={(event) => setEditDue(event.target.value)} /></label>
-                <EnrollmentFields value={editBilling} change={setEditBilling} monthly={editMonthly} due={editDue} charges={directoryCharges} code={selectedStudent.activationCodeId || selectedStudent.id} />
+              {access.role === "admin" && <>
+                <PlanDateFields start={editStart} end={editDue} interval={plans.find((plan) => plan.id === editPlan)?.interval ?? selectedStudent.planInterval} onStartChange={(value) => { setEditStart(value); if (!editEndManual) setEditDue(addPlanMonthsIso(value, planIntervalMonths(plans.find((plan) => plan.id === editPlan)?.interval ?? selectedStudent.planInterval))); }} onEndChange={(value) => { setEditDue(value); setEditEndManual(true); }} />
+                {db && <EnrollmentFields value={editBilling} change={setEditBilling} monthly={editMonthly} due={editDue} charges={directoryCharges} code={selectedStudent.activationCodeId || selectedStudent.id} />}
               </>}
               {access.role === "admin" && <label>Professor responsável<select value={editTeacherId} onChange={(event) => setEditTeacherId(event.target.value)}><option value="">Sem professor definido</option>{teachers.filter((teacher) => teacher.active !== false).map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.name}</option>)}</select></label>}
               <button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : "Salvar alterações"}</button>
@@ -6830,7 +6971,9 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   const [plan, setPlan] = useState("Sem plano");
   const [planId, setPlanId] = useState("");
   const [availablePlans, setAvailablePlans] = useState<AcademyPlan[]>([]);
+  const [planStartDate, setPlanStartDate] = useState(() => todayIso());
   const [firstDueDate, setFirstDueDate] = useState(() => todayIso());
+  const [planEndManual, setPlanEndManual] = useState(false);
   const [signupBilling, setSignupBilling] = useState(enrollmentForm);
   const [signupDiscountType, setSignupDiscountType] = useState<"" | "amount" | "percent">("");
   const [signupDiscountValue, setSignupDiscountValue] = useState("");
@@ -6857,6 +7000,13 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   }, [access.academyId]);
 
   const selectedPlan = availablePlans.find((item) => item.id === planId);
+  const chooseSignupPlan = (nextPlanId: string, nextPlan?: AcademyPlan) => {
+    setPlanId(nextPlanId);
+    setPlanEndManual(false);
+    setFirstDueDate(nextPlan ? addPlanMonthsIso(planStartDate, planIntervalMonths(nextPlan.interval)) : "");
+    setSignupBilling(enrollmentForm(nextPlan?.registrationFee));
+    if (!nextPlan) { setSignupDiscountType(""); setSignupDiscountValue(""); }
+  };
   const selectedPlanName = selectedPlan?.name || plan;
   const signupDiscount = normalizeDiscount(signupDiscountType, signupDiscountValue.replace(",", "."));
   const discountedPrice = selectedPlan ? applyDiscount(selectedPlan.price, signupDiscount?.type, signupDiscount?.value) : 0;
@@ -6904,7 +7054,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
           role,
           invitedName: capitalizeName(name.trim()),
           invitedEmail: email.trim() || null,
-          ...(role === "student" ? { phone: phone || null, cpf: cpf || null, address: address.trim() || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planInterval: selectedPlan?.interval ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, initialDueDate: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, anatomyProfile, birthDate: birthDate || null } : { phone: phone || null, cpf: cpf || null, birthDate: birthDate || null, cref: cref.trim() || null, specialty: capitalizeName(specialty.trim()) || null }),
+          ...(role === "student" ? { phone: phone || null, cpf: cpf || null, address: address.trim() || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planInterval: selectedPlan?.interval ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, initialDueDate: selectedPlan ? firstDueDate : null, planStartedAt: selectedPlan ? planStartDate : null, planEndsAt: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, anatomyProfile, birthDate: birthDate || null } : { phone: phone || null, cpf: cpf || null, birthDate: birthDate || null, cref: cref.trim() || null, specialty: capitalizeName(specialty.trim()) || null }),
           active: true,
           createdBy: access.userId,
           createdAt: serverTimestamp(),
@@ -6928,6 +7078,8 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             discountType: signupDiscount?.type ?? null,
             discountValue: signupDiscount?.value ?? 0,
             firstDueDate: selectedPlan ? firstDueDate : null,
+            planStartedAt: selectedPlan ? planStartDate : null,
+            planEndsAt: selectedPlan ? firstDueDate : null,
             registrationFee,
             controlIdUserId: null,
             faceEnrolled: false,
@@ -6940,7 +7092,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
         const id = `local-${role}-${Date.now()}`;
         if (role === "student") {
           const students = readLocalCollection<RegisteredStudent>(access.academyId, "students");
-          writeLocalCollection(access.academyId, "students", [...students, { id, name: capitalizeName(name.trim()), email: email.trim() || null, phone: phone || null, cpf: cpf || null, address: address.trim() || null, birthDate: birthDate || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, planInterval: selectedPlan?.interval ?? null, initialDueDate: selectedPlan ? firstDueDate : null, nextBillingDate: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, joinedAt: todayIso(), planStartedAt: todayIso(), teacherId: null, anatomyProfile, active: true, accessBlocked: false }]);
+          writeLocalCollection(access.academyId, "students", [...students, { id, name: capitalizeName(name.trim()), email: email.trim() || null, phone: phone || null, cpf: cpf || null, address: address.trim() || null, birthDate: birthDate || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, planInterval: selectedPlan?.interval ?? null, initialDueDate: selectedPlan ? firstDueDate : null, nextBillingDate: selectedPlan ? firstDueDate : null, planStartedAt: selectedPlan ? planStartDate : null, planEndsAt: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, joinedAt: todayIso(), teacherId: null, anatomyProfile, active: true, accessBlocked: false }]);
           writeLocalCollection(access.academyId, "monthlyCharges", [...readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges"), ...signupCharges(id)]);
 
         } else {
@@ -6976,7 +7128,8 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
     if (current === 0 && phone && !phoneReady) return "Confira o número de WhatsApp com DDD.";
     if (role === "student" && current === 1) {
       if (signupDiscountType && !signupDiscount) return "Confira o desconto.";
-      if (selectedPlan && !firstDueDate) return "Informe o primeiro vencimento.";
+      if (selectedPlan && !firstDueDate) return "Informe o fim do plano / vencimento.";
+      if (selectedPlan && planStartDate && firstDueDate && firstDueDate < planStartDate) return "O fim do plano não pode ser anterior ao início.";
       return enrollmentError(signupBilling, discountedPrice);
     }
     if (role === "student" && current === 2 && !birthDate) return "Informe a data de nascimento.";
@@ -7010,9 +7163,9 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
               <label>WhatsApp<input value={phone} onChange={(event) => setPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /><small>O código de acesso vai por aqui.</small></label>
             </div>}
             {role === "student" && step === 1 && <div className="wizard-panel" key="s1">
-              {availablePlans.length > 0 ? <div className="plan-choices" role="radiogroup" aria-label="Plano"><button type="button" role="radio" aria-checked={!planId} className={!planId ? "selected" : ""} onClick={() => { setPlanId(""); setSignupBilling(enrollmentForm()); setSignupDiscountType(""); setSignupDiscountValue(""); }}>Sem plano</button>{availablePlans.map((item) => <button key={item.id} type="button" role="radio" aria-checked={planId === item.id} className={planId === item.id ? "selected" : ""} onClick={() => { if (item.id !== planId) { setPlanId(item.id); setSignupBilling(enrollmentForm(item.registrationFee)); } }}><strong>{item.name}</strong><span>{money(item.price)} · {item.interval}</span>{(item.registrationFee ?? 0) > 0 && <small>Matrícula opcional {money(item.registrationFee!)}</small>}</button>)}</div>
+              {availablePlans.length > 0 ? <div className="plan-choices" role="radiogroup" aria-label="Plano"><button type="button" role="radio" aria-checked={!planId} className={!planId ? "selected" : ""} onClick={() => chooseSignupPlan("")}>Sem plano</button>{availablePlans.map((item) => <button key={item.id} type="button" role="radio" aria-checked={planId === item.id} className={planId === item.id ? "selected" : ""} onClick={() => chooseSignupPlan(item.id, item)}><strong>{item.name}</strong><span>{money(item.price)} · {item.interval}</span>{item.weeklyVisitLimit ? <small>Até {item.weeklyVisitLimit} entradas por semana{item.allowedWeekdays?.length ? ` · ${item.allowedWeekdays.length} dia(s) fixo(s)` : ""}</small> : <small>Acesso sem limite semanal{item.allowedWeekdays?.length ? ` · ${item.allowedWeekdays.length} dia(s) fixo(s)` : ""}</small>}{(item.registrationFee ?? 0) > 0 && <small>Matrícula opcional {money(item.registrationFee!)}</small>}</button>)}</div>
                 : <label>Plano<select value={plan} onChange={(event) => setPlan(event.target.value)}><option>Sem plano</option><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select><small>Sem planos com valor cadastrados. A cobrança pode ser criada depois.</small></label>}
-              {selectedPlan && <label>Primeiro vencimento<input type="date" value={firstDueDate} onChange={(event) => setFirstDueDate(event.target.value)} min={todayIso()} /></label>}
+              {selectedPlan && <PlanDateFields start={planStartDate} end={firstDueDate} interval={selectedPlan.interval} onStartChange={(value) => { setPlanStartDate(value); if (!planEndManual) setFirstDueDate(addPlanMonthsIso(value, planIntervalMonths(selectedPlan.interval))); }} onEndChange={(value) => { setFirstDueDate(value); setPlanEndManual(true); }} />}
               {selectedPlan && selectedPlan.price > 0 && <div className="signup-discount"><label>Desconto<select value={signupDiscountType} onChange={(event) => setSignupDiscountType(event.target.value as "" | "amount" | "percent")}><option value="">Sem desconto</option><option value="amount">Em reais (R$)</option><option value="percent">Em porcentagem (%)</option></select></label>{signupDiscountType && <label>{signupDiscountType === "percent" ? "Porcentagem" : "Valor"}<input inputMode="decimal" value={signupDiscountValue} onChange={(event) => setSignupDiscountValue(event.target.value.replace(/[^0-9.,]/g, ""))} placeholder={signupDiscountType === "percent" ? "Ex.: 10" : "Ex.: 20,00"} /></label>}{signupDiscount && <small>Mensalidade fica {money(discountedPrice)} (de {money(selectedPlan.price)}).</small>}</div>}
               <EnrollmentFields value={signupBilling} change={setSignupBilling} monthly={discountedPrice} due={firstDueDate} />
             </div>}
@@ -7026,7 +7179,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
               </details>
             </div>}
             {role === "student" && step === 3 && <div className="wizard-panel wizard-review" key="s3">
-              <dl><div><dt>Aluno</dt><dd>{name}</dd></div><div><dt>WhatsApp</dt><dd>{phone || "não informado"}</dd></div><div><dt>Plano</dt><dd>{selectedPlanName}{selectedPlan ? ` · ${money(discountedPrice)}` : ""}{selectedPlan && signupDiscount ? ` (desconto de ${signupDiscount.type === "percent" ? `${signupDiscount.value}%` : money(signupDiscount.value)})` : ""}</dd></div>{selectedPlan && <div><dt>1º vencimento</dt><dd>{formatDate(firstDueDate)}</dd></div>}{signupCharges("preview").map((row) => <div key={row.id}><dt>{row.planName}</dt><dd>{money(row.amount)} · {row.status === "paid" ? "Pago · " + paymentMethodLabel(row.paymentMethod) : "A receber · " + formatDate(row.dueDate)}</dd></div>)}<div><dt>Acesso</dt><dd>{email.trim() || "usuário e senha (sem e-mail)"}</dd></div></dl>
+              <dl><div><dt>Aluno</dt><dd>{name}</dd></div><div><dt>WhatsApp</dt><dd>{phone || "não informado"}</dd></div><div><dt>Plano</dt><dd>{selectedPlanName}{selectedPlan ? ` · ${money(discountedPrice)}` : ""}{selectedPlan && signupDiscount ? ` (desconto de ${signupDiscount.type === "percent" ? `${signupDiscount.value}%` : money(signupDiscount.value)})` : ""}</dd></div>{selectedPlan && <><div><dt>Início do plano</dt><dd>{formatDate(planStartDate)}</dd></div><div><dt>Fim / vencimento</dt><dd>{formatDate(firstDueDate)}</dd></div></>}{signupCharges("preview").map((row) => <div key={row.id}><dt>{row.planName}</dt><dd>{money(row.amount)} · {row.status === "paid" ? "Pago · " + paymentMethodLabel(row.paymentMethod) : "A receber · " + formatDate(row.dueDate)}</dd></div>)}<div><dt>Acesso</dt><dd>{email.trim() || "usuário e senha (sem e-mail)"}</dd></div></dl>
               {phoneReady && <label className="welcome-toggle"><input type="checkbox" checked={sendWelcome} onChange={(event) => setSendWelcome(event.target.checked)} /><span>Mensagem de boas-vindas<small>Agradece em nome da academia e envia o link do app com o código.</small></span></label>}
             </div>}
             {role === "teacher" && step === 1 && <div className="wizard-panel" key="t1">

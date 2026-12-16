@@ -999,6 +999,8 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
         allowedWeekdays: normalizeAllowedWeekdays(data.allowedWeekdays),
         planInterval: typeof data.planInterval === "string" ? data.planInterval : null,
         initialDueDate: typeof data.initialDueDate === "string" ? data.initialDueDate : null,
+        planStartedAt: typeof data.planStartedAt === "string" ? data.planStartedAt : null,
+        planEndsAt: typeof data.planEndsAt === "string" ? data.planEndsAt : null,
         anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" : "masculino",
         active: true,
         pendingActivation: true,
@@ -1099,6 +1101,8 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
   const birthDate = optionalIsoDate(payload.birthDate);
   const requestedPlanId = optionalText(payload.planId, 120);
   const requestedDueDate = optionalIsoDate(payload.firstDueDate);
+  const requestedPlanStartedAt = optionalIsoDate(payload.planStartedAt);
+  const requestedPlanEndsAt = optionalIsoDate(payload.planEndsAt);
   if (payload.discountType != null && payload.discountType !== "amount" && payload.discountType !== "percent") {
     throw new HttpsError("invalid-argument", "Tipo de desconto inválido.");
   }
@@ -1128,13 +1132,18 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
     const planId = requestedPlanId ?? (typeof code.planId === "string" ? code.planId : null);
     if (planId?.includes("/")) throw new HttpsError("invalid-argument", "Plano inválido.");
     const currentDiscount = normalizeDiscount(code.discountType, code.discountValue);
-    let firstDueDate = requestedDueDate ?? (typeof code.initialDueDate === "string" && code.initialDueDate ? code.initialDueDate : todayInSaoPaulo());
+    let firstDueDate = requestedPlanEndsAt ?? requestedDueDate ?? (typeof code.initialDueDate === "string" && code.initialDueDate ? code.initialDueDate : todayInSaoPaulo());
+    const planStartedAt = requestedPlanStartedAt ?? (typeof code.planStartedAt === "string" && code.planStartedAt ? code.planStartedAt : firstDueDate);
+    const planEndsAt = requestedPlanEndsAt ?? (typeof code.planEndsAt === "string" && code.planEndsAt ? code.planEndsAt : firstDueDate);
+    if (planEndsAt < planStartedAt) throw new HttpsError("invalid-argument", "O fim do plano não pode ser anterior ao início.");
     const feeAmount = Number(payload.registrationFee ?? code.registrationFee ?? 0);
     if (!Number.isFinite(feeAmount) || feeAmount < 0 || !Number.isSafeInteger(Math.round(feeAmount * 100))) throw new HttpsError("invalid-argument", "Matrícula inválida.");
     const registrationFee = Math.round(feeAmount * 100) / 100;
     const monthlyChanged = planId !== (code.planId ?? null) ||
       discount?.type !== currentDiscount?.type || discount?.value !== currentDiscount?.value ||
-      (planId !== null && requestedDueDate !== null && requestedDueDate !== code.initialDueDate);
+      (planId !== null && requestedDueDate !== null && requestedDueDate !== code.initialDueDate) ||
+      (planId !== null && requestedPlanStartedAt !== null && requestedPlanStartedAt !== code.planStartedAt) ||
+      (planId !== null && requestedPlanEndsAt !== null && requestedPlanEndsAt !== code.planEndsAt);
     const billingChanged = Boolean(payload.monthlyPayment || payload.feePayment || Number(payload.installments) > 1 || Number(payload.feeInstallments) > 1) ||
       registrationFee !== Number(code.registrationFee ?? 0) || (registrationFee > 0 && !fee) ||
       Boolean(planId && !monthly && Number(code.planPrice ?? 1) > 0) || monthlyChanged;
@@ -1176,7 +1185,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       } catch (error) {
         throw new HttpsError("invalid-argument", error instanceof Error ? error.message : "Confira os pagamentos.");
       }
-      if (activeId && planId && (!code.nextBillingDate || code.nextBillingDate === code.initialDueDate)) updates.nextBillingDate = firstDueDate;
+      if (activeId && planId && (!code.nextBillingDate || code.nextBillingDate === code.initialDueDate || requestedPlanEndsAt !== null)) updates.nextBillingDate = firstDueDate;
       planName = plan.name;
       newPrice = plan.price;
       Object.assign(updates, {
@@ -1189,6 +1198,8 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
         allowedWeekdays: normalizeAllowedWeekdays(planData?.allowedWeekdays),
         registrationFee: plan.registrationFee,
         initialDueDate: planId ? firstDueDate : null,
+        planStartedAt: planId ? planStartedAt : null,
+        planEndsAt: planId ? planEndsAt : null,
         discountType: discount?.type ?? null,
         discountValue: discount?.value ?? 0,
       });
@@ -1201,6 +1212,8 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       discountType: billingChanged ? (discount?.type ?? null) : (currentDiscount?.type ?? null),
       discountValue: billingChanged ? (discount?.value ?? 0) : (currentDiscount?.value ?? 0),
       firstDueDate: billingChanged && planId ? firstDueDate : (code.initialDueDate ?? null),
+      planStartedAt: billingChanged && planId ? planStartedAt : (code.planStartedAt ?? null),
+      planEndsAt: billingChanged && planId ? planEndsAt : (code.planEndsAt ?? null),
       updatedAt: FieldValue.serverTimestamp(),
     };
     if (!activeId) {
@@ -1234,6 +1247,10 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       newDiscount: billingChanged ? discount : currentDiscount,
       previousFirstDueDate: typeof code.initialDueDate === "string" ? code.initialDueDate : null,
       newFirstDueDate: billingChanged ? firstDueDate : (code.initialDueDate ?? null),
+      previousPlanStartedAt: typeof code.planStartedAt === "string" ? code.planStartedAt : null,
+      newPlanStartedAt: billingChanged ? planStartedAt : (code.planStartedAt ?? null),
+      previousPlanEndsAt: typeof code.planEndsAt === "string" ? code.planEndsAt : null,
+      newPlanEndsAt: billingChanged ? planEndsAt : (code.planEndsAt ?? null),
       createdAt: FieldValue.serverTimestamp(),
     });
     return { ok: true, plan: planName, billingChanged, chargesPreserved };
