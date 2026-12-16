@@ -1,11 +1,93 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ChevronRight, Pause, Sparkles, Volume2, X } from "lucide-react";
 import { currentScreen, GUIDE_AUDIO, GUIDE_STORAGE_KEY, SCREEN_GUIDES, type ScreenGuide } from "@/lib/assistant/screen-guides";
 
 type Role = "aluno" | "professor" | "gestao";
 const orquestraAssistantIcon = "/branding/orquestra-assistant-icon.png";
+const ASSISTANT_POSITION_KEY = "orquestra-fit:assistant-position";
+
+type AssistantPosition = { x: number; y: number };
+
+function readAssistantPosition(): AssistantPosition | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(ASSISTANT_POSITION_KEY) ?? "null") as Partial<AssistantPosition> | null;
+    return typeof value?.x === "number" && typeof value.y === "number" ? value as AssistantPosition : null;
+  } catch {
+    return null;
+  }
+}
+
+function clampPosition(x: number, y: number, width: number, height: number): AssistantPosition {
+  return {
+    x: Math.max(8, Math.min(x, Math.max(8, window.innerWidth - width - 8))),
+    y: Math.max(8, Math.min(y, Math.max(8, window.innerHeight - height - 8))),
+  };
+}
+
+function useAssistantDrag() {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ active: boolean; pointerId: number; startX: number; startY: number; startLeft: number; startTop: number; moved: boolean }>({ active: false, pointerId: -1, startX: 0, startY: 0, startLeft: 0, startTop: 0, moved: false });
+  const draggedClickRef = useRef(false);
+  const [position, setPosition] = useState<AssistantPosition | null>(null);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setPosition(readAssistantPosition()));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0 && event.pointerType !== "touch") return;
+    if (event.currentTarget.tagName === "HEADER" && (event.target as HTMLElement).closest("button")) return;
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    dragRef.current = { active: true, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, startLeft: rect.left, startTop: rect.top, moved: false };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }, []);
+
+  const onPointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    if (!drag.active || drag.pointerId !== event.pointerId) return;
+    const deltaX = event.clientX - drag.startX;
+    const deltaY = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(deltaX, deltaY) < 4) return;
+    drag.moved = true;
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setPosition(clampPosition(drag.startLeft + deltaX, drag.startTop + deltaY, rect.width, rect.height));
+  }, []);
+
+  const onPointerUp = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    if (!drag.active || drag.pointerId !== event.pointerId) return;
+    drag.active = false;
+    draggedClickRef.current = drag.moved;
+    if (drag.moved) {
+      const rect = rootRef.current?.getBoundingClientRect();
+      if (rect) {
+        const next = clampPosition(rect.left, rect.top, rect.width, rect.height);
+        setPosition(next);
+        try { localStorage.setItem(ASSISTANT_POSITION_KEY, JSON.stringify(next)); } catch { /* armazenamento opcional */ }
+      }
+    }
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  }, []);
+
+  const preventDraggedClick = useCallback((event: ReactMouseEvent<HTMLElement>) => {
+    if (!draggedClickRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    draggedClickRef.current = false;
+  }, []);
+
+  const handleProps = { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp };
+  const style: CSSProperties | undefined = position ? { left: position.x, top: position.y, right: "auto", bottom: "auto" } : undefined;
+  // Callback ref avoids exposing the mutable ref object during render while
+  // keeping the node available to the pointer handlers above.
+  const assignRootRef = useCallback((node: HTMLDivElement | null) => { rootRef.current = node; }, []);
+  return { rootRef: assignRootRef, handleProps, preventDraggedClick, style };
+}
 
 const guides: Record<Role, { title: string; intro: string; steps: Array<[string, string]> }> = {
   aluno: {
@@ -56,7 +138,10 @@ function pickVoice() {
 }
 
 /** Dica falada da tela atual: abre sozinha na primeira visita e pode ser ouvida de novo pelo botão da assistente. */
-function ScreenTip({ guide, autoPlay, onClose, onMute }: { guide: ScreenGuide; autoPlay: boolean; onClose: () => void; onMute: () => void }) {
+type AssistantDrag = ReturnType<typeof useAssistantDrag>;
+
+function ScreenTip({ guide, autoPlay, onClose, onMute, drag }: { guide: ScreenGuide; autoPlay: boolean; onClose: () => void; onMute: () => void; drag: AssistantDrag }) {
+  const { rootRef, handleProps, style } = drag;
   const [speaking, setSpeaking] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
   const stop = useCallback(() => { audio.current?.pause(); audio.current = null; window.speechSynthesis?.cancel(); setSpeaking(false); }, []);
@@ -80,9 +165,9 @@ function ScreenTip({ guide, autoPlay, onClose, onMute }: { guide: ScreenGuide; a
     const timer = window.setTimeout(play, 350);
     return () => { window.clearTimeout(timer); stop(); };
   }, [autoPlay, play, stop]);
-  return <div className="app-guide is-presenting">
+  return <div ref={rootRef} className="app-guide is-presenting" style={style}>
     <section className="app-guide-panel" role="dialog" aria-label={`Assistente: ${guide.title}`} aria-live="polite">
-      <header><span><img className="orquestra-guide-icon" src={orquestraAssistantIcon} alt="" /><small>ASSISTENTE ORQUESTRA</small></span><button aria-label="Fechar dica" onClick={() => { stop(); onClose(); }}><X /></button></header>
+      <header className="app-guide-drag-handle" {...handleProps}><span><img className="orquestra-guide-icon" src={orquestraAssistantIcon} alt="" /><small>ASSISTENTE ORQUESTRA</small></span><small className="app-guide-drag-hint">Arraste para mover</small><button aria-label="Fechar dica" onPointerDown={(event) => event.stopPropagation()} onClick={() => { stop(); onClose(); }}><X /></button></header>
       <div className="app-guide-copy"><em>Dica desta tela</em><h2>{guide.title}</h2><p>{guide.text}</p></div>
       <footer><button className="guide-mute" onClick={() => { stop(); onMute(); }}>Não mostrar dicas</button><span className="app-guide-actions"><button className="guide-secondary" aria-label={speaking ? "Pausar narração" : "Ouvir narração"} onClick={speaking ? stop : play}>{speaking ? <Pause /> : <Volume2 />}</button><button onClick={() => { stop(); onClose(); }}>Entendi <Sparkles /></button></span></footer>
     </section>
@@ -90,6 +175,8 @@ function ScreenTip({ guide, autoPlay, onClose, onMute }: { guide: ScreenGuide; a
 }
 
 export function AppGuide({ role }: { role: Role }) {
+  const drag = useAssistantDrag();
+  const { rootRef, handleProps, preventDraggedClick, style } = drag;
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const guide = guides[role];
@@ -131,12 +218,12 @@ export function AppGuide({ role }: { role: Role }) {
     setStep(0);
   }
 
-  if (screen?.open) return <ScreenTip key={screen.guide.id} guide={screen.guide} autoPlay={screen.autoPlay} onClose={() => markSeen()} onMute={() => markSeen(true)} />;
-  if (!open) return screen ? <div className="app-guide"><button className="app-guide-trigger" aria-label={`Ouvir a assistente sobre ${screen.guide.title}`} title="Assistente" onClick={() => setScreen({ ...screen, open: true, autoPlay: true })}><img className="orquestra-guide-icon" src={orquestraAssistantIcon} alt="" /></button></div> : null;
+  if (screen?.open) return <ScreenTip key={screen.guide.id} guide={screen.guide} autoPlay={screen.autoPlay} onClose={() => markSeen()} onMute={() => markSeen(true)} drag={drag} />;
+  if (!open) return screen ? <div ref={rootRef} className="app-guide" style={style}><button className="app-guide-trigger" {...handleProps} onClick={(event) => { preventDraggedClick(event); if (!event.defaultPrevented) setScreen({ ...screen, open: true, autoPlay: true }); }} aria-label={`Ouvir a assistente sobre ${screen.guide.title}`} title="Assistente — arraste para mover"><img className="orquestra-guide-icon" src={orquestraAssistantIcon} alt="" /></button></div> : null;
 
-  return <div className="app-guide is-presenting">
+  return <div ref={rootRef} className="app-guide is-presenting" style={style}>
     <section className="app-guide-panel" role="dialog" aria-label={guide.title}>
-      <header><span><img className="orquestra-guide-icon" src={orquestraAssistantIcon} alt="" /><small>ASSISTENTE ORQUESTRA</small></span><button aria-label="Fechar guia" onClick={close}><X /></button></header>
+      <header className="app-guide-drag-handle" {...handleProps}><span><img className="orquestra-guide-icon" src={orquestraAssistantIcon} alt="" /><small>ASSISTENTE ORQUESTRA</small></span><small className="app-guide-drag-hint">Arraste para mover</small><button aria-label="Fechar guia" onPointerDown={(event) => event.stopPropagation()} onClick={close}><X /></button></header>
       <div className="app-guide-copy"><em>{guide.title} · {step + 1} de {guide.steps.length}</em><h2>{guide.steps[step][0]}</h2><p>{guide.steps[step][1]}</p>{step === 0 && <small>{guide.intro}</small>}</div>
       <div className="app-guide-dots">{guide.steps.map((item, index) => <button key={item[0]} aria-label={`Ir para ${item[0]}`} className={step === index ? "active" : ""} onClick={() => setStep(index)} />)}</div>
       <footer>{step > 0 ? <button className="guide-secondary" onClick={() => setStep(step - 1)}>Voltar</button> : <span />}{step < guide.steps.length - 1 ? <button onClick={() => setStep(step + 1)}>Próximo <ChevronRight /></button> : <button onClick={close}>Concluir <Sparkles /></button>}</footer>

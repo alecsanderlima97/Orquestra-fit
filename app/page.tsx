@@ -27,7 +27,6 @@ import { verifiedFemaleGifUrls } from "@/lib/workouts/verified-female-gifs";
 import { assistantFocuses, assistantGoals, assistantSizes, buildWorkoutPlan, describeCatalogGif, type AssistantFocus, type AssistantGoal, type AssistantSize } from "@/lib/workouts/assistant";
 import { AssessmentPhotoComparison, AssessmentPhotoInputs, deleteAssessmentPhotoFiles, uploadAssessmentPhotoFiles, type AssessmentPhotoFiles, type AssessmentPhotoPaths } from "@/components/assessments/assessment-photos";
 import { ControlIdConnectionSettings } from "@/components/settings/controlid-connection-settings";
-import { TutorialVideoLibrary } from "@/components/assistant/tutorial-video-library";
 
 import type { BodyMeasurements } from "@/lib/anatomy-3d/proportions";
 const Anatomy3DViewer = dynamic(() => import("@/components/workouts/anatomy-3d-viewer").then((module) => module.Anatomy3DViewer), { ssr: false });
@@ -4512,7 +4511,6 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
 
   return <div className="workspace-content module-view">
     <section className="workspace-intro training-module-intro">{onBack && <button className="module-back-button" type="button" aria-label="Voltar para a visão geral" title="Voltar" onClick={onBack}><ArrowLeft size={18} /><span>Voltar</span></button>}<div><span>PRESCRIÇÃO · {access.role === "teacher" ? "PROFESSOR" : "GESTÃO"}</span><h2>Treinos</h2><p>Crie treinos A, B, C e atribua exercícios ao aluno.</p></div></section>
-    <TutorialVideoLibrary videos={[{ id: "montagem-treinos", title: "Monte uma sequência A, B, C", description: "Veja como iniciar do zero, selecionar um exercício da biblioteca, ajustar os parâmetros e revisar a composição.", duration: "01:10", src: "/tutorials/montagem-treinos.mp4" }]} />
     <section className="training-layout training-layout-redesigned">
       {trainingSection === "builder" && <details open className="workspace-panel training-form-panel workout-builder-panel training-collapsible-card">
         <summary className="training-card-summary"><span><small>1 · MONTAR TREINO</small><strong>Treinos A, B, C…</strong><em>Monte a sequência e deixe os dias livres.</em></span><ChevronDown /></summary>
@@ -6220,7 +6218,6 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
         <div><span>RELACIONAMENTO · GESTÃO</span><h2>Alunos</h2></div>
         {onNewStudent && <button onClick={onNewStudent}><Plus /> Novo aluno</button>}
       </section>
-      <TutorialVideoLibrary videos={[{ id: "cadastro-aluno", title: "Cadastre o aluno com segurança", description: "Preencha os dados de contato, avance para plano e matrícula e confirme somente depois de revisar as informações.", duration: "01:09", src: "/tutorials/cadastro-aluno.mp4" }]} />
       <section className="directory-layout">
         <article className="workspace-panel directory-panel">
           <header><div><span>CADASTROS DA ACADEMIA</span><h3>{filteredStudents.length} de {visibleDirectoryStudents.length} alunos</h3></div>{access.role === "admin" && <div className="directory-controlid-actions compact-actions"><small className="compact-actions-note">{selectedControlIdStudents.length ? `${selectedControlIdStudents.length} selecionado(s)` : "Marque alunos para sincronizar"}</small><button type="button" onClick={() => void syncSelectedStudentsWithControlId()} disabled={syncingControlIdSelection || selectedControlIdStudents.length === 0}>{syncingControlIdSelection ? "Sincronizando..." : "Sincronizar selecionados"}</button><button type="button" onClick={() => void syncAllStudentsWithControlId()} disabled={syncingControlIdSelection || visibleDirectoryStudents.every((student) => student.pendingActivation)}>{syncingControlIdSelection ? "Aguarde..." : "Sincronizar todos"}</button></div>}</header>
