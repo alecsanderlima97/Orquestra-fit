@@ -102,6 +102,9 @@ service cloud.firestore {
       let invitation = get(/databases/$(database)/documents/accessCodes/$(request.resource.data.activationCodeId)).data;
       return request.resource.data.get('planId', null) == invitation.get('planId', null) &&
         request.resource.data.get('cpf', null) == invitation.get('cpf', null) &&
+        (invitation.get('cpf', null) == null || invitation.cpf == '' ||
+          (invitation.get('cpfClaimId', null) is string &&
+            get(/databases/$(database)/documents/academies/$(invitation.academyId)/studentCpfClaims/$(invitation.cpfClaimId)).data.codeId == request.resource.data.activationCodeId)) &&
         (!invitation.keys().hasAny(['loginMethod']) ||
           (request.resource.data.get('loginMethod', null) == invitation.loginMethod &&
             request.resource.data.get('loginIdentifier', null) == (invitation.loginMethod == 'username' ? invitation.invitedUsername : invitation.invitedEmail) &&
@@ -210,8 +213,9 @@ service cloud.firestore {
       allow read: if isAdmin(academyId) ||
         isTeacher(academyId) ||
         (isStudent(academyId) && studentId == request.auth.uid);
-      allow create: if isAdmin(academyId) ||
-        (isTeacher(academyId) && !hasManagedFinanceFields(request.resource.data)) ||
+      allow create: if ((isAdmin(academyId) ||
+        (isTeacher(academyId) && !hasManagedFinanceFields(request.resource.data))) &&
+          request.resource.data.get('cpf', null) == null) ||
         (studentId == request.auth.uid &&
           request.resource.data.activationCodeId is string &&
           validInvitation(request.resource.data.activationCodeId, academyId, 'student') && invitedStudentData());

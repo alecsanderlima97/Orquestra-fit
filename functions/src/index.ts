@@ -1133,6 +1133,41 @@ export const reserveStudentCpf = onCall({ region }, async (request) => {
   });
 });
 
+/** Aplica a mesma reserva aos convites antigos antes da primeira ativação. */
+export const reserveActivationCpf = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para ativar o acesso.");
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const codeId = readString(payload.codeId, "o código do convite");
+  if (codeId.includes("/")) throw new HttpsError("invalid-argument", "Código inválido.");
+  const codeRef = firestore.doc(`accessCodes/${codeId}`);
+  return firestore.runTransaction(async (transaction) => {
+    const code = (await transaction.get(codeRef)).data();
+    if (!code || code.role !== "student" || code.active !== true || typeof code.academyId !== "string") {
+      throw new HttpsError("failed-precondition", "Convite não encontrado ou já ativado.");
+    }
+    const email = typeof request.auth?.token.email === "string" ? request.auth.token.email.toLowerCase() : "";
+    const provider = request.auth?.token.firebase?.sign_in_provider;
+    if ((code.invitedEmail && String(code.invitedEmail).toLowerCase() !== email) ||
+      (code.invitedUsername && `${code.invitedUsername}@accounts.orquestra-fit.local` !== email) ||
+      (code.loginMethod === "google" && provider !== "google.com") ||
+      ((code.loginMethod === "username" || code.loginMethod === "email_password") && provider !== "password")) {
+      throw new HttpsError("permission-denied", "Este convite pertence a outro acesso.");
+    }
+    const cpf = typeof code.cpf === "string" ? code.cpf.replace(/\D/g, "") : "";
+    if (cpf && cpf.length !== 11) throw new HttpsError("invalid-argument", "O CPF do convite precisa ter 11 dígitos. Peça à academia para corrigir o cadastro.");
+    if (!cpf) return { ok: true };
+    const claimRef = cpfClaimRef(code.academyId, cpf);
+    const claim = await transaction.get(claimRef);
+    if (await hasStudentCpfConflict(transaction, code.academyId, cpf, codeId) ||
+      claim.exists && claim.data()?.codeId !== codeId) {
+      throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro.");
+    }
+    if (!claim.exists) transaction.set(claimRef, { codeId, cpf, createdAt: FieldValue.serverTimestamp() });
+    if (code.cpfClaimId !== claimRef.id) transaction.update(codeRef, { cpfClaimId: claimRef.id });
+    return { ok: true };
+  });
+});
+
 /** Edita o cadastro de um aluno antes ou depois da ativação (dados, plano, desconto e 1º vencimento). */
 export const updatePendingStudent = onCall({ region }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para editar o cadastro.");

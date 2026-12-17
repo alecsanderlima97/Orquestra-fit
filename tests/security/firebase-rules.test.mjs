@@ -145,6 +145,19 @@ test('CPF de aluno exige reserva no servidor e não pode ser trocado diretamente
   await assertFails(updateDoc(doc(store, path('pendingStudents/CPF-NEW')), { cpf: '99999999999' }));
   await assertFails(updateDoc(doc(store, path('students/student')), { cpf: '99999999999' }));
 });
+test('convite antigo com CPF só ativa após reserva feita no servidor', async () => {
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'accessCodes/CPF-LEGACY'), {
+    academyId: 'a', role: 'student', active: true, invitedEmail: 'legacy@example.test',
+    plan: 'Mensal', planId: 'monthly', planPrice: 120, weeklyVisitLimit: 3, cpf: '123.456.789-09',
+  }));
+  await assertFails(activation('CPF-LEGACY', 'legacy', { cpf: '123.456.789-09' }).commit());
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const admin = ctx.firestore();
+    await setDoc(doc(admin, path('studentCpfClaims/legacy-claim')), { codeId: 'CPF-LEGACY', cpf: '12345678909' });
+    await updateDoc(doc(admin, 'accessCodes/CPF-LEGACY'), { cpfClaimId: 'legacy-claim' });
+  });
+  await assertSucceeds(activation('CPF-LEGACY', 'legacy', { cpf: '123.456.789-09' }).commit());
+});
 test('limite semanal aceita vazio ou 1 a 7, nunca negativo ou fracionário', async () => {
   const target = doc(db('manager'), path('plans/monthly'));
   for (const weeklyVisitLimit of [null, 1, 3, 7]) await assertSucceeds(updateDoc(target, { weeklyVisitLimit }));

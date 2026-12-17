@@ -295,6 +295,11 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         setErrorCode("INVITED_EMAIL_MISMATCH");
         return;
       }
+      if (invitation.role === "student" && invitation.cpf) {
+        failureStage = "validar o CPF do aluno";
+        if (!functions) throw new Error("Serviço de validação do CPF indisponível.");
+        await httpsCallable<{ codeId: string }, { ok: boolean }>(functions, "reserveActivationCpf")({ codeId: normalizedCode });
+      }
       const memberRef = doc(firestore, "academies", invitation.academyId, "members", user.uid);
       const userRef = doc(firestore, "users", user.uid);
       failureStage = "carregar o perfil da conta";
@@ -409,6 +414,8 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       const identityFailure = readableCode.includes("permission-denied") && failureStage === "consultar o código";
       setStatus(identityFailure
         ? "O login não corresponde ao convite. Confira o e-mail, a conta Google ou o usuário informado pela academia e tente novamente."
+        : failureStage === "validar o CPF do aluno" && readableCode.includes("already-exists")
+          ? "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro."
         : `Não foi possível concluir a ativação ao ${failureStage}.`);
       setErrorCode(readableCode);
     } finally {
