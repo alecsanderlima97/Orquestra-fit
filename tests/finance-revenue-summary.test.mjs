@@ -52,3 +52,19 @@ test("vendas à vista entram como receita e cobranças em atraso não entram em 
   assert.equal(summary.overdue, 19.99);
   assert.equal(summary.open, 0);
 });
+
+test("lançamento excluído não entra na receita, no vencido nem no total; restauração volta a contar", () => {
+  const charges = [
+    { amount: 85, dueDate: "2026-12-10", status: "pending", voidedAt: "2026-12-16T12:00:00Z" },
+    { amount: 40, dueDate: "2026-12-12", status: "paid", voidedAt: "2026-12-16T12:00:00Z" },
+    { amount: 20, dueDate: "2026-12-15", status: "paid" },
+  ];
+  const summary = calculateRevenueSummary(charges, [], "2026-12-01", "2026-12-31", "2026-12-16");
+  assert.equal(summary.total, 20);
+  assert.equal(summary.received, 20);
+  assert.equal(summary.overdue, 0);
+  assert.equal(summary.open, 0);
+  const restored = calculateRevenueSummary([{ ...charges[0], voidedAt: null }, ...charges.slice(1)], [], "2026-12-01", "2026-12-31", "2026-12-16");
+  assert.equal(restored.total, 105);
+  assert.equal(restored.overdue, 85);
+});

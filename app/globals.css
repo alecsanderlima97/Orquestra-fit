@@ -6352,6 +6352,13 @@ button:not(:disabled):active {
 .charges-list .charge-action { min-width: 108px; text-align: center; justify-content: center; }
 .charges-list .charge-status { min-width: 74px; text-align: center; }
 .charges-list .charge-row > b { min-width: 92px; text-align: right; }
+.charge-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.charges-list .charge-row-actions .charge-action { min-width: 0; }
+.charge-action-delete { border-color: #704543; color: #e0a49e; }
+.charge-action-delete:hover { background: #402423; }
+.charge-status.voided { color: var(--steel-500); }
+.charge-row-voided .charge-main, .charge-row-voided > b { opacity: .65; }
+@media (max-width: 720px) { .charge-row-actions { grid-column: 2; grid-row: 2; } .charges-list .charge-row { column-gap: 8px; } }
 
 /* Avaliação em etapas */
 .assessment-wizard-actions { display: flex; justify-content: flex-end; gap: 8px; }

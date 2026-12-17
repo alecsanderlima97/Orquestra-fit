@@ -9,7 +9,7 @@ import { useAccess } from "@/components/auth/access-context";
 import { db, storage } from "@/lib/firebase/client";
 import { calculateRevenueSummary, saleDateInSaoPaulo } from "@/lib/finance/revenue-summary";
 
-type Charge = { id: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; chargeType?: string; origin?: string; paymentMethod?: string; paymentBreakdown?: Array<{ method: string; amount: number }>; paymentNote?: string };
+type Charge = { id: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; chargeType?: string; origin?: string; paymentMethod?: string; paymentBreakdown?: Array<{ method: string; amount: number }>; paymentNote?: string; voidedAt?: unknown };
 type Sale = { id: string; description: string; studentName?: string; buyerName?: string; amount: number; paymentMethod?: string; date: string };
 type Attachment = { name: string; type: string; size: number; url: string; path?: string };
 type ExpenseKind = "payable" | "supplier" | "fixed";
@@ -56,10 +56,10 @@ export function FinanceModule({ onFeedback, billing }: { onFeedback: (message: s
   useEffect(() => {
     if (!db) {
       const read = <T,>(name: string): T[] => { try { return JSON.parse(localStorage.getItem(localKey(name)) || "[]") as T[]; } catch { return []; } };
-      const sync = () => { setCharges(read<Charge>("monthlyCharges")); setExpenses(read<Expense>("financialExpenses").filter((item) => !item.deletedAt)); setSales(read<Sale>("financialSales")); setCategories(read<{ name: string }>("financialCategories").map((item) => item.name)); };
+      const sync = () => { setCharges(read<Charge>("monthlyCharges").filter((item) => !item.voidedAt)); setExpenses(read<Expense>("financialExpenses").filter((item) => !item.deletedAt)); setSales(read<Sale>("financialSales")); setCategories(read<{ name: string }>("financialCategories").map((item) => item.name)); };
       sync(); window.addEventListener("orquestra-fit:collection-updated", sync); return () => window.removeEventListener("orquestra-fit:collection-updated", sync);
     }
-    const offCharges = onSnapshot(collection(db, "academies", access.academyId, "monthlyCharges"), (snap) => setCharges(snap.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<Charge, "id">), amount: Number(item.data().amount || 0) }))));
+    const offCharges = onSnapshot(collection(db, "academies", access.academyId, "monthlyCharges"), (snap) => setCharges(snap.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<Charge, "id">), amount: Number(item.data().amount || 0) })).filter((item) => !item.voidedAt)));
     const offExpenses = onSnapshot(collection(db, "academies", access.academyId, "financialExpenses"), (snap) => setExpenses(snap.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<Expense, "id">), amount: Number(item.data().amount || 0) })).filter((item) => !item.deletedAt)));
     const offSales = onSnapshot(collection(db, "academies", access.academyId, "financialSales"), (snap) => setSales(snap.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<Sale, "id">), amount: Number(item.data().amount || 0) }))));
     const offCategories = onSnapshot(collection(db, "academies", access.academyId, "financialCategories"), (snap) => setCategories(snap.docs.map((item) => String(item.data().name || "")).filter(Boolean).sort()));

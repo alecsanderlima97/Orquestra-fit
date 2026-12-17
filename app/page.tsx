@@ -7,7 +7,7 @@ import { matchesSearch, normalizeSearch } from "@/lib/search";
 import { CompanyFields, maskCompanyDocument, type CompanyFieldsValue } from "@/components/company-fields";
 import { EmailAuthProvider, reauthenticateWithCredential, signOut, updatePassword, updateProfile } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
-import { addDoc, collection, deleteDoc, doc, documentId, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
+import { addDoc, arrayUnion, collection, deleteDoc, doc, documentId, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
 import { getDownloadURL, ref as storageRef, uploadBytes } from "firebase/storage";
 import {
   Activity, ArrowLeft, ArrowRight, ArrowUp, Banknote, BarChart3, Bell, CalendarDays, Camera, Check, Footprints,
@@ -1231,7 +1231,7 @@ function useStudentNotificationItems(includeStudentData = true) {
         const studentId = localStudentId(access.academyId, access.userId);
         setMessages(includeStudentData ? readLocalCollection<InternalMessage>(access.academyId, "messages").filter((item) => item.studentId === studentId) : []);
         const allCharges = readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges");
-        setCharges(includeStudentData ? allCharges.filter((item) => item.studentId === studentId) : access.role === "admin" ? allCharges : []);
+        setCharges(includeStudentData ? allCharges.filter((item) => activeCharge(item) && item.studentId === studentId) : access.role === "admin" ? allCharges.filter(activeCharge) : []);
       };
       syncLocal();
       window.addEventListener("orquestra-fit:collection-updated", syncLocal);
@@ -1239,7 +1239,7 @@ function useStudentNotificationItems(includeStudentData = true) {
     }
     const unsubscribeMessages = includeStudentData ? onSnapshot(query(collection(db, "academies", access.academyId, "messages"), where("studentId", "==", access.userId)), (snapshot) => setMessages(snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<InternalMessage, "id">) })))) : () => undefined;
     const chargesQuery = includeStudentData ? query(collection(db, "academies", access.academyId, "monthlyCharges"), where("studentId", "==", access.userId)) : collection(db, "academies", access.academyId, "monthlyCharges");
-    const unsubscribeCharges = (!includeStudentData && access.role !== "admin") ? () => undefined : onSnapshot(chargesQuery, (snapshot) => setCharges(snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<MonthlyCharge, "id">), amount: Number(item.data().amount ?? 0), status: item.data().status === "paid" ? "paid" : "pending" }))));
+    const unsubscribeCharges = (!includeStudentData && access.role !== "admin") ? () => undefined : onSnapshot(chargesQuery, (snapshot) => setCharges(snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<MonthlyCharge, "id">), amount: Number(item.data().amount ?? 0), status: (item.data().status === "paid" ? "paid" : "pending") as MonthlyCharge["status"] })).filter(activeCharge)));
     return () => { unsubscribeMessages(); unsubscribeCharges(); };
   }, [access.academyId, access.role, access.userId, includeStudentData]);
   const items: NotificationItem[] = [
@@ -1417,7 +1417,7 @@ function StudentPaymentStatus() {
     if (!db) {
       const syncLocalCharges = () => {
         const studentId = localStudentId(access.academyId, access.userId);
-        setCharges(readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => item.studentId === studentId));
+        setCharges(readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => activeCharge(item) && item.studentId === studentId));
       };
       syncLocalCharges();
       window.addEventListener("orquestra-fit:collection-updated", syncLocalCharges);
@@ -1428,7 +1428,7 @@ function StudentPaymentStatus() {
         const data = charge.data() as Omit<MonthlyCharge, "id">;
         const status: MonthlyCharge["status"] = data.status === "paid" ? "paid" : "pending";
         return { id: charge.id, ...data, amount: Number(data.amount ?? 0), status };
-      }).sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
+      }).filter(activeCharge).sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
     }, (error) => console.error("Não foi possível carregar o status financeiro do aluno.", error));
   }, [access.academyId, access.userId]);
 
@@ -1461,7 +1461,7 @@ function StudentFinancialGate({ children }: { children: React.ReactNode }) {
         const student = readLocalCollection<RegisteredStudent>(access.academyId, "students").find((item) => item.id === access.userId || item.userId === access.userId);
         const member = readLocalCollection<DeveloperMember & { accessBlocked?: boolean }>(access.academyId, "members").find((item) => item.id === access.userId || item.userId === access.userId);
         setState(student?.accessBlocked || member?.accessBlocked ? "blocked" : "active");
-        const pending = readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => (item.studentId === access.userId || item.studentId === student?.id) && (item.chargeType === "monthly" || (!item.chargeType && Boolean(item.planId))) && item.status !== "paid").sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+        const pending = readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => activeCharge(item) && (item.studentId === access.userId || item.studentId === student?.id) && (item.chargeType === "monthly" || (!item.chargeType && Boolean(item.planId))) && item.status !== "paid").sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
         setPendingCharge(pending ?? null);
       };
       syncLocal();
@@ -1487,7 +1487,7 @@ function StudentFinancialGate({ children }: { children: React.ReactNode }) {
       updateState();
     }, () => setState("error"));
     const chargeUnsubscribe = onSnapshot(query(collection(db, "academies", access.academyId, "monthlyCharges"), where("studentId", "==", access.userId)), (snapshot) => {
-      const pending = snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<MonthlyCharge, "id">), amount: Number(item.data().amount ?? 0), status: item.data().status === "paid" ? "paid" as const : "pending" as const })).filter((item) => (item.chargeType === "monthly" || (!item.chargeType && Boolean(item.planId))) && item.status !== "paid").sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+      const pending = snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<MonthlyCharge, "id">), amount: Number(item.data().amount ?? 0), status: item.data().status === "paid" ? "paid" as const : "pending" as const })).filter((item) => activeCharge(item) && (item.chargeType === "monthly" || (!item.chargeType && Boolean(item.planId))) && item.status !== "paid").sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
       setPendingCharge(pending ?? null);
     }, () => undefined);
     return () => { memberUnsubscribe(); studentUnsubscribe(); chargeUnsubscribe(); };
@@ -2677,7 +2677,7 @@ function StudentPlanPanel() {
         const studentId = localStudentId(access.academyId, access.userId);
         const localStudent = readLocalCollection<{ id: string; plan?: string; planStartedAt?: string; planEndsAt?: string }>(access.academyId, "students").find((item) => item.id === studentId);
         setStudent(localStudent ?? null);
-        setCharges(readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => item.studentId === studentId).sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
+        setCharges(readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => activeCharge(item) && item.studentId === studentId).sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
       };
       syncLocalPlan();
       window.addEventListener("orquestra-fit:collection-updated", syncLocalPlan);
@@ -2685,7 +2685,7 @@ function StudentPlanPanel() {
     }
     const unsubscribeStudent = onSnapshot(doc(db, "academies", access.academyId, "students", access.userId), (snapshot) => setStudent(snapshot.exists() ? snapshot.data() as { plan?: string; planStartedAt?: string; planEndsAt?: string } : null));
     const unsubscribeCharges = onSnapshot(query(collection(db, "academies", access.academyId, "monthlyCharges"), where("studentId", "==", access.userId)), (snapshot) => {
-      setCharges(snapshot.docs.map((item) => { const data = item.data() as Omit<MonthlyCharge, "id">; return { id: item.id, ...data, amount: Number(data.amount ?? 0), status: (data.status === "paid" ? "paid" : "pending") as MonthlyCharge["status"] }; }).sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
+      setCharges(snapshot.docs.map((item) => { const data = item.data() as Omit<MonthlyCharge, "id">; return { id: item.id, ...data, amount: Number(data.amount ?? 0), status: (data.status === "paid" ? "paid" : "pending") as MonthlyCharge["status"] }; }).filter(activeCharge).sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
     });
     return () => { unsubscribeStudent(); unsubscribeCharges(); };
   }, [access.academyId, access.userId]);
@@ -2724,7 +2724,8 @@ type BillingPlan = { id: string; name: string; price: number; interval?: string;
 type PaymentMethod = "pix" | "cartao_credito" | "cartao_debito" | "maquininha" | "dinheiro" | "cheque" | "outros" | "transferencia" | "boleto";
 type ChargeType = "monthly" | "registration" | "service";
 type StudentSaleRecord = { id: string; studentId: string; description: string; amount: number; paymentMethod: string | null; date: string };
-type MonthlyCharge = { id: string; studentId: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; paymentMethod?: PaymentMethod; paymentBreakdown?: Array<{ method: PaymentMethod; amount: number }>; paymentNote?: string; chargeType?: ChargeType; planId?: string | null; accessCodeId?: string | null; origin?: string; originalAmount?: number; receivedAmount?: number; basePlanName?: string; installmentGroupId?: string; billingCycleDate?: string; parentChargeId?: string };
+type MonthlyCharge = { id: string; studentId: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; paymentMethod?: PaymentMethod; paymentBreakdown?: Array<{ method: PaymentMethod; amount: number }>; paymentNote?: string; chargeType?: ChargeType; planId?: string | null; accessCodeId?: string | null; origin?: string; originalAmount?: number; receivedAmount?: number; basePlanName?: string; installmentGroupId?: string; billingCycleDate?: string; parentChargeId?: string; voidedAt?: unknown; voidedBy?: string | null; restoredAt?: unknown; restoredBy?: string | null; voidHistory?: Array<{ action: "void" | "restore"; at: string; by: string }> };
+const activeCharge = (charge: { voidedAt?: unknown }) => !charge.voidedAt;
 function moneyBRL(value: number) { return `R$ ${value.toFixed(2).replace(".", ",")}`; }
 function paymentMethodLabel(method?: PaymentMethod) { return method === "cartao_credito" ? "Cartão de crédito" : method === "cartao_debito" ? "Cartão de débito" : method === "maquininha" ? "Cartão (registro antigo)" : method === "pix" ? "Pix" : method === "dinheiro" ? "Dinheiro" : method === "cheque" ? "Cheque" : method === "outros" ? "Outro meio" : method === "transferencia" ? "Transferência" : method === "boleto" ? "Boleto" : method || ""; }
 function chargePaymentLabel(charge: { paymentMethod?: PaymentMethod; paymentBreakdown?: Array<{ method: PaymentMethod; amount: number }> }) {
@@ -4786,7 +4787,7 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
   // Mantido apenas para compatibilidade com planos antigos; a nova interface não exige dias fixos.
   const [planAllowedWeekdays, setPlanAllowedWeekdays] = useState<number[]>([]);
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"all" | ChargeViewStatus>("all");
+  const [filter, setFilter] = useState<"all" | "voided" | ChargeViewStatus>("all");
   const [chargeSearch, setChargeSearch] = useState("");
   const [planSearch, setPlanSearch] = useState("");
   const [planStatus, setPlanStatus] = useState("Todos");
@@ -4794,6 +4795,7 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
   const [paymentCharge, setPaymentCharge] = useState<MonthlyCharge | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("pix");
   const [savingPayment, setSavingPayment] = useState(false);
+  const [changingChargeId, setChangingChargeId] = useState<string | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentRequestId, setPaymentRequestId] = useState("");
   const [splitMode, setSplitMode] = useState(false);
@@ -5009,6 +5011,32 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
     } catch { onFeedback("Não foi possível atualizar a mensalidade."); }
   }
 
+  async function changeChargeVisibility(charge: MonthlyCharge) {
+    if (changingChargeId) return;
+    const restoring = Boolean(charge.voidedAt);
+    const action = restoring ? "restaurar" : "excluir";
+    const warning = charge.status === "paid" && !restoring ? " Este lançamento já foi pago; o valor também sairá da receita recebida." : "";
+    if (!window.confirm(`Deseja ${action} o lançamento de ${charge.studentName}, ${money(charge.amount)}?${warning} ${restoring ? "Ele voltará aos totais financeiros." : "Ele sairá dos totais e poderá ser restaurado em Excluídos."}`)) return;
+    setChangingChargeId(charge.id);
+    try {
+      const event = { action: restoring ? "restore" as const : "void" as const, at: new Date().toISOString(), by: access.userId };
+      if (!db) {
+        const nextCharges = charges.map((item) => item.id === charge.id ? { ...item, voidedAt: restoring ? null : event.at, voidedBy: restoring ? null : access.userId, restoredAt: restoring ? event.at : null, restoredBy: restoring ? access.userId : null, voidHistory: [...(item.voidHistory ?? []), event] } : item);
+        setCharges(nextCharges);
+        writeLocalCollection(access.academyId, "monthlyCharges", nextCharges);
+      } else {
+        await updateDoc(doc(db, "academies", access.academyId, "monthlyCharges", charge.id), restoring
+          ? { voidedAt: null, voidedBy: null, restoredAt: serverTimestamp(), restoredBy: access.userId, voidHistory: arrayUnion(event) }
+          : { voidedAt: serverTimestamp(), voidedBy: access.userId, restoredAt: null, restoredBy: null, voidHistory: arrayUnion(event) });
+      }
+      onFeedback(restoring ? "Lançamento restaurado e incluído novamente nos totais." : "Lançamento excluído dos totais. Você pode restaurá-lo em Excluídos.");
+    } catch (error) {
+      onFeedback(callableError(error, `Não foi possível ${action} o lançamento.`));
+    } finally {
+      setChangingChargeId(null);
+    }
+  }
+
   async function toggleBillingPlan(plan: BillingPlan) {
     if (!db) {
       const nextPlans = plans.map((item) => item.id === plan.id ? { ...item, active: !item.active } : item);
@@ -5025,10 +5053,11 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
     }
   }
 
+  const activeCharges = charges.filter(activeCharge);
   const chargeRows = charges.map((charge) => ({ ...charge, viewStatus: chargeViewStatus(charge) }));
   // Em aberto primeiro (vencidas, a vencer, pendentes); pagas por último. Ordenação estável mantém a ordem original dentro de cada grupo.
   const chargeStatusOrder: Record<ChargeViewStatus, number> = { overdue: 0, dueSoon: 1, pending: 2, paid: 3 };
-  const visibleCharges = chargeRows.filter((charge) => (filter === "all" || charge.viewStatus === filter) && matchesSearch(chargeSearch, charge.studentName, charge.planName, charge.dueDate, charge.amount, chargeStatusLabel(charge.viewStatus))).sort((a, b) => chargeStatusOrder[a.viewStatus] - chargeStatusOrder[b.viewStatus]);
+  const visibleCharges = chargeRows.filter((charge) => (filter === "voided" ? !activeCharge(charge) : activeCharge(charge) && (filter === "all" || charge.viewStatus === filter)) && matchesSearch(chargeSearch, charge.studentName, charge.planName, charge.dueDate, charge.amount, chargeStatusLabel(charge.viewStatus))).sort((a, b) => chargeStatusOrder[a.viewStatus] - chargeStatusOrder[b.viewStatus]);
   const visiblePlans = plans.filter((plan) => matchesSearch(planSearch, plan.name, plan.interval, plan.price, plan.registrationFee, plan.weeklyVisitLimit) && (planStatus === "Todos" || (planStatus === "Ativos" ? plan.active : !plan.active)));
   const moneyLabel = (amount: number) => amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -5039,7 +5068,26 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
         <div className="billing-form-stack"><article className="workspace-panel plan-form-panel"><header><div><span>{editingPlanId ? "EDITAR PLANO" : "NOVO PLANO"}</span><h3>{editingPlanId ? "Atualizar plano" : "Cadastrar plano"}</h3></div></header><form className="student-detail-form" onSubmit={createPlan}><label>Nome do plano<input value={planName} onChange={(event) => setPlanName(capitalizeName(event.target.value))} placeholder="Ex.: Plano mensal" required /></label><label>Mensalidade<input value={planPrice} onChange={(event) => setPlanPrice(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00" required /></label><label>Taxa de inscrição <small>Valor único cobrado uma vez no cadastro do aluno.</small><input value={planRegistrationFee} onChange={(event) => setPlanRegistrationFee(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00 · opcional" /></label><label>Periodicidade<select value={planInterval} onChange={(event) => setPlanInterval(event.target.value)}><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select></label><label>Entradas por semana <small>3 significa até 3 acessos em cada semana do calendário. O limite máximo é 7; deixe vazio para não limitar.</small><input type="number" min={1} max={7} step={1} inputMode="numeric" value={planWeeklyVisitLimit} onChange={(event) => setPlanWeeklyVisitLimit(event.target.value)} placeholder="Sem limite" /></label><fieldset className="academy-hours-days access-policy-days"><legend>Dias fixos permitidos (opcional)</legend><div>{controlAccessWeekdays.map(([value, label]) => <button type="button" key={value} className={planAllowedWeekdays.includes(value) ? "active" : ""} aria-pressed={planAllowedWeekdays.includes(value)} onClick={() => setPlanAllowedWeekdays((current) => current.includes(value) ? current.filter((day) => day !== value) : [...current, value])}>{label}</button>)}</div><small>Sem dias marcados, o limite semanal vale em qualquer dia aberto.</small></fieldset><div className="form-actions"><button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : editingPlanId ? "Salvar plano" : "Cadastrar plano"}</button>{editingPlanId && <button className="secondary-action" type="button" onClick={clearPlanForm}>Cancelar</button>}</div></form></article><article className="workspace-panel plan-form-panel"><header><div><span>NOVA COBRANÇA</span><h3>Gerar cobrança</h3></div></header><form className="student-detail-form" onSubmit={createCharge}><label>Tipo<select value={chargeType} onChange={(event) => setChargeType(event.target.value as ChargeType)}><option value="monthly">Mensalidade</option><option value="registration">Taxa de inscrição</option><option value="service">Serviço avulso</option></select></label><label>Aluno<select value={studentId} onChange={(event) => setStudentId(event.target.value)} required><option value="">Selecione um aluno</option>{students.filter((student) => student.active).map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select></label>{chargeType === "monthly" ? <label>Plano<select value={planId} onChange={(event) => setPlanId(event.target.value)} required><option value="">Selecione um plano</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · R$ {plan.price.toFixed(2).replace(".", ",")}{(plan.registrationFee ?? 0) > 0 ? ` · inscrição única R$ ${plan.registrationFee!.toFixed(2).replace(".", ",")}` : ""}</option>)}</select></label> : <><label>Descrição<input value={chargeDescription} onChange={(event) => setChargeDescription(capitalizeName(event.target.value))} placeholder={chargeType === "registration" ? "Taxa de inscrição" : "Ex.: Avaliação física"} /></label><label>Valor<input value={chargeAmount} onChange={(event) => setChargeAmount(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00" required /></label></>}<label>Vencimento<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} required /></label><button className="detail-save" type="submit" disabled={saving || students.length === 0 || (chargeType === "monthly" && plans.length === 0)}>{saving ? "Gerando..." : "Gerar cobrança"}</button></form></article></div>
       </section>
       <section className="workspace-panel plans-list-panel billing-plans-panel"><header><div><span>PLANOS CADASTRADOS</span><h3>{visiblePlans.length} de {plans.length} planos</h3></div></header><div className="finance-account-filters"><input type="search" aria-label="Buscar planos" placeholder="Nome, periodicidade ou valor" value={planSearch} onChange={(event) => setPlanSearch(event.target.value)} /><select aria-label="Filtrar situação dos planos" value={planStatus} onChange={(event) => setPlanStatus(event.target.value)}><option>Todos</option><option>Ativos</option><option>Inativos</option></select></div><div className="plans-list">{visiblePlans.length === 0 ? <div className="directory-empty"><WalletCards /><p>Nenhum plano cadastrado ainda.</p></div> : visiblePlans.map((plan) => { const interval = plan.interval ?? "Mensal"; return <div className="plan-row" key={plan.id}><div><strong>{plan.name}</strong><small>{interval} · {plan.active ? "Disponível" : "Desativado"} · {plan.weeklyVisitLimit ? "Até " + plan.weeklyVisitLimit + " entradas/semana" : "Sem limite semanal"}{plan.allowedWeekdays?.length ? ` · ${plan.allowedWeekdays.length} dia(s) fixo(s)` : ""}{(plan.registrationFee ?? 0) > 0 ? ` · Inscrição única ${moneyLabel(plan.registrationFee ?? 0)}` : " · Sem taxa de inscrição"}</small></div><b>{moneyLabel(plan.price)} / {interval.toLowerCase()}</b><div className="row-actions"><button type="button" className="plan-edit" onClick={() => editPlan(plan)}>Editar</button><button type="button" className={plan.active ? "plan-disable" : "plan-enable"} onClick={() => void toggleBillingPlan(plan)}>{plan.active ? "Desativar" : "Ativar"}</button></div></div>; })}</div></section>
-      <section className="workspace-panel charges-panel"><header><div><span>ACOMPANHAMENTO</span><h3>{charges.length} {charges.length === 1 ? "lançamento" : "lançamentos"}</h3></div><div className="charge-filters" role="tablist" aria-label="Filtrar lançamentos">{([["all", "Todas"], ["dueSoon", "Próximas"], ["overdue", "Vencidas"], ["paid", "Pagas"]] as const).map(([value, label]) => <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>{label}</button>)}</div></header><div className="workspace-search"><Search /><input type="search" aria-label="Buscar cobranças" placeholder="Aluno, plano, vencimento ou valor" value={chargeSearch} onChange={(event) => setChargeSearch(event.target.value)} /></div><div className="charges-list">{visibleCharges.length === 0 ? <div className="directory-empty"><WalletCards /><p>{charges.length === 0 ? "Nenhum lançamento gerado ainda." : "Nenhum lançamento neste filtro."}</p></div> : visibleCharges.map((charge) => <div className="charge-row" key={charge.id}><div className="charge-main"><strong>{charge.studentName}</strong><small>{charge.planName} · Vencimento {formatDate(charge.dueDate)}{charge.status === "paid" ? ` · ${chargePaymentLabel(charge)}` : ""}</small></div><b>R$ {charge.amount.toFixed(2).replace(".", ",")}</b><span className={`charge-status ${charge.viewStatus}`}>{chargeStatusLabel(charge.viewStatus)}</span><button className={charge.status === "paid" ? "charge-action" : "charge-action charge-action-receive"} onClick={() => charge.status === "paid" ? toggleCharge(charge) : openPayment(charge)} aria-label={charge.status === "paid" ? `Desfazer baixa de ${charge.studentName}` : `Receber ${charge.studentName}`}>{charge.status === "paid" ? "Desfazer baixa" : "Receber"}</button></div>)}</div></section>
+      <section className="workspace-panel charges-panel">
+        <header>
+          <div><span>ACOMPANHAMENTO</span><h3>{activeCharges.length} {activeCharges.length === 1 ? "lançamento" : "lançamentos"}</h3></div>
+          <div className="charge-filters" role="tablist" aria-label="Filtrar lançamentos">
+            {([["all", "Todas"], ["dueSoon", "Próximas"], ["overdue", "Vencidas"], ["paid", "Pagas"], ["voided", "Excluídos"]] as const).map(([value, label]) => <button key={value} type="button" role="tab" aria-selected={filter === value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>{label}</button>)}
+          </div>
+        </header>
+        <div className="workspace-search"><Search /><input type="search" aria-label="Buscar cobranças" placeholder="Aluno, plano, vencimento ou valor" value={chargeSearch} onChange={(event) => setChargeSearch(event.target.value)} /></div>
+        <div className="charges-list">{visibleCharges.length === 0 ? <div className="directory-empty"><WalletCards /><p>{charges.length === 0 ? "Nenhum lançamento gerado ainda." : "Nenhum lançamento neste filtro."}</p></div> : visibleCharges.map((charge) => <div className={`charge-row ${charge.voidedAt ? "charge-row-voided" : ""}`} key={charge.id}>
+          <div className="charge-main"><strong>{charge.studentName}</strong><small>{charge.planName} · Vencimento {formatDate(charge.dueDate)}{charge.status === "paid" ? ` · ${chargePaymentLabel(charge)}` : ""}</small></div>
+          <b>R$ {charge.amount.toFixed(2).replace(".", ",")}</b>
+          <span className={`charge-status ${charge.voidedAt ? "voided" : charge.viewStatus}`}>{charge.voidedAt ? "Excluído" : chargeStatusLabel(charge.viewStatus)}</span>
+          <div className="charge-row-actions">
+            {charge.voidedAt ? <button type="button" className="charge-action" disabled={changingChargeId === charge.id} onClick={() => void changeChargeVisibility(charge)}>Restaurar</button> : <>
+              <button type="button" className={charge.status === "paid" ? "charge-action" : "charge-action charge-action-receive"} onClick={() => charge.status === "paid" ? void toggleCharge(charge) : openPayment(charge)} aria-label={charge.status === "paid" ? `Desfazer baixa de ${charge.studentName}` : `Receber ${charge.studentName}`}>{charge.status === "paid" ? "Desfazer baixa" : "Receber"}</button>
+              <button type="button" className="charge-action charge-action-delete" disabled={changingChargeId === charge.id} onClick={() => void changeChargeVisibility(charge)} aria-label={`Excluir lançamento de ${charge.studentName}`}>Excluir</button>
+            </>}
+          </div>
+        </div>)}</div>
+      </section>
       {paymentCharge && <div className="permissions-backdrop" role="dialog" aria-modal="true" aria-labelledby="payment-title"><section className="payment-modal"><header><div><span>BAIXA MANUAL</span><h2 id="payment-title">{splitMode ? "Parcelar cobrança" : "Registrar pagamento"}</h2><p>{paymentCharge.studentName} · saldo {money(paymentCharge.amount)}{paymentCharge.receivedAmount ? ` · já recebido ${money(paymentCharge.receivedAmount)}` : ""}</p></div><button aria-label="Fechar registro de pagamento" onClick={() => setPaymentCharge(null)}><X /></button></header>
         <div className="payment-mode-switch" role="tablist" aria-label="Tipo de baixa"><button type="button" role="tab" aria-selected={!splitMode} className={!splitMode ? "active" : ""} onClick={() => setSplitMode(false)}>Receber</button><button type="button" role="tab" aria-selected={splitMode} className={splitMode ? "active" : ""} onClick={() => setSplitMode(true)}>Parcelar</button></div>
         {!splitMode ? <>
@@ -5812,7 +5860,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
         const localStudents = readLocalCollection<RegisteredStudent>(access.academyId, "students");
         setStudents(localStudents.map((student) => ({ ...student, active: student.active !== false, plan: student.plan ?? "Sem plano" })));
         setStudentPresence(readLocalCollection<DeveloperMember>(access.academyId, "members"));
-        setDirectoryCharges(access.role === "admin" ? readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges") : []);
+        setDirectoryCharges(access.role === "admin" ? readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter(activeCharge) : []);
         setDirectoryWorkouts(readLocalCollection<WorkoutRecord>(access.academyId, "workouts").filter((item) => item.status === "published"));
         setDirectoryAttendance(readLocalCollection<AttendanceRecord>(access.academyId, "attendance"));
         setDirectoryExecutions(readLocalCollection<WorkoutExecution>(access.academyId, "workoutExecutions"));
@@ -5834,7 +5882,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       }));
     }, (error) => console.error("Não foi possível carregar os alunos.", error));
     const unsubscribeCharges = access.role === "admin" ? onSnapshot(collection(db, "academies", access.academyId, "monthlyCharges"), (snapshot) => {
-      setDirectoryCharges(snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<MonthlyCharge, "id">), amount: Number(item.data().amount ?? 0), status: item.data().status === "paid" ? "paid" : "pending" })));
+      setDirectoryCharges(snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<MonthlyCharge, "id">), amount: Number(item.data().amount ?? 0), status: (item.data().status === "paid" ? "paid" : "pending") as MonthlyCharge["status"] })).filter(activeCharge));
     }, (error) => console.error("Não foi possível carregar os vencimentos dos alunos.", error)) : () => undefined;
     const unsubscribeWorkouts = onSnapshot(query(collection(db, "academies", access.academyId, "workouts"), where("status", "==", "published")), (snapshot) => {
       setDirectoryWorkouts(snapshot.docs.map((item) => { const data = item.data() as Omit<WorkoutRecord, "id">; return { id: item.id, ...data, exerciseIds: data.exerciseIds ?? [], exerciseDetails: data.exerciseDetails ?? [], status: "published" as const }; }));
@@ -6042,7 +6090,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       }
       setStudentWorkouts(readLocalCollection<WorkoutRecord>(access.academyId, "workouts").filter((item) => item.studentId === selectedId && item.status === "published"));
       setStudentAssessments(readLocalCollection<AssessmentRecord>(access.academyId, "assessments").filter((item) => item.studentId === selectedId).sort((a, b) => b.date.localeCompare(a.date)));
-      setStudentCharges(access.role === "admin" ? readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => chargeBelongsToStudent(item, { id: selectedId, userId: selectedStudentUserId || null, activationCodeId: selectedStudentActivationCode || null })) : []);
+      setStudentCharges(access.role === "admin" ? readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter((item) => activeCharge(item) && chargeBelongsToStudent(item, { id: selectedId, userId: selectedStudentUserId || null, activationCodeId: selectedStudentActivationCode || null })) : []);
       setStudentExecutions([]);
       setStudentAttendance(readLocalCollection<AttendanceRecord>(access.academyId, "attendance").filter((item) => item.studentId === selectedId));
       setStudentFeedback(readLocalCollection<WorkoutFeedbackRecord>(access.academyId, "workoutFeedback").filter((item) => item.studentId === selectedId).sort((a, b) => (workoutExecutionTime(a.createdAt as WorkoutExecution["completedAt"]) - workoutExecutionTime(b.createdAt as WorkoutExecution["completedAt"]))).reverse());
@@ -6062,7 +6110,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       const normalizeCharges = (snapshot: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => snapshot.docs.map((item) => {
         const data = item.data() as Omit<MonthlyCharge, "id">;
         return { id: item.id, ...data, amount: Number(data.amount ?? 0), status: (data.status === "paid" ? "paid" : "pending") as MonthlyCharge["status"] };
-      });
+      }).filter(activeCharge);
       const publishCharges = () => {
         const merged = new Map<string, MonthlyCharge>();
         rowsByIdentity.forEach((rows) => rows.forEach((row) => merged.set(row.id, row)));
@@ -7047,7 +7095,7 @@ function AdminWorkspace({ theme, onThemeChange }: { theme: Theme; onThemeChange:
       const syncLocalDashboard = () => {
         setRegisteredStudents(readLocalCollection<RegisteredStudent>(access.academyId, "students"));
         setAcademyMembers(readLocalCollection<DeveloperMember>(access.academyId, "members"));
-        setDashboardCharges(readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges"));
+        setDashboardCharges(readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges").filter(activeCharge));
         setDashboardAttendance(readLocalCollection<AttendanceRecord>(access.academyId, "attendance"));
         setDashboardExecutions(readLocalCollection<WorkoutExecution>(access.academyId, "workoutExecutions"));
       };
@@ -7069,7 +7117,7 @@ function AdminWorkspace({ theme, onThemeChange }: { theme: Theme; onThemeChange:
         const data = charge.data() as Omit<MonthlyCharge, "id">;
         const status: MonthlyCharge["status"] = data.status === "paid" ? "paid" : "pending";
         return { id: charge.id, ...data, amount: Number(data.amount ?? 0), status };
-      }));
+      }).filter(activeCharge));
     }, (error) => console.error("Não foi possível atualizar o resumo financeiro.", error));
     const unsubscribeAttendance = onSnapshot(collection(db, "academies", access.academyId, "attendance"), (snapshot) => {
       setDashboardAttendance(snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<AttendanceRecord, "id">) })));

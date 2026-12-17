@@ -1,4 +1,4 @@
-export type RevenueCharge = { amount: number; dueDate: string; status: string };
+export type RevenueCharge = { amount: number; dueDate: string; status: string; voidedAt?: unknown };
 export type RevenueSale = { amount: number; date: string };
 
 export type RevenueSummary = {
@@ -37,7 +37,7 @@ export function calculateRevenueSummary(
   to: string,
   today: string,
 ): RevenueSummary {
-  const periodCharges = charges.filter((charge) => charge.dueDate >= from && charge.dueDate <= to);
+  const periodCharges = charges.filter((charge) => !charge.voidedAt && charge.dueDate >= from && charge.dueDate <= to);
   const periodSales = sales.filter((sale) => {
     const date = saleDateInSaoPaulo(sale.date);
     return date >= from && date <= to;

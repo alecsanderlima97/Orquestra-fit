@@ -1341,6 +1341,8 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
     const touched = new Set(chargeOps.map((op) => op.id));
     for (const op of chargeOps) {
       const ref = firestore.doc(`academies/${academyId}/monthlyCharges/${op.id}`);
+      const previous = op.id === monthlySnap.id ? monthly : op.id === feeSnap.id ? fee : undefined;
+      if (previous?.voidedAt) continue;
       if (op.kind === "delete") transaction.delete(ref);
       else if (op.data.parentChargeId) transaction.create(ref, op.data);
       else transaction.set(ref, op.data);
@@ -1393,6 +1395,7 @@ export const receiveChargePayment = onCall({ region }, async (request) => {
     const [chargeSnap, pieceSnap] = await Promise.all([transaction.get(chargeRef), transaction.get(pieceRef)]);
     if (!chargeSnap.exists) throw new HttpsError("not-found", "Cobrança não encontrada.");
     const charge = chargeSnap.data() ?? {};
+    if (charge.voidedAt) throw new HttpsError("failed-precondition", "Este lançamento foi excluído. Restaure antes de registrar um pagamento.");
     if (pieceSnap.exists || charge.lastPaymentRequestId === requestId) return { ok: true, repeated: true };
     if (charge.status === "paid") throw new HttpsError("failed-precondition", "Esta cobrança já está paga.");
     const plan = planPartialPayment(Number(charge.amount ?? 0), received);
@@ -1459,6 +1462,7 @@ export const splitCharge = onCall({ region }, async (request) => {
     const chargeSnap = await transaction.get(chargeRef);
     if (!chargeSnap.exists) throw new HttpsError("not-found", "Cobrança não encontrada.");
     const charge = chargeSnap.data() ?? {};
+    if (charge.voidedAt) throw new HttpsError("failed-precondition", "Este lançamento foi excluído. Restaure antes de parcelar.");
     if (charge.lastSplitRequestId === requestId) return { ok: true, repeated: true };
     if (charge.status === "paid") throw new HttpsError("failed-precondition", "Esta cobrança já está paga.");
     const plan = planInstallments(Number(charge.amount ?? 0), payload.parts);
@@ -1583,6 +1587,8 @@ export const updatePendingStudentPlan = onCall({ region }, async (request) => {
     if (pendingSnap.exists) transaction.update(pendingRef, { plan: plan.name, planId: plan.id, firstDueDate, updatedAt: FieldValue.serverTimestamp() });
     for (const op of decision.ops) {
       const ref = firestore.doc(`academies/${academyId}/monthlyCharges/${op.id}`);
+      const previous = op.id === monthlySnap.id ? monthlySnap.data() : op.id === feeSnap.id ? feeSnap.data() : undefined;
+      if (previous?.voidedAt) continue;
       if (op.kind === "delete") transaction.delete(ref);
       else transaction.set(ref, { ...op.data, createdBy: uid, createdAt: FieldValue.serverTimestamp() });
     }
@@ -1821,7 +1827,7 @@ async function syncStudentFinancialAccess(academyId: string, studentId: string) 
   const today = todayInSaoPaulo();
   const overdueChargeIds = chargesSnapshot.docs.filter((charge) => {
     const data = charge.data();
-    return isMonthlyCharge(data) && data.status !== "paid" && (isoDate(data.dueDate) ?? "9999-12-31") < today;
+    return !data.voidedAt && isMonthlyCharge(data) && data.status !== "paid" && (isoDate(data.dueDate) ?? "9999-12-31") < today;
   }).map((charge) => charge.id);
   const manualExemptions = Array.isArray(student.accessOverrideChargeIds) ? student.accessOverrideChargeIds.filter((id: unknown): id is string => typeof id === "string") : [];
   const blocked = overdueChargeIds.some((chargeId) => !manualExemptions.includes(chargeId));
@@ -1885,7 +1891,7 @@ export const generateRecurringCharges = onSchedule({ schedule: "15 3 * * *", tim
       firestore.collection(`academies/${academyId}/monthlyCharges`).get(),
     ]);
     const plans = new Map(plansSnapshot.docs.filter((item) => item.data().active !== false).map((item) => [item.id, item.data()]));
-    const chargesByStudent = new Map<string, Array<{ id: string; dueDate?: unknown; billingCycleDate?: unknown; status?: unknown; chargeType?: unknown; planId?: unknown }>>();
+    const chargesByStudent = new Map<string, Array<{ id: string; dueDate?: unknown; billingCycleDate?: unknown; status?: unknown; chargeType?: unknown; planId?: unknown; voidedAt?: unknown }>>();
     chargesSnapshot.docs.forEach((item) => {
       const data = item.data();
       const studentId = typeof data.studentId === "string" ? data.studentId : "";
@@ -1943,7 +1949,7 @@ export const generateRecurringCharges = onSchedule({ schedule: "15 3 * * *", tim
         iterations += 1;
         if (writes >= 450) await flush();
       }
-      const overdueChargeIds = studentCharges.filter((charge) => isMonthlyCharge(charge) && charge.status !== "paid" && (isoDate(charge.dueDate) ?? "9999-12-31") < today).map((charge) => charge.id);
+      const overdueChargeIds = studentCharges.filter((charge) => !charge.voidedAt && isMonthlyCharge(charge) && charge.status !== "paid" && (isoDate(charge.dueDate) ?? "9999-12-31") < today).map((charge) => charge.id);
       const manualExemptions = Array.isArray(student.accessOverrideChargeIds) ? student.accessOverrideChargeIds.filter((id: unknown): id is string => typeof id === "string") : [];
       const overdue = overdueChargeIds.some((chargeId) => !manualExemptions.includes(chargeId));
       const remainingExemptions = manualExemptions.filter((chargeId: string) => overdueChargeIds.includes(chargeId));
