@@ -5561,7 +5561,11 @@ function enrollmentForm(fee = 0) {
 type EnrollmentForm = ReturnType<typeof enrollmentForm>;
 function enrollmentPayload(value: EnrollmentForm, monthly: number) {
   const registrationFee = value.chargeFee ? Number(value.fee.replace(",", ".")) : 0;
-  const parts = (rows: EnrollmentForm["monthlyMethods"], status: string, total: number) => status === "paid" ? rows.map((row) => ({ method: row.method, amount: Number(row.amount.replace(",", ".")) })).filter((row) => Number.isFinite(row.amount) && row.amount > 0 && row.amount <= total) : [];
+  const parts = (rows: EnrollmentForm["monthlyMethods"], status: string, total: number) => {
+    if (status !== "paid" || !(total > 0)) return [];
+    if (rows.length === 1) return [{ method: rows[0].method, amount: total }];
+    return rows.map((row) => ({ method: row.method, amount: Number(row.amount.replace(",", ".")) })).filter((row) => Number.isFinite(row.amount) && row.amount > 0 && row.amount <= total);
+  };
   const monthlyParts = parts(value.monthlyMethods, value.monthlyPayment, monthly);
   const feeParts = parts(value.feeMethods, value.feePayment, registrationFee);
   return { registrationFee, monthlyPayment: value.monthlyPayment === "paid" ? (monthlyParts[0]?.method ?? "") : value.monthlyPayment, feePayment: value.feePayment === "paid" ? (feeParts[0]?.method ?? "") : registrationFee > 0 ? value.feePayment : "", monthlyPaymentParts: monthlyParts, feePaymentParts: feeParts, paymentNote: value.paymentNote.trim().slice(0, 240),
@@ -5604,7 +5608,8 @@ function EnrollmentFields({ value, change, monthly, due, charges = [], code }: {
       <label>{isFee ? "Matrícula" : "Mensalidade"}{row?.installmentGroupId ? " · 1ª parcela" : row?.receivedAmount ? " · saldo" : ""} · {price(amount)}
         <select value={value[count] > 1 ? "split" : value[key]} onChange={(e) => {
           const split = e.target.value === "split";
-          change({ ...value, [key]: split ? "" : e.target.value, [count]: split ? 2 : 1, [methodsKey]: methods.map((row) => ({ ...row, amount: "" })) });
+          const paidNow = e.target.value === "paid";
+          change({ ...value, [key]: split ? "" : e.target.value, [count]: split ? 2 : 1, [methodsKey]: methods.map((row, index) => ({ ...row, amount: paidNow && index === 0 ? amount.toFixed(2).replace(".", ",") : "" })) });
         }}>
           <option value="">A receber</option>
           {!locked(row) && <option value="split">Parcelar no Financeiro</option>}
@@ -5614,9 +5619,9 @@ function EnrollmentFields({ value, change, monthly, due, charges = [], code }: {
       </label>
       {value[key] === "paid" && <div className="enrollment-payment-methods"><strong>Forma de pagamento</strong>{methods.map((part, index) => <div className="enrollment-payment-method-row" key={index}>
         <label><span className="sr-only">Forma {index + 1}</span><select value={part.method} onChange={(event) => change({ ...value, [methodsKey]: methods.map((item, i) => i === index ? { ...item, method: event.target.value as PaymentMethod } : item) })}>{(["pix","cartao_debito","cartao_credito","dinheiro","boleto","cheque","transferencia","outros"] as const).map((method) => <option key={method} value={method}>{paymentMethodLabel(method)}</option>)}</select></label>
-        <label><span className="sr-only">Valor recebido</span><input inputMode="decimal" placeholder="Valor (R$)" value={part.amount} onChange={(event) => change({ ...value, [methodsKey]: methods.map((item, i) => i === index ? { ...item, amount: event.target.value.replace(/[^0-9.,]/g, "") } : item) })} /></label>
+        {methods.length > 1 ? <label><span className="sr-only">Valor recebido</span><input inputMode="decimal" placeholder="Valor (R$)" value={part.amount} onChange={(event) => change({ ...value, [methodsKey]: methods.map((item, i) => i === index ? { ...item, amount: event.target.value.replace(/[^0-9.,]/g, "") } : item) })} /></label> : <span className="enrollment-payment-total">{price(amount)}</span>}
         {methods.length > 1 && <button type="button" aria-label="Remover forma de pagamento" onClick={() => change({ ...value, [methodsKey]: methods.filter((_, i) => i !== index) })}>Remover</button>}
-      </div>)}<button type="button" className="add-payment-method" onClick={() => change({ ...value, [methodsKey]: [...methods, { method: "pix", amount: "" }] })}>+ Adicionar outra forma de pagamento</button><small>Informe os valores. A soma deve corresponder ao total já recebido.</small></div>}
+      </div>)}<button type="button" className="add-payment-method" onClick={() => change({ ...value, [methodsKey]: [...methods.map((row, index) => index === 0 && !row.amount ? { ...row, amount: amount.toFixed(2).replace(".", ",") } : row), { method: "pix", amount: "" }] })}>+ Adicionar outra forma de pagamento</button>{methods.length > 1 && <small>Informe os valores. A soma deve corresponder ao total já recebido.</small>}</div>}
       {value[count] > 1 && <><label>Parcelas a cada 30 dias<select value={value[count]} onChange={(e) => change({ ...value, [count]: Number(e.target.value) })}>
         {Array.from({ length: 11 }, (_, i) => <option key={i} value={i+2}>{i+2} vezes</option>)}
       </select></label><small>{suggestInstallments(amount, value[count], date).map((part) => formatDate(part.dueDate) + " · " + price(part.amount)).join(" / ")}</small></>}

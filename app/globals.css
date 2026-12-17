@@ -6353,6 +6353,7 @@ button:not(:disabled):active {
 .charges-list .charge-status { min-width: 74px; text-align: center; }
 .charges-list .charge-row > b { min-width: 92px; text-align: right; }
 .charge-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.enrollment-payment-total { display: inline-flex; align-items: center; min-height: 38px; padding: 0 12px; color: var(--bronze-300); font-weight: 700; white-space: nowrap; }
 .charges-list .charge-row-actions .charge-action { min-width: 0; }
 .charge-action-delete { border-color: #704543; color: #e0a49e; }
 .charge-action-delete:hover { background: #402423; }
