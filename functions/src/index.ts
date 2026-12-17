@@ -1120,6 +1120,28 @@ async function hasStudentCpfConflict(transaction: Transaction, academyId: string
     invitations.docs.map((row) => ({ id: row.id, ...row.data() })));
 }
 
+/**
+ * Confere registros legados fora da transação que reserva o CPF.
+ *
+ * A consulta ampla dentro da transação de ativação pode gerar INTERNAL em
+ * convites antigos (especialmente quando há muitos documentos ou uma revisão
+ * do Cloud Firestore em andamento). A unicidade continua protegida pela
+ * criação transacional de studentCpfClaims; esta leitura existe apenas para
+ * localizar cadastros antigos que ainda não possuem uma claim.
+ */
+async function hasLegacyStudentCpfConflict(academyId: string, cpf: string, codeId: string) {
+  const academy = firestore.collection("academies").doc(academyId);
+  const [students, pending, invitations] = await Promise.all([
+    academy.collection("students").get(),
+    academy.collection("pendingStudents").get(),
+    firestore.collection("accessCodes").where("academyId", "==", academyId).get(),
+  ]);
+  return duplicateStudentCpf(cpf, codeId,
+    students.docs.map((row) => ({ id: row.id, ...row.data() })),
+    pending.docs.map((row) => ({ id: row.id, ...row.data() })),
+    invitations.docs.map((row) => ({ id: row.id, ...row.data() })));
+}
+
 /** Reserva o CPF antes do lote que cria convite, pré-cadastro e cobrança. */
 export const reserveStudentCpf = onCall({ region }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para cadastrar o aluno.");
@@ -1160,32 +1182,48 @@ export const reserveActivationCpf = onCall({ region }, async (request) => {
   const codeId = readString(payload.codeId, "o código do convite");
   if (codeId.includes("/")) throw new HttpsError("invalid-argument", "Código inválido.");
   const codeRef = firestore.doc(`accessCodes/${codeId}`);
-  return firestore.runTransaction(async (transaction) => {
-    const code = (await transaction.get(codeRef)).data();
-    if (!code || code.role !== "student" || code.active !== true || typeof code.academyId !== "string") {
+  try {
+    // Faça as consultas legadas fora da transação. A transação fica pequena e
+    // determinística: lê apenas o convite e a claim que será criada.
+    const initialSnapshot = await codeRef.get();
+    const initialCode = initialSnapshot.data();
+    if (!initialCode || initialCode.role !== "student" || initialCode.active !== true || typeof initialCode.academyId !== "string") {
       throw new HttpsError("failed-precondition", "Convite não encontrado ou já ativado.");
     }
     const email = typeof request.auth?.token.email === "string" ? request.auth.token.email.toLowerCase() : "";
     const provider = request.auth?.token.firebase?.sign_in_provider;
-    if ((code.invitedEmail && String(code.invitedEmail).toLowerCase() !== email) ||
-      (code.invitedUsername && `${code.invitedUsername}@accounts.orquestra-fit.local` !== email) ||
-      (code.loginMethod === "google" && provider !== "google.com") ||
-      ((code.loginMethod === "username" || code.loginMethod === "email_password") && provider !== "password")) {
+    if ((initialCode.invitedEmail && String(initialCode.invitedEmail).toLowerCase() !== email) ||
+      (initialCode.invitedUsername && `${initialCode.invitedUsername}@accounts.orquestra-fit.local` !== email) ||
+      (initialCode.loginMethod === "google" && provider !== "google.com") ||
+      ((initialCode.loginMethod === "username" || initialCode.loginMethod === "email_password") && provider !== "password")) {
       throw new HttpsError("permission-denied", "Este convite pertence a outro acesso.");
     }
-    const cpf = typeof code.cpf === "string" ? code.cpf.replace(/\D/g, "") : "";
+    const cpf = typeof initialCode.cpf === "string" ? initialCode.cpf.replace(/\D/g, "") : "";
     if (cpf && cpf.length !== 11) throw new HttpsError("invalid-argument", "O CPF do convite precisa ter 11 dígitos. Peça à academia para corrigir o cadastro.");
     if (!cpf) return { ok: true };
-    const claimRef = cpfClaimRef(code.academyId, cpf);
-    const claim = await transaction.get(claimRef);
-    if (await hasStudentCpfConflict(transaction, code.academyId, cpf, codeId) ||
-      claim.exists && claim.data()?.codeId !== codeId) {
+    if (await hasLegacyStudentCpfConflict(initialCode.academyId, cpf, codeId)) {
       throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro.");
     }
-    if (!claim.exists) transaction.set(claimRef, { codeId, cpf, createdAt: FieldValue.serverTimestamp() });
-    if (code.cpfClaimId !== claimRef.id) transaction.update(codeRef, { cpfClaimId: claimRef.id });
-    return { ok: true };
-  });
+    const claimRef = cpfClaimRef(initialCode.academyId, cpf);
+    return firestore.runTransaction(async (transaction) => {
+      const [codeSnapshot, claim] = await Promise.all([transaction.get(codeRef), transaction.get(claimRef)]);
+      const code = codeSnapshot.data();
+      if (!code || code.role !== "student" || code.active !== true || typeof code.academyId !== "string") {
+        throw new HttpsError("failed-precondition", "Convite não encontrado ou já ativado.");
+      }
+      if (claim.exists && claim.data()?.codeId !== codeId) {
+        throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro.");
+      }
+      if (!claim.exists) transaction.create(claimRef, { codeId, cpf, createdAt: FieldValue.serverTimestamp() });
+      if (code.cpfClaimId !== claimRef.id) transaction.update(codeRef, { cpfClaimId: claimRef.id });
+      return { ok: true };
+    });
+  } catch (error) {
+    if (error instanceof HttpsError) throw error;
+    const reference = `CPF-${randomUUID().slice(0, 8).toUpperCase()}`;
+    console.error("reserve_activation_cpf_failed", { reference, codeId, error });
+    throw new HttpsError("internal", `Não foi possível validar o CPF agora. Informe o código ${reference} ao suporte.`);
+  }
 });
 
 /** Edita o cadastro de um aluno antes ou depois da ativação (dados, plano, desconto e 1º vencimento). */
@@ -2123,21 +2161,35 @@ export const updateStudentLogin = onCall({ region }, async (request) => {
   const studentSnapshot = await studentRef.get();
   if (!studentSnapshot.exists) throw new HttpsError("not-found", "Aluno não encontrado nesta academia.");
   const student = studentSnapshot.data() ?? {};
-  const authUid = typeof student.userId === "string" && student.userId ? student.userId : studentId;
-  const memberRef = firestore.doc(`academies/${academyId}/members/${authUid}`);
-  const memberSnapshot = await memberRef.get();
-  if (memberSnapshot.data()?.role !== "student" || memberSnapshot.data()?.active !== true) {
-    throw new HttpsError("failed-precondition", "Este cadastro ainda não possui um acesso de aluno ativado.");
-  }
-
-  let authUser;
-  try {
-    authUser = await auth.getUser(authUid);
-  } catch (error) {
-    if ((error as { code?: string }).code === "auth/user-not-found") {
-      throw new HttpsError("failed-precondition", "A conta de autenticação deste aluno não foi encontrada.");
+  // Cadastros antigos podem guardar o UID em userId, authUid ou uid. Resolva
+  // o membro e a conta Auth pelo primeiro identificador realmente existente,
+  // em vez de gravar a alteração somente no documento errado.
+  const candidateIds = Array.from(new Set([
+    student.userId,
+    student.authUid,
+    student.uid,
+    studentId,
+  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0)));
+  let authUid = "";
+  let memberRef = null as ReturnType<typeof firestore.doc> | null;
+  let authUser: Awaited<ReturnType<typeof auth.getUser>> | null = null;
+  for (const candidate of candidateIds) {
+    try {
+      const candidateUser = await auth.getUser(candidate);
+      const candidateMemberRef = firestore.doc(`academies/${academyId}/members/${candidate}`);
+      const candidateMember = await candidateMemberRef.get();
+      if (candidateMember.data()?.role === "student" && candidateMember.data()?.active === true) {
+        authUid = candidate;
+        memberRef = candidateMemberRef;
+        authUser = candidateUser;
+        break;
+      }
+    } catch (error) {
+      if ((error as { code?: string }).code !== "auth/user-not-found") throw error;
     }
-    throw error;
+  }
+  if (!authUid || !memberRef || !authUser) {
+    throw new HttpsError("failed-precondition", "Este cadastro ainda não possui um acesso de aluno ativado.");
   }
   const providers = new Set(authUser.providerData.map((provider) => provider.providerId));
   const targetAuthEmail = method === "username" ? `${username}@accounts.orquestra-fit.local` : loginEmail!;

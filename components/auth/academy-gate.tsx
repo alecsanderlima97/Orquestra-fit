@@ -428,12 +428,18 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       console.error("[ativação] Falha no fluxo", { stage: failureStage, code: readableCode });
       const identityFailure = readableCode.includes("permission-denied") && failureStage === "consultar o código";
       const connectionFailure = (readableCode.includes("unavailable") || readableCode.includes("deadline-exceeded")) && failureStage === "consultar o código";
+      const serverMessage = error instanceof Error ? error.message.trim() : "";
+      const cpfFailure = failureStage === "validar o CPF do aluno";
       setStatus(identityFailure
         ? "O login não corresponde ao convite. Confira o e-mail, a conta Google ou o usuário informado pela academia e tente novamente."
         : connectionFailure
           ? "Não foi possível conectar ao servidor para consultar o código. Confira a internet, aguarde alguns segundos e tente novamente."
-        : failureStage === "validar o CPF do aluno" && readableCode.includes("already-exists")
+        : cpfFailure && readableCode.includes("already-exists")
           ? "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro."
+        : cpfFailure && readableCode.includes("permission-denied")
+          ? "O login usado não corresponde ao cadastro deste convite. Entre com o usuário, e-mail ou Google definido pela academia."
+        : cpfFailure && serverMessage && !/internal/i.test(serverMessage)
+          ? serverMessage
         : `Não foi possível concluir a ativação ao ${failureStage}.`);
       setErrorCode(readableCode);
     } finally {
