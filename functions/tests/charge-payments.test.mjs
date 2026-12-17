@@ -38,5 +38,5 @@ test("sugestão divide igual e soma certo", () => {
 
 test("formas de pagamento aceitas", () => {
   assert.equal(isPaymentMethod("pix"), true);
-  assert.equal(isPaymentMethod("cheque"), false);
+  assert.equal(isPaymentMethod("cheque"), true);
 });

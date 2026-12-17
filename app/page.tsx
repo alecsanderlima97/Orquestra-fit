@@ -39,6 +39,8 @@ import { announceScreen } from "@/lib/assistant/screen-guides";
 import { applyDiscount, normalizeDiscount } from "@/lib/billing/discount";
 import { planInstallments, planPartialPayment, suggestInstallments } from "@/lib/billing/charge-payments";
 import { chargeBelongsToStudent, isRegistrationCharge } from "@/lib/billing/student-charges";
+import { normalizeUsername } from "@/lib/auth/username";
+import { isSystemFailureMessage, withErrorReference } from "@/lib/errors/presentation";
 const AppGuide = dynamic(() => import("@/components/assistant/app-guide").then((module) => module.AppGuide), { ssr: false });
 
 function ModuleLoading({ label }: { label: string }) {
@@ -46,6 +48,7 @@ function ModuleLoading({ label }: { label: string }) {
 }
 
 type StudentTab = "inicio" | "treinos" | "evolucao" | "agenda" | "perfil";
+type StudentLoginMethod = "email_password" | "google" | "username";
 type Role = "aluno" | "professor" | "gestao";
 type Theme = "bronze" | "prata";
 type StudentRank = "Bronze" | "Prata" | "Ouro" | "Diamante";
@@ -168,7 +171,7 @@ function whatsappMessageHref(phone: string | null | undefined, message: string) 
   return `https://wa.me/${destination}?text=${encodeURIComponent(message)}`;
 }
 
-function welcomeStudentMessage({ name, academyName, code, appUrl, email }: { name: string; academyName: string; code: string; appUrl: string; email?: string }) {
+function welcomeStudentMessage({ name, academyName, code, appUrl, loginInstruction }: { name: string; academyName: string; code: string; appUrl: string; loginInstruction: string }) {
   const firstName = name.trim().split(/\s+/)[0] || "";
   return [
     `Olá${firstName ? `, ${firstName}` : ""}! Boas-vindas à ${academyName}!`,
@@ -179,7 +182,7 @@ function welcomeStudentMessage({ name, academyName, code, appUrl, email }: { nam
     appUrl,
     "",
     "1. Abra o link no celular e toque em “Instalar” ou “Adicionar à tela inicial”.",
-    email ? `2. Toque em “Ativar minha conta”, entre com o e-mail ${email} e informe o seu código:` : "2. Toque em “Ativar minha conta”, crie um usuário e uma senha (não precisa de e-mail) e informe o seu código:",
+    `2. ${loginInstruction} Depois, toque em “Ativar minha conta” e informe o código:`,
     code,
     "",
     "Qualquer dúvida, é só responder esta mensagem. Bons treinos!",
@@ -899,7 +902,8 @@ export default function Home() {
   }, [access.academyId, access.userId]);
 
   function announce(message: string) {
-    setFeedback(message);
+    const visibleMessage = isSystemFailureMessage(message) && !message.includes("Código:") ? withErrorReference(message, message) : message;
+    setFeedback(visibleMessage);
     window.setTimeout(() => setFeedback(null), 2600);
   }
 
@@ -2440,6 +2444,9 @@ type RegisteredStudent = {
   userId?: string | null;
   name: string;
   email?: string | null;
+  username?: string | null;
+  loginMethod?: StudentLoginMethod | null;
+  loginIdentifier?: string | null;
   phone?: string | null;
   cpf?: string | null;
   birthDate?: string | null;
@@ -2714,9 +2721,12 @@ type BillingPlan = { id: string; name: string; price: number; interval?: string;
 type PaymentMethod = "pix" | "cartao_credito" | "cartao_debito" | "maquininha" | "dinheiro" | "cheque" | "outros" | "transferencia" | "boleto";
 type ChargeType = "monthly" | "registration" | "service";
 type StudentSaleRecord = { id: string; studentId: string; description: string; amount: number; paymentMethod: string | null; date: string };
-type MonthlyCharge = { id: string; studentId: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; paymentMethod?: PaymentMethod; paymentNote?: string; chargeType?: ChargeType; planId?: string | null; accessCodeId?: string | null; origin?: string; originalAmount?: number; receivedAmount?: number; basePlanName?: string; installmentGroupId?: string; billingCycleDate?: string; parentChargeId?: string };
+type MonthlyCharge = { id: string; studentId: string; studentName: string; planName: string; amount: number; dueDate: string; status: "pending" | "paid"; paymentMethod?: PaymentMethod; paymentBreakdown?: Array<{ method: PaymentMethod; amount: number }>; paymentNote?: string; chargeType?: ChargeType; planId?: string | null; accessCodeId?: string | null; origin?: string; originalAmount?: number; receivedAmount?: number; basePlanName?: string; installmentGroupId?: string; billingCycleDate?: string; parentChargeId?: string };
 function moneyBRL(value: number) { return `R$ ${value.toFixed(2).replace(".", ",")}`; }
 function paymentMethodLabel(method?: PaymentMethod) { return method === "cartao_credito" ? "Cartão de crédito" : method === "cartao_debito" ? "Cartão de débito" : method === "maquininha" ? "Cartão (registro antigo)" : method === "pix" ? "Pix" : method === "dinheiro" ? "Dinheiro" : method === "cheque" ? "Cheque" : method === "outros" ? "Outro meio" : method === "transferencia" ? "Transferência" : method === "boleto" ? "Boleto" : method || ""; }
+function chargePaymentLabel(charge: { paymentMethod?: PaymentMethod; paymentBreakdown?: Array<{ method: PaymentMethod; amount: number }> }) {
+  return charge.paymentBreakdown?.length ? charge.paymentBreakdown.map((part) => `${paymentMethodLabel(part.method)} ${moneyBRL(part.amount)}`).join(" + ") : paymentMethodLabel(charge.paymentMethod);
+}
 type BodyRegion = "Membros superiores" | "Tronco anterior" | "Tronco posterior" | "Região central" | "Membros inferiores";
 type ExercisePhase = "Preparação" | "Treino principal" | "Cardio" | "Finalização";
 type ExerciseType = "Força" | "Peso corporal" | "Alongamento" | "Cardio";
@@ -3100,7 +3110,7 @@ function ClassesModule({ onFeedback }: { onFeedback: (message: string) => void }
     const studentsRef = collection(db, "academies", access.academyId, "students");
     return onSnapshot(studentsRef, (snapshot) => setStudents(snapshot.docs.map((item) => {
       const data = item.data() as Partial<RegisteredStudent> & { authUid?: string | null };
-      return { id: item.id, userId: data.userId ?? data.authUid ?? item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, plan: data.plan ?? "Sem plano", teacherId: data.teacherId ?? null, anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" as const : "masculino" as const, active: data.active !== false };
+      return { id: item.id, userId: data.userId ?? data.authUid ?? item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, username: data.username ?? null, loginMethod: data.loginMethod ?? null, loginIdentifier: data.loginIdentifier ?? data.username ?? data.email ?? null, phone: data.phone ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, plan: data.plan ?? "Sem plano", teacherId: data.teacherId ?? null, anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" as const : "masculino" as const, active: data.active !== false };
     }).filter((student) => student.active !== false)), (error) => console.error("Não foi possível carregar alunos para a agenda.", error));
   }, [access.academyId, access.role, access.userId]);
 
@@ -4758,7 +4768,6 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
   const [students, setStudents] = useState<BillingStudent[]>([]);
   const [plans, setPlans] = useState<BillingPlan[]>([]);
   const [charges, setCharges] = useState<MonthlyCharge[]>([]);
-  const [billingSales, setBillingSales] = useState<StudentSaleRecord[]>([]);
   const [studentId, setStudentId] = useState(initialStudentId);
   const [planId, setPlanId] = useState("");
   const [dueDate, setDueDate] = useState("");
@@ -4793,7 +4802,6 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
         setStudents(readLocalCollection<BillingStudent>(access.academyId, "students"));
         setPlans(readLocalCollection<AcademyPlan>(access.academyId, "plans"));
         setCharges(readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges"));
-        setBillingSales(readLocalCollection<StudentSaleRecord>(access.academyId, "financialSales"));
       };
       syncLocalBilling();
       window.addEventListener("orquestra-fit:collection-updated", syncLocalBilling);
@@ -4818,8 +4826,7 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
         return { id: charge.id, ...data, amount: Number(data.amount ?? 0), status };
       }).sort((a, b) => a.dueDate.localeCompare(b.dueDate)));
     });
-    const unsubscribeSales = onSnapshot(collection(db, "academies", access.academyId, "financialSales"), (snapshot) => setBillingSales(snapshot.docs.map((item) => { const data = item.data() as Omit<StudentSaleRecord, "id">; return { id: item.id, ...data, amount: Number(data.amount ?? 0) }; })));
-    return () => { unsubscribeStudents(); unsubscribePlans(); unsubscribeCharges(); unsubscribeSales(); };
+    return () => { unsubscribeStudents(); unsubscribePlans(); unsubscribeCharges(); };
   }, [access.academyId]);
 
   async function createCharge(event: React.FormEvent<HTMLFormElement>) {
@@ -5016,21 +5023,10 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
   }
 
   const chargeRows = charges.map((charge) => ({ ...charge, viewStatus: chargeViewStatus(charge) }));
-  const totals = chargeRows.reduce((summary, charge) => {
-    summary.total += charge.amount;
-    if (charge.viewStatus === "paid") summary.received += charge.amount;
-    if (charge.viewStatus === "overdue") summary.overdue += charge.amount;
-    if (charge.viewStatus === "pending" || charge.viewStatus === "dueSoon") summary.open += charge.amount;
-    return summary;
-  }, { total: 0, received: 0, overdue: 0, open: 0 });
-  const billedSales = billingSales.reduce((sum, sale) => sum + sale.amount, 0);
-  totals.total += billedSales;
-  totals.received += billedSales;
   // Em aberto primeiro (vencidas, a vencer, pendentes); pagas por último. Ordenação estável mantém a ordem original dentro de cada grupo.
   const chargeStatusOrder: Record<ChargeViewStatus, number> = { overdue: 0, dueSoon: 1, pending: 2, paid: 3 };
   const visibleCharges = chargeRows.filter((charge) => (filter === "all" || charge.viewStatus === filter) && matchesSearch(chargeSearch, charge.studentName, charge.planName, charge.dueDate, charge.amount, chargeStatusLabel(charge.viewStatus))).sort((a, b) => chargeStatusOrder[a.viewStatus] - chargeStatusOrder[b.viewStatus]);
   const visiblePlans = plans.filter((plan) => matchesSearch(planSearch, plan.name, plan.interval, plan.price, plan.registrationFee, plan.weeklyVisitLimit) && (planStatus === "Todos" || (planStatus === "Ativos" ? plan.active : !plan.active)));
-  const upcomingCount = chargeRows.filter((charge) => charge.viewStatus === "dueSoon").length;
   const moneyLabel = (amount: number) => amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
   return (
@@ -5038,10 +5034,9 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
       <section className="workspace-intro"><div><span>RECEITA · GESTÃO</span><h2>Planos e mensalidades</h2><p>Gere cobranças vinculadas aos alunos e acompanhe os recebimentos.</p></div></section>
       <section className="billing-layout">
         <div className="billing-form-stack"><article className="workspace-panel plan-form-panel"><header><div><span>{editingPlanId ? "EDITAR PLANO" : "NOVO PLANO"}</span><h3>{editingPlanId ? "Atualizar plano" : "Cadastrar plano"}</h3></div></header><form className="student-detail-form" onSubmit={createPlan}><label>Nome do plano<input value={planName} onChange={(event) => setPlanName(capitalizeName(event.target.value))} placeholder="Ex.: Plano mensal" required /></label><label>Mensalidade<input value={planPrice} onChange={(event) => setPlanPrice(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00" required /></label><label>Taxa de inscrição <small>Valor único cobrado uma vez no cadastro do aluno.</small><input value={planRegistrationFee} onChange={(event) => setPlanRegistrationFee(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00 · opcional" /></label><label>Periodicidade<select value={planInterval} onChange={(event) => setPlanInterval(event.target.value)}><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select></label><label>Entradas por semana <small>3 significa até 3 acessos em cada semana do calendário. O limite máximo é 7; deixe vazio para não limitar.</small><input type="number" min={1} max={7} step={1} inputMode="numeric" value={planWeeklyVisitLimit} onChange={(event) => setPlanWeeklyVisitLimit(event.target.value)} placeholder="Sem limite" /></label><fieldset className="academy-hours-days access-policy-days"><legend>Dias fixos permitidos (opcional)</legend><div>{controlAccessWeekdays.map(([value, label]) => <button type="button" key={value} className={planAllowedWeekdays.includes(value) ? "active" : ""} aria-pressed={planAllowedWeekdays.includes(value)} onClick={() => setPlanAllowedWeekdays((current) => current.includes(value) ? current.filter((day) => day !== value) : [...current, value])}>{label}</button>)}</div><small>Sem dias marcados, o limite semanal vale em qualquer dia aberto.</small></fieldset><div className="form-actions"><button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : editingPlanId ? "Salvar plano" : "Cadastrar plano"}</button>{editingPlanId && <button className="secondary-action" type="button" onClick={clearPlanForm}>Cancelar</button>}</div></form></article><article className="workspace-panel plan-form-panel"><header><div><span>NOVA COBRANÇA</span><h3>Gerar cobrança</h3></div></header><form className="student-detail-form" onSubmit={createCharge}><label>Tipo<select value={chargeType} onChange={(event) => setChargeType(event.target.value as ChargeType)}><option value="monthly">Mensalidade</option><option value="registration">Taxa de inscrição</option><option value="service">Serviço avulso</option></select></label><label>Aluno<select value={studentId} onChange={(event) => setStudentId(event.target.value)} required><option value="">Selecione um aluno</option>{students.filter((student) => student.active).map((student) => <option key={student.id} value={student.id}>{student.name}</option>)}</select></label>{chargeType === "monthly" ? <label>Plano<select value={planId} onChange={(event) => setPlanId(event.target.value)} required><option value="">Selecione um plano</option>{plans.filter((plan) => plan.active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · R$ {plan.price.toFixed(2).replace(".", ",")}{(plan.registrationFee ?? 0) > 0 ? ` · inscrição única R$ ${plan.registrationFee!.toFixed(2).replace(".", ",")}` : ""}</option>)}</select></label> : <><label>Descrição<input value={chargeDescription} onChange={(event) => setChargeDescription(capitalizeName(event.target.value))} placeholder={chargeType === "registration" ? "Taxa de inscrição" : "Ex.: Avaliação física"} /></label><label>Valor<input value={chargeAmount} onChange={(event) => setChargeAmount(maskCurrency(event.target.value))} inputMode="decimal" placeholder="R$ 0,00" required /></label></>}<label>Vencimento<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} required /></label><button className="detail-save" type="submit" disabled={saving || students.length === 0 || (chargeType === "monthly" && plans.length === 0)}>{saving ? "Gerando..." : "Gerar cobrança"}</button></form></article></div>
-        <article className="workspace-panel billing-overview"><header><div><span>VISÃO CONSOLIDADA</span><h3>Resumo financeiro</h3></div><small>{upcomingCount ? `${upcomingCount} vencendo em até 7 dias` : "Nenhum vencimento próximo"}</small></header><div className="billing-automation-note"><Check size={14} /> Inclui mensalidades, inscrições, serviços e vendas recebidas no balcão.</div><div className="billing-summary-grid"><div><small>Previsto + vendas recebidas</small><strong>R$ {totals.total.toFixed(2).replace(".", ",")}</strong></div><div className="received"><small>Recebido</small><strong>R$ {totals.received.toFixed(2).replace(".", ",")}</strong></div><div className="overdue"><small>Vencido</small><strong>R$ {totals.overdue.toFixed(2).replace(".", ",")}</strong></div></div><div className="billing-progress"><span style={{ width: `${totals.total ? Math.min(100, (totals.received / totals.total) * 100) : 0}%` }} /></div><div className="billing-progress-label"><span>{totals.total ? Math.round((totals.received / totals.total) * 100) : 0}% recebido</span><span>Em aberto: R$ {totals.open.toFixed(2).replace(".", ",")}</span></div></article>
       </section>
       <section className="workspace-panel plans-list-panel billing-plans-panel"><header><div><span>PLANOS CADASTRADOS</span><h3>{visiblePlans.length} de {plans.length} planos</h3></div></header><div className="finance-account-filters"><input type="search" aria-label="Buscar planos" placeholder="Nome, periodicidade ou valor" value={planSearch} onChange={(event) => setPlanSearch(event.target.value)} /><select aria-label="Filtrar situação dos planos" value={planStatus} onChange={(event) => setPlanStatus(event.target.value)}><option>Todos</option><option>Ativos</option><option>Inativos</option></select></div><div className="plans-list">{visiblePlans.length === 0 ? <div className="directory-empty"><WalletCards /><p>Nenhum plano cadastrado ainda.</p></div> : visiblePlans.map((plan) => { const interval = plan.interval ?? "Mensal"; return <div className="plan-row" key={plan.id}><div><strong>{plan.name}</strong><small>{interval} · {plan.active ? "Disponível" : "Desativado"} · {plan.weeklyVisitLimit ? "Até " + plan.weeklyVisitLimit + " entradas/semana" : "Sem limite semanal"}{plan.allowedWeekdays?.length ? ` · ${plan.allowedWeekdays.length} dia(s) fixo(s)` : ""}{(plan.registrationFee ?? 0) > 0 ? ` · Inscrição única ${moneyLabel(plan.registrationFee ?? 0)}` : " · Sem taxa de inscrição"}</small></div><b>{moneyLabel(plan.price)} / {interval.toLowerCase()}</b><div className="row-actions"><button type="button" className="plan-edit" onClick={() => editPlan(plan)}>Editar</button><button type="button" className={plan.active ? "plan-disable" : "plan-enable"} onClick={() => void toggleBillingPlan(plan)}>{plan.active ? "Desativar" : "Ativar"}</button></div></div>; })}</div></section>
-      <section className="workspace-panel charges-panel"><header><div><span>ACOMPANHAMENTO</span><h3>{charges.length} {charges.length === 1 ? "lançamento" : "lançamentos"}</h3></div><div className="charge-filters" role="tablist" aria-label="Filtrar lançamentos">{([["all", "Todas"], ["dueSoon", "Próximas"], ["overdue", "Vencidas"], ["paid", "Pagas"]] as const).map(([value, label]) => <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>{label}</button>)}</div></header><div className="workspace-search"><Search /><input type="search" aria-label="Buscar cobranças" placeholder="Aluno, plano, vencimento ou valor" value={chargeSearch} onChange={(event) => setChargeSearch(event.target.value)} /></div><div className="charges-list">{visibleCharges.length === 0 ? <div className="directory-empty"><WalletCards /><p>{charges.length === 0 ? "Nenhum lançamento gerado ainda." : "Nenhum lançamento neste filtro."}</p></div> : visibleCharges.map((charge) => <div className="charge-row" key={charge.id}><div className="charge-main"><strong>{charge.studentName}</strong><small>{charge.planName} · Vencimento {formatDate(charge.dueDate)}{charge.paymentMethod ? ` · ${paymentMethodLabel(charge.paymentMethod)}` : ""}</small></div><b>R$ {charge.amount.toFixed(2).replace(".", ",")}</b><span className={`charge-status ${charge.viewStatus}`}>{chargeStatusLabel(charge.viewStatus)}</span><button className={charge.status === "paid" ? "charge-action" : "charge-action charge-action-receive"} onClick={() => charge.status === "paid" ? toggleCharge(charge) : openPayment(charge)} aria-label={charge.status === "paid" ? `Desfazer baixa de ${charge.studentName}` : `Receber ${charge.studentName}`}>{charge.status === "paid" ? "Desfazer baixa" : "Receber"}</button></div>)}</div></section>
+      <section className="workspace-panel charges-panel"><header><div><span>ACOMPANHAMENTO</span><h3>{charges.length} {charges.length === 1 ? "lançamento" : "lançamentos"}</h3></div><div className="charge-filters" role="tablist" aria-label="Filtrar lançamentos">{([["all", "Todas"], ["dueSoon", "Próximas"], ["overdue", "Vencidas"], ["paid", "Pagas"]] as const).map(([value, label]) => <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>{label}</button>)}</div></header><div className="workspace-search"><Search /><input type="search" aria-label="Buscar cobranças" placeholder="Aluno, plano, vencimento ou valor" value={chargeSearch} onChange={(event) => setChargeSearch(event.target.value)} /></div><div className="charges-list">{visibleCharges.length === 0 ? <div className="directory-empty"><WalletCards /><p>{charges.length === 0 ? "Nenhum lançamento gerado ainda." : "Nenhum lançamento neste filtro."}</p></div> : visibleCharges.map((charge) => <div className="charge-row" key={charge.id}><div className="charge-main"><strong>{charge.studentName}</strong><small>{charge.planName} · Vencimento {formatDate(charge.dueDate)}{charge.status === "paid" ? ` · ${chargePaymentLabel(charge)}` : ""}</small></div><b>R$ {charge.amount.toFixed(2).replace(".", ",")}</b><span className={`charge-status ${charge.viewStatus}`}>{chargeStatusLabel(charge.viewStatus)}</span><button className={charge.status === "paid" ? "charge-action" : "charge-action charge-action-receive"} onClick={() => charge.status === "paid" ? toggleCharge(charge) : openPayment(charge)} aria-label={charge.status === "paid" ? `Desfazer baixa de ${charge.studentName}` : `Receber ${charge.studentName}`}>{charge.status === "paid" ? "Desfazer baixa" : "Receber"}</button></div>)}</div></section>
       {paymentCharge && <div className="permissions-backdrop" role="dialog" aria-modal="true" aria-labelledby="payment-title"><section className="payment-modal"><header><div><span>BAIXA MANUAL</span><h2 id="payment-title">{splitMode ? "Parcelar cobrança" : "Registrar pagamento"}</h2><p>{paymentCharge.studentName} · saldo {money(paymentCharge.amount)}{paymentCharge.receivedAmount ? ` · já recebido ${money(paymentCharge.receivedAmount)}` : ""}</p></div><button aria-label="Fechar registro de pagamento" onClick={() => setPaymentCharge(null)}><X /></button></header>
         <div className="payment-mode-switch" role="tablist" aria-label="Tipo de baixa"><button type="button" role="tab" aria-selected={!splitMode} className={!splitMode ? "active" : ""} onClick={() => setSplitMode(false)}>Receber</button><button type="button" role="tab" aria-selected={splitMode} className={splitMode ? "active" : ""} onClick={() => setSplitMode(true)}>Parcelar</button></div>
         {!splitMode ? <>
@@ -5287,7 +5282,7 @@ function TeachersModule({ onFeedback }: { onFeedback: (message: string) => void 
       <section className="directory-layout">
         <article className="workspace-panel directory-panel">
           <header><div><span>PROFESSORES CADASTRADOS</span><h3>{filteredTeachers.length} de {teachers.length} professores</h3></div></header>
-          <div className="workspace-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} type="search" aria-label="Buscar por nome, e-mail, CPF ou telefone" placeholder="Nome, e-mail, CPF ou telefone" /></div>
+          <div className="workspace-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} type="search" aria-label="Buscar por nome, login, CPF ou telefone" placeholder="Nome, e-mail, usuário, CPF ou telefone" /></div>
           <div className="finance-account-filters"><select aria-label="Filtrar situação dos professores" value={teacherStatus} onChange={(event) => setTeacherStatus(event.target.value)}><option>Todos</option><option>Ativos</option><option>Suspensos</option></select></div>
           <div className="directory-list">
             {filteredTeachers.length === 0 ? <div className="directory-empty"><UserRoundCheck /><p>{teachers.length === 0 ? "Nenhum professor cadastrado ainda." : "Nenhum professor encontrado."}</p>{teachers.length === 0 && <small className="directory-empty-hint">Os professores aparecem aqui depois de aceitarem o convite da academia.</small>}</div> : filteredTeachers.map((teacher) => (
@@ -5510,17 +5505,23 @@ function StudentRankReviewPanel({ student, workouts, executions, canPromote, sav
 }
 
 function enrollmentForm(fee = 0) {
-  return { chargeFee: fee > 0, fee: fee > 0 ? fee.toFixed(2).replace(".", ",") : "", monthlyPayment: "", feePayment: "", paymentNote: "", installments: 1, feeInstallments: 1 };
+  return { chargeFee: fee > 0, fee: fee > 0 ? fee.toFixed(2).replace(".", ",") : "", monthlyPayment: "", feePayment: "", monthlyMethods: [{ method: "pix" as PaymentMethod, amount: "" }], feeMethods: [{ method: "pix" as PaymentMethod, amount: "" }], paymentNote: "", installments: 1, feeInstallments: 1 };
 }
 type EnrollmentForm = ReturnType<typeof enrollmentForm>;
 function enrollmentPayload(value: EnrollmentForm, monthly: number) {
   const registrationFee = value.chargeFee ? Number(value.fee.replace(",", ".")) : 0;
-  return { registrationFee, monthlyPayment: value.monthlyPayment, feePayment: registrationFee > 0 ? value.feePayment : "", paymentNote: value.paymentNote.trim().slice(0, 240),
+  const parts = (rows: EnrollmentForm["monthlyMethods"], status: string, total: number) => status === "paid" ? rows.map((row) => ({ method: row.method, amount: Number(row.amount.replace(",", ".")) })).filter((row) => Number.isFinite(row.amount) && row.amount > 0 && row.amount <= total) : [];
+  const monthlyParts = parts(value.monthlyMethods, value.monthlyPayment, monthly);
+  const feeParts = parts(value.feeMethods, value.feePayment, registrationFee);
+  return { registrationFee, monthlyPayment: value.monthlyPayment === "paid" ? (monthlyParts[0]?.method ?? "") : value.monthlyPayment, feePayment: value.feePayment === "paid" ? (feeParts[0]?.method ?? "") : registrationFee > 0 ? value.feePayment : "", monthlyPaymentParts: monthlyParts, feePaymentParts: feeParts, paymentNote: value.paymentNote.trim().slice(0, 240),
     installments: monthly > 0 ? value.installments : 1, feeInstallments: registrationFee > 0 ? value.feeInstallments : 1 };
 }
 function enrollmentError(value: EnrollmentForm, monthly: number) {
-  const { registrationFee, installments, feeInstallments } = enrollmentPayload(value, monthly);
+  const { registrationFee, installments, feeInstallments, monthlyPaymentParts, feePaymentParts } = enrollmentPayload(value, monthly);
   if (value.chargeFee && (!/^\d+([,.]\d{1,2})?$/.test(value.fee) || !Number.isFinite(registrationFee) || registrationFee <= 0)) return "Informe o valor da matrícula ou desmarque a cobrança.";
+  for (const [status, rows, amount, label] of [[value.monthlyPayment, monthlyPaymentParts, monthly, "mensalidade"], [value.feePayment, feePaymentParts, registrationFee, "matrícula"]] as const) {
+    if (status === "paid" && (!rows.length || Math.round(rows.reduce((sum, row) => sum + row.amount, 0) * 100) !== Math.round(amount * 100))) return `A soma das formas de pagamento da ${label} precisa ser igual a ${amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}.`;
+  }
   if ((installments > 1 && monthly * 100 < installments) || (feeInstallments > 1 && registrationFee * 100 < feeInstallments)) return "Cada parcela precisa ter pelo menos um centavo.";
   return null;
 }
@@ -5543,6 +5544,8 @@ function EnrollmentFields({ value, change, monthly, due, charges = [], code }: {
     const amount = row && locked(row) ? row.amount : isFee ? enrollmentPayload(value, monthly).registrationFee : monthly;
     if (!(amount > 0)) return null;
     const key = isFee ? "feePayment" : "monthlyPayment";
+    const methodsKey = isFee ? "feeMethods" : "monthlyMethods";
+    const methods = value[methodsKey];
     const count = isFee ? "feeInstallments" : "installments";
     const paid = row?.status === "paid";
     const date = isFee ? fee?.dueDate || todayIso() : due || todayIso();
@@ -5550,14 +5553,19 @@ function EnrollmentFields({ value, change, monthly, due, charges = [], code }: {
       <label>{isFee ? "Matrícula" : "Mensalidade"}{row?.installmentGroupId ? " · 1ª parcela" : row?.receivedAmount ? " · saldo" : ""} · {price(amount)}
         <select value={value[count] > 1 ? "split" : value[key]} onChange={(e) => {
           const split = e.target.value === "split";
-          change({ ...value, [key]: split ? "" : e.target.value, [count]: split ? 2 : 1 });
+          change({ ...value, [key]: split ? "" : e.target.value, [count]: split ? 2 : 1, [methodsKey]: methods.map((row) => ({ ...row, amount: "" })) });
         }}>
-          <option value="">{paid ? "Pago · " + paymentMethodLabel(row.paymentMethod) + " (manter)" : "A receber"}</option>
+          <option value="">A receber</option>
           {!locked(row) && <option value="split">Parcelar no Financeiro</option>}
-          {(["pix","cartao_credito","cartao_debito","dinheiro","cheque","outros","transferencia","boleto"] as const).map((method) =>
-            <option key={method} value={method}>{paid ? "Corrigir para" : "Já pagou em"} {paymentMethodLabel(method)}</option>)}
+          {!locked(row) && <option value="paid">Já pago</option>}
+          {locked(row) && paid && <option value={row.paymentMethod ?? ""}>Pago · {paymentMethodLabel(row.paymentMethod)} (manter)</option>}
         </select>
       </label>
+      {value[key] === "paid" && <div className="enrollment-payment-methods"><strong>Forma de pagamento</strong>{methods.map((part, index) => <div className="enrollment-payment-method-row" key={index}>
+        <label><span className="sr-only">Forma {index + 1}</span><select value={part.method} onChange={(event) => change({ ...value, [methodsKey]: methods.map((item, i) => i === index ? { ...item, method: event.target.value as PaymentMethod } : item) })}>{(["pix","cartao_debito","cartao_credito","dinheiro","boleto","cheque","transferencia","outros"] as const).map((method) => <option key={method} value={method}>{paymentMethodLabel(method)}</option>)}</select></label>
+        <label><span className="sr-only">Valor recebido</span><input inputMode="decimal" placeholder="Valor (R$)" value={part.amount} onChange={(event) => change({ ...value, [methodsKey]: methods.map((item, i) => i === index ? { ...item, amount: event.target.value.replace(/[^0-9.,]/g, "") } : item) })} /></label>
+        {methods.length > 1 && <button type="button" aria-label="Remover forma de pagamento" onClick={() => change({ ...value, [methodsKey]: methods.filter((_, i) => i !== index) })}>Remover</button>}
+      </div>)}<button type="button" className="add-payment-method" onClick={() => change({ ...value, [methodsKey]: [...methods, { method: "pix", amount: "" }] })}>+ Adicionar outra forma de pagamento</button><small>Informe os valores. A soma deve corresponder ao total já recebido.</small></div>}
       {value[count] > 1 && <><label>Parcelas a cada 30 dias<select value={value[count]} onChange={(e) => change({ ...value, [count]: Number(e.target.value) })}>
         {Array.from({ length: 11 }, (_, i) => <option key={i} value={i+2}>{i+2} vezes</option>)}
       </select></label><small>{suggestInstallments(amount, value[count], date).map((part) => formatDate(part.dueDate) + " · " + price(part.amount)).join(" / ")}</small></>}
@@ -5574,7 +5582,7 @@ function EnrollmentFields({ value, change, monthly, due, charges = [], code }: {
   </fieldset>;
 }
 
-type PendingStudent = { registrationFee?: number; id: string; name: string; email: string | null; phone: string | null; plan: string | null; planId: string | null; discountType: "amount" | "percent" | null; discountValue: number; firstDueDate: string | null; planStartedAt?: string | null; planEndsAt?: string | null; cpf: string | null; birthDate: string | null; address: string | null; controlIdUserId: number | null; faceEnrolled: boolean };
+type PendingStudent = { registrationFee?: number; id: string; name: string; email: string | null; username?: string | null; loginMethod?: StudentLoginMethod | null; phone: string | null; plan: string | null; planId: string | null; discountType: "amount" | "percent" | null; discountValue: number; firstDueDate: string | null; planStartedAt?: string | null; planEndsAt?: string | null; cpf: string | null; birthDate: string | null; address: string | null; controlIdUserId: number | null; faceEnrolled: boolean };
 
 const pendingFields: Array<[keyof PendingStudent, string]> = [["phone", "Telefone / WhatsApp"], ["email", "E-mail"], ["cpf", "CPF"], ["birthDate", "Data de nascimento"], ["address", "Endereço"], ["plan", "Plano"]];
 
@@ -5587,6 +5595,9 @@ function pendingMissing(item: PendingStudent) {
 
 function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, onCancel }: { items: PendingStudent[]; charges: MonthlyCharge[]; academyId: string; plans: BillingPlan[]; onFeedback: (message: string) => void; onCancel: (item: PendingStudent) => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const [pendingPassword, setPendingPassword] = useState<{ id: string; value: string } | null>(null);
+  const [pendingResetCompleteId, setPendingResetCompleteId] = useState<string | null>(null);
+  const [resettingPendingId, setResettingPendingId] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", phone: "", email: "", cpf: "", birthDate: "", address: "", controlIdUserId: "", faceEnrolled: false, planId: "", discountType: "" as "" | "amount" | "percent", discountValue: "", planStartedAt: "", planEndsAt: "", planEndsAtManual: false });
   const [billing, setBilling] = useState(enrollmentForm);
   const monthly = applyDiscount(plans.find((p) => p.id === form.planId)?.price ?? 0, form.discountType, form.discountValue.replace(",", "."));
@@ -5600,6 +5611,27 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
     const currentPlanId = item.planId ?? "";
     setForm({ name: item.name, planId: currentPlanId, discountType: item.discountType ?? "", discountValue: item.discountValue ? String(item.discountValue).replace(".", ",") : "", planStartedAt: item.planStartedAt ?? item.firstDueDate ?? todayIso(), planEndsAt: item.planEndsAt ?? item.firstDueDate ?? "", planEndsAtManual: Boolean(item.planEndsAt), phone: item.phone ?? "", email: item.email ?? "", cpf: item.cpf ?? "", birthDate: item.birthDate ?? "", address: item.address ?? "", controlIdUserId: item.controlIdUserId === null ? "" : String(item.controlIdUserId), faceEnrolled: item.faceEnrolled });
     setBilling(enrollmentForm(item.registrationFee ?? charges.find((row) => row.id === "registration-fee-" + item.id)?.amount));
+  }
+
+  function generatePendingPassword(item: PendingStudent) {
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    const random = crypto.getRandomValues(new Uint32Array(12));
+    const value = `${alphabet[random[0] % alphabet.length]}${alphabet[random[1] % alphabet.length]}${alphabet[random[2] % alphabet.length]}${alphabet[random[3] % alphabet.length]}-${random[4] % 10}${random[5] % 10}${random[6] % 10}${random[7] % 10}${alphabet[random[8] % alphabet.length]}${alphabet[random[9] % alphabet.length]}${random[10] % 10}${random[11] % 10}`;
+    setPendingPassword({ id: item.id, value });
+  }
+
+  async function resetPendingPasswordFor(item: PendingStudent) {
+    if (!functions || !pendingPassword || pendingPassword.id !== item.id) { onFeedback("Gere a senha temporária antes de confirmar."); return; }
+    if (pendingPassword.value.length < 10 || !/[A-Za-z]/.test(pendingPassword.value) || !/\d/.test(pendingPassword.value)) { onFeedback("Use uma senha temporária com ao menos 10 caracteres, letras e números."); return; }
+    setResettingPendingId(item.id);
+    try {
+      await httpsCallable(functions, "resetPendingStudentPassword")({ academyId, codeId: item.id, newPassword: pendingPassword.value });
+      onFeedback("Senha temporária definida. Copie e entregue ao aluno por um canal seguro; ele precisará criar uma nova senha depois de ativar o convite.");
+      setPendingResetCompleteId(item.id);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      onFeedback(withErrorReference(code === "functions/failed-precondition" && error instanceof Error ? error.message : "Não foi possível redefinir a senha deste convite.", error));
+    } finally { setResettingPendingId(null); }
   }
 
   async function save(event: React.FormEvent<HTMLFormElement>, item: PendingStudent) {
@@ -5652,7 +5684,8 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
     <p>O código serve para o aluno entrar. Você já pode editar o cadastro e registrar pagamentos.</p>
     <ul>{items.map((item) => {
       const missing = pendingMissing(item);
-      const whatsapp = whatsappMessageHref(item.phone, welcomeStudentMessage({ name: item.name, academyName, code: item.id, appUrl: origin, email: item.email || undefined }));
+      const loginInstruction = item.loginMethod === "username" ? `Crie o acesso com o usuário ${item.username ?? "informado pela academia"} e escolha uma senha.` : item.loginMethod === "google" ? `Use Continuar com Google com o e-mail ${item.email ?? "informado pela academia"}.` : item.email ? `Crie o acesso com o e-mail ${item.email} e escolha uma senha.` : "Crie um usuário e uma senha.";
+      const whatsapp = whatsappMessageHref(item.phone, welcomeStudentMessage({ name: item.name, academyName, code: item.id, appUrl: origin, loginInstruction }));
       const open = openId === item.id;
       return <li key={item.id} className={open ? "open" : undefined}>
         <div className="pending-row">
@@ -5666,7 +5699,9 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
           </div>
         </div>
         {open && <div className="pending-detail">
+          <p className="pending-complete"><strong>Login configurado:</strong> {item.loginMethod === "username" ? `Usuário ${item.username ?? "não informado"} + senha escolhida pelo aluno` : item.loginMethod === "google" ? `Google · ${item.email ?? "e-mail não informado"}` : item.email ? `E-mail e senha · ${item.email}` : "Convite antigo; login definido na ativação"}</p>
           {missing.length > 0 ? <div className="pending-missing"><strong>Pendente</strong><ul>{missing.map((label) => <li key={label}>{label}</li>)}</ul></div> : <p className="pending-complete">Nada pendente. Falta só o aluno ativar o acesso.</p>}
+          {item.loginMethod !== "google" && <div className="pending-password-reset"><strong>Recuperação de acesso</strong><small>Se o aluno já criou a conta e esqueceu a senha, defina uma senha temporária. Ela não fica salva neste cadastro e deverá ser trocada após a ativação.</small><button type="button" className="detail-secondary" onClick={() => { setPendingPassword((current) => current?.id === item.id ? null : { id: item.id, value: "" }); setPendingResetCompleteId(null); }}>{pendingPassword?.id === item.id ? "Cancelar redefinição" : "Redefinir senha temporária"}</button>{pendingPassword?.id === item.id && <div className="pending-password-controls"><label>Senha temporária<input type="text" value={pendingPassword.value} onChange={(event) => { setPendingPassword({ id: item.id, value: event.target.value }); setPendingResetCompleteId(null); }} autoComplete="off" /></label><button type="button" className="detail-secondary" onClick={() => { generatePendingPassword(item); setPendingResetCompleteId(null); }}>Gerar senha forte</button>{pendingResetCompleteId === item.id ? <button type="button" className="detail-save" onClick={() => void navigator.clipboard?.writeText(pendingPassword.value).then(() => onFeedback("Senha copiada. Entregue-a ao aluno por um canal seguro."))}>Copiar senha para entregar</button> : <button type="button" className="detail-save" disabled={resettingPendingId === item.id || !pendingPassword.value} onClick={() => void resetPendingPasswordFor(item)}>{resettingPendingId === item.id ? "Definindo..." : "Definir senha temporária"}</button>}</div>}</div>}
           <form className="pending-form" onSubmit={(event) => void save(event, item)}>
             <label className="wide">Plano do aluno
               <select value={form.planId} onChange={(event) => { const nextPlanId = event.target.value; const nextPlan = plans.find((plan) => plan.id === nextPlanId); setForm({ ...form, planId: nextPlanId, planEndsAt: form.planStartedAt ? addPlanMonthsIso(form.planStartedAt, planIntervalMonths(nextPlan?.interval)) : form.planEndsAt, planEndsAtManual: false }); }}>
@@ -5752,6 +5787,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   const [temporaryPassword, setTemporaryPassword] = useState("");
   const [showPasswordReset, setShowPasswordReset] = useState(false);
   const [resettingPassword, setResettingPassword] = useState(false);
+  const [passwordResetComplete, setPasswordResetComplete] = useState(false);
   const [releasingAccess, setReleasingAccess] = useState(false);
   const [approvingRank, setApprovingRank] = useState(false);
   const [syncingControlId, setSyncingControlId] = useState(false);
@@ -5818,8 +5854,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     }, (error) => console.error("Não foi possível carregar os professores.", error));
     const unsubscribePending = onSnapshot(collection(db, "academies", access.academyId, "pendingStudents"), (snapshot) => {
       setPendingStudents(snapshot.docs.map((item) => {
-        const data = item.data() as { name?: string; email?: string | null; phone?: string | null; plan?: string | null; planId?: string | null; discountType?: string | null; discountValue?: number | null; firstDueDate?: string | null; planStartedAt?: string | null; planEndsAt?: string | null; cpf?: string | null; birthDate?: string | null; address?: string | null; controlIdUserId?: number | null; faceEnrolled?: boolean };
-        return { registrationFee: item.data().registrationFee, id: item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, phone: data.phone ?? null, plan: data.plan ?? null, planId: data.planId ?? null, discountType: data.discountType === "amount" || data.discountType === "percent" ? data.discountType : null, discountValue: Number(data.discountValue ?? 0), firstDueDate: data.firstDueDate ?? null, planStartedAt: data.planStartedAt ?? null, planEndsAt: data.planEndsAt ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, address: data.address ?? null, controlIdUserId: Number.isInteger(data.controlIdUserId) ? Number(data.controlIdUserId) : null, faceEnrolled: data.faceEnrolled === true };
+        const data = item.data() as { name?: string; email?: string | null; username?: string | null; loginMethod?: StudentLoginMethod | null; phone?: string | null; plan?: string | null; planId?: string | null; discountType?: string | null; discountValue?: number | null; firstDueDate?: string | null; planStartedAt?: string | null; planEndsAt?: string | null; cpf?: string | null; birthDate?: string | null; address?: string | null; controlIdUserId?: number | null; faceEnrolled?: boolean };
+        return { registrationFee: item.data().registrationFee, id: item.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, username: data.username ?? null, loginMethod: data.loginMethod ?? null, phone: data.phone ?? null, plan: data.plan ?? null, planId: data.planId ?? null, discountType: data.discountType === "amount" || data.discountType === "percent" ? data.discountType : null, discountValue: Number(data.discountValue ?? 0), firstDueDate: data.firstDueDate ?? null, planStartedAt: data.planStartedAt ?? null, planEndsAt: data.planEndsAt ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, address: data.address ?? null, controlIdUserId: Number.isInteger(data.controlIdUserId) ? Number(data.controlIdUserId) : null, faceEnrolled: data.faceEnrolled === true };
       }));
     }, () => setPendingStudents([]));
     const unsubscribePlans = onSnapshot(collection(db, "academies", access.academyId, "plans"), (snapshot) => {
@@ -5846,6 +5882,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
           id: invite.id,
           name: invite.name,
           email: invite.email ?? null,
+          username: invite.username ?? null,
+          loginMethod: invite.loginMethod ?? null,
           phone: invite.phone ?? null,
           cpf: invite.cpf ?? null,
           birthDate: invite.birthDate ?? null,
@@ -5886,6 +5924,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   const waitingById = new Map<string, PendingStudent>();
   for (const invite of pendingInvites) {
     waitingById.set(invite.id, { id: invite.id, name: invite.name, phone: invite.phone ?? null, email: invite.email ?? null,
+      username: invite.username ?? null, loginMethod: invite.loginMethod ?? null,
       cpf: invite.cpf ?? null, birthDate: invite.birthDate ?? null, address: invite.address ?? null, plan: invite.plan,
       planId: invite.planId ?? null, registrationFee: invite.registrationFee, discountType: invite.discountType ?? null,
       discountValue: invite.discountValue ?? 0, firstDueDate: invite.initialDueDate ?? null, planStartedAt: invite.planStartedAt ?? null, planEndsAt: invite.planEndsAt ?? null, controlIdUserId: null, faceEnrolled: false });
@@ -5923,13 +5962,13 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   const filteredStudents = visibleDirectoryStudents.filter((student) => {
     const payment = paymentForStudent(student);
     const accessStatus = student.archived ? "archived" : student.active === false ? "inactive" : student.accessBlocked ? "blocked" : "active";
-    return matchesSearch(search, student.name, student.email, student.phone, student.cpf, student.plan, studentProgram(student)) &&
+    return matchesSearch(search, student.name, student.email, student.username, student.loginIdentifier, student.phone, student.cpf, student.plan, studentProgram(student)) &&
       (programFilter === "Todos" || studentProgram(student) === programFilter) &&
       (planFilter === "Todos" || (student.plan || "Sem plano") === planFilter) &&
       (billingFilter === "Todos" || payment === billingFilter) &&
       (accessFilter === "Todos" ? !student.archived : accessStatus === accessFilter);
   });
-  const waitingStudents = Array.from(waitingById.values()).filter((item) => !claimedCodes.has(item.id) && matchesSearch(search, item.name, item.email, item.phone, item.plan));
+  const waitingStudents = Array.from(waitingById.values()).filter((item) => !claimedCodes.has(item.id) && matchesSearch(search, item.name, item.email, item.username, item.phone, item.plan));
   useEffect(() => {
     // Limpeza de segurança: se o aluno já ativou e o registro não saiu, a gestão remove.
     if (!db || access.role !== "admin") return;
@@ -6263,14 +6302,13 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     setResettingPassword(true);
     try {
       await httpsCallable<{ academyId: string; targetUserId: string; newPassword: string }, { ok: boolean }>(functions, "resetMemberPassword")({ academyId: access.academyId, targetUserId: selectedStudent.id, newPassword: temporaryPassword });
-      onFeedback("Senha temporária definida. Entregue-a ao aluno por um canal seguro; ele será obrigado a trocá-la ao entrar.");
-      setTemporaryPassword("");
-      setShowPasswordReset(false);
+      onFeedback("Senha temporária definida. Copie e entregue ao aluno por um canal seguro; ele será obrigado a trocá-la ao entrar.");
+      setPasswordResetComplete(true);
     } catch (error) {
       const code = (error as { code?: string }).code;
-      onFeedback(code === "functions/failed-precondition"
+      onFeedback(withErrorReference(code === "functions/failed-precondition"
         ? "Esse aluno ainda não ativou o próprio acesso."
-        : "Não foi possível redefinir a senha agora.");
+        : "Não foi possível redefinir a senha agora.", error));
     } finally {
       setResettingPassword(false);
     }
@@ -6373,7 +6411,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       <section className="directory-layout">
         <article className="workspace-panel directory-panel">
           <header><div><span>CADASTROS DA ACADEMIA</span><h3>{filteredStudents.length} de {visibleDirectoryStudents.length} alunos</h3></div>{access.role === "admin" && <div className="directory-controlid-actions compact-actions"><small className="compact-actions-note">{selectedControlIdStudents.length ? `${selectedControlIdStudents.length} selecionado(s)` : "Marque alunos para sincronizar"}</small><button type="button" onClick={() => void syncSelectedStudentsWithControlId()} disabled={syncingControlIdSelection || selectedControlIdStudents.length === 0}>{syncingControlIdSelection ? "Sincronizando..." : "Sincronizar selecionados"}</button><button type="button" onClick={() => void syncAllStudentsWithControlId()} disabled={syncingControlIdSelection || visibleDirectoryStudents.every((student) => student.pendingActivation)}>{syncingControlIdSelection ? "Aguarde..." : "Sincronizar todos"}</button></div>}</header>
-          <div className="workspace-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} type="search" aria-label="Buscar por nome, e-mail, CPF ou telefone" placeholder="Nome, e-mail, CPF ou telefone" /></div>
+          <div className="workspace-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} type="search" aria-label="Buscar por nome, login, CPF ou telefone" placeholder="Nome, e-mail, usuário, CPF ou telefone" /></div>
           {access.role === "admin" && <>
             <div className="student-program-counts" aria-label="Quantidade de alunos por programa">
               {studentRankOrder.map((rank) => { const program = studentRankProgram[rank]; return <button type="button" key={program} className={programFilter === program ? "active" : ""} onClick={() => setProgramFilter((current) => current === program ? "Todos" : program)}><span>{program}</span><b>{programCounts[program] ?? 0}</b></button>; })}
@@ -6405,7 +6443,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
              <StudentRankReviewPanel student={selectedStudent} workouts={studentWorkouts} executions={studentExecutions} canPromote={access.role === "admin" || access.role === "teacher"} saving={approvingRank} onPromote={() => void approveNextStudentRank()} />
             <div className="student-profile-sections"><section><span>PROGRAMA ATUAL</span>{studentWorkouts.length > 0 ? studentWorkouts.slice(0, 3).map((workout) => <div className="student-profile-row" key={workout.id}><div><strong>{displayWorkoutName(workout.name)}</strong><small>{workout.exerciseIds.length} exercícios · publicado para o aluno</small></div><em>Ativo</em></div>) : <p className="student-profile-empty">Nenhum treino publicado ainda.</p>}</section><section><span>EVOLUÇÃO FÍSICA</span>{studentAssessments.length > 0 ? <div className="student-profile-metrics"><div><small>Peso atual</small><strong>{studentAssessments[0].weight} kg</strong></div><div><small>Altura</small><strong>{studentAssessments[0].height} cm</strong></div><div><small>Bíceps</small><strong>{studentAssessments[0].biceps ? `${studentAssessments[0].biceps} cm` : "Não informado"}</strong></div><div><small>Gordura</small><strong>{studentAssessments[0].bodyFat ? `${studentAssessments[0].bodyFat}%` : "Não informado"}</strong></div></div> : <p className="student-profile-empty">Nenhuma avaliação física registrada.</p>}</section><section><span>FINANCEIRO</span>{studentCharges.length > 0 ? <div className="student-profile-row"><div><strong>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Há cobrança pendente" : "Pagamentos em dia"}</strong><small>{studentCharges.length} cobrança(s) · próxima: {formatDate(studentCharges[0].dueDate)}</small></div><em>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Acompanhar" : "Regular"}</em></div> : <p className="student-profile-empty">Nenhuma cobrança registrada.</p>}</section></div>
             <div className="student-profile-actions"><button type="button" onClick={() => onNavigate("Treinos", selectedStudent.id)}><Dumbbell size={15} /> Montar treino</button><button type="button" onClick={() => onNavigate("Avaliações", selectedStudent.id)}><Activity size={15} /> Nova avaliação</button>{access.role === "admin" && <><button type="button" className={financialOpen ? "is-open" : ""} onClick={() => setFinancialOpen((current) => !current)}><WalletCards size={15} /> {financialOpen ? "Ocultar financeiro" : "Ver financeiro"}</button><details className="student-more-options"><summary><MoreHorizontal size={15} /> Mais opções</summary><div className="published-actions-popover"><button type="button" onClick={() => void syncStudentWithControlId()} disabled={syncingControlId}><ShieldCheck size={15} /> {syncingControlId ? "Enfileirando…" : "Sincronizar catraca"}</button>{!selectedStudent.controlIdUserId && <button type="button" onClick={() => void linkExistingControlIdStudent()} disabled={syncingControlId}><ShieldCheck size={15} /> Vincular ID existente</button>}</div></details></>}</div>
-            {access.role === "admin" && financialOpen && <section className="student-finance-inline"><header><div><span>CONDIÇÃO FINANCEIRA</span><strong>Resumo de {selectedStudent.name}</strong><small>Visão exclusiva deste cadastro; nenhuma navegação para o financeiro geral.</small></div><WalletCards /></header><div className="student-finance-grid"><div><small>Mês de entrada</small><strong>{formatMonth(entryDate)}</strong></div><div><small>Plano atual</small><strong>{selectedStudent.plan || "Sem plano"}</strong></div><div><small>Início do plano</small><strong>{selectedStudent.planStartedAt ? formatDate(selectedStudent.planStartedAt) : "Não informado"}</strong></div><div><small>Fim do plano</small><strong>{selectedStudent.planEndsAt ? formatDate(selectedStudent.planEndsAt) : nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Inscrição</small><strong>{registrationCharge ? registrationCharge.status === "paid" ? "Paga" : "Pendente" : "Não lançada"}</strong></div><div><small>Próximo vencimento</small><strong>{nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Status</small><strong className={financialStatus === "Pagamentos em dia" ? "finance-ok" : financialStatus === "Há vencimento atrasado" ? "finance-alert" : ""}>{financialStatus}</strong></div><div><small>Total já pago</small><strong className="finance-ok">{moneyBRL(orderedCharges.filter((charge) => charge.status === "paid").reduce((sum, charge) => sum + charge.amount, 0) + studentSales.reduce((sum, sale) => sum + sale.amount, 0))}</strong></div></div>{orderedCharges.length + studentSales.length > 0 ? <><h4 className="student-finance-history-title">Histórico · {orderedCharges.length + studentSales.length} {orderedCharges.length + studentSales.length === 1 ? "lançamento" : "lançamentos"}</h4><div className="student-finance-history">{[...orderedCharges.map((charge) => ({ id: charge.id, date: charge.dueDate, title: charge.planName, kind: isRegistrationCharge(charge) ? "Inscrição" : charge.chargeType === "service" ? "Compra / serviço" : "Mensalidade", amount: charge.amount, paid: charge.status === "paid", method: charge.paymentMethod ? paymentMethodLabel(charge.paymentMethod) : null })), ...studentSales.map((sale) => ({ id: `sale-${sale.id}`, date: sale.date, title: sale.description, kind: "Compra no balcão", amount: sale.amount, paid: true, method: sale.paymentMethod ? paymentMethodLabel(sale.paymentMethod as PaymentMethod) : null }))].sort((a, b) => b.date.localeCompare(a.date)).map((entry) => <div key={entry.id}><span><strong>{entry.title}</strong><small>{entry.kind} · {entry.date ? formatDate(entry.date) : "sem data"}{entry.method ? ` · ${entry.method}` : ""}</small></span><b>{moneyBRL(entry.amount)}</b><em className={entry.paid ? "finance-paid" : "finance-pending"}>{entry.paid ? "Paga" : "Pendente"}</em></div>)}</div></> : <p className="student-finance-empty">Nenhuma cobrança foi lançada para este aluno. Gere a inscrição ou a mensalidade no financeiro para acompanhar aqui.</p>}</section>}
+            {access.role === "admin" && financialOpen && <section className="student-finance-inline"><header><div><span>CONDIÇÃO FINANCEIRA</span><strong>Resumo de {selectedStudent.name}</strong><small>Visão exclusiva deste cadastro; nenhuma navegação para o financeiro geral.</small></div><WalletCards /></header><div className="student-finance-grid"><div><small>Mês de entrada</small><strong>{formatMonth(entryDate)}</strong></div><div><small>Plano atual</small><strong>{selectedStudent.plan || "Sem plano"}</strong></div><div><small>Início do plano</small><strong>{selectedStudent.planStartedAt ? formatDate(selectedStudent.planStartedAt) : "Não informado"}</strong></div><div><small>Fim do plano</small><strong>{selectedStudent.planEndsAt ? formatDate(selectedStudent.planEndsAt) : nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Inscrição</small><strong>{registrationCharge ? registrationCharge.status === "paid" ? "Paga" : "Pendente" : "Não lançada"}</strong></div><div><small>Próximo vencimento</small><strong>{nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Status</small><strong className={financialStatus === "Pagamentos em dia" ? "finance-ok" : financialStatus === "Há vencimento atrasado" ? "finance-alert" : ""}>{financialStatus}</strong></div><div><small>Total já pago</small><strong className="finance-ok">{moneyBRL(orderedCharges.filter((charge) => charge.status === "paid").reduce((sum, charge) => sum + charge.amount, 0) + studentSales.reduce((sum, sale) => sum + sale.amount, 0))}</strong></div></div>{orderedCharges.length + studentSales.length > 0 ? <><h4 className="student-finance-history-title">Histórico · {orderedCharges.length + studentSales.length} {orderedCharges.length + studentSales.length === 1 ? "lançamento" : "lançamentos"}</h4><div className="student-finance-history">{[...orderedCharges.map((charge) => ({ id: charge.id, date: charge.dueDate, title: charge.planName, kind: isRegistrationCharge(charge) ? "Inscrição" : charge.chargeType === "service" ? "Compra / serviço" : "Mensalidade", amount: charge.amount, paid: charge.status === "paid", method: charge.status === "paid" ? chargePaymentLabel(charge) : null })), ...studentSales.map((sale) => ({ id: `sale-${sale.id}`, date: sale.date, title: sale.description, kind: "Compra no balcão", amount: sale.amount, paid: true, method: sale.paymentMethod ? paymentMethodLabel(sale.paymentMethod as PaymentMethod) : null }))].sort((a, b) => b.date.localeCompare(a.date)).map((entry) => <div key={entry.id}><span><strong>{entry.title}</strong><small>{entry.kind} · {entry.date ? formatDate(entry.date) : "sem data"}{entry.method ? ` · ${entry.method}` : ""}</small></span><b>{moneyBRL(entry.amount)}</b><em className={entry.paid ? "finance-paid" : "finance-pending"}>{entry.paid ? "Paga" : "Pendente"}</em></div>)}</div></> : <p className="student-finance-empty">Nenhuma cobrança foi lançada para este aluno. Gere a inscrição ou a mensalidade no financeiro para acompanhar aqui.</p>}</section>}
             {canAccessStudentMessages && <StudentMessagesPanel messages={studentMessages} body={messageBody} sending={sendingMessage} onBodyChange={setMessageBody} onSend={sendInternalMessage} />}
             {canAccessStudentMessages && <StudentWhatsAppPanel student={selectedStudent} onFeedback={onFeedback} />}
             {access.role === "admin" && <StudentAnamnesisPanel student={selectedStudent} onFeedback={onFeedback} />}
@@ -6414,7 +6452,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
             <details ref={studentEditDetailsRef} className="student-profile-collapse"><summary><span><small>CADASTRO E ACESSO</small><strong>Dados pessoais, plano e permissões</strong></span><ChevronDown /></summary><div className="student-profile-collapse-content">
               {access.role === "admin" ? <form className="student-detail-form" onSubmit={saveStudent}>
             <label>Nome completo<input value={editName} onChange={(event) => setEditName(capitalizeName(event.target.value))} autoComplete="name" required /></label>
-              <label>Login de contato<input type="email" value={editEmail} onChange={(event) => setEditEmail(event.target.value)} autoComplete="email" placeholder="E-mail opcional" /></label>
+              <div className="protected-field"><span>Identificação para entrar</span><strong>{selectedStudent.loginIdentifier ?? selectedStudent.username ?? selectedStudent.email ?? "Não registrada"}</strong><small>{selectedStudent.loginMethod === "username" ? "Usuário e senha; a gestão pode redefinir a senha." : selectedStudent.loginMethod === "google" ? "Conta Google vinculada a este e-mail." : selectedStudent.loginMethod === "email_password" ? "E-mail e senha do aplicativo." : "Conta antiga. Confirme com o aluno o login que ele ativou."}</small></div>
+              <label>E-mail de contato<input type="email" value={editEmail} onChange={(event) => setEditEmail(event.target.value)} autoComplete="email" placeholder="E-mail opcional" /></label>
               <label>Telefone<input value={editPhone} onChange={(event) => setEditPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /></label>
               <label>CPF<input value={editCpf} onChange={(event) => setEditCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label>
               <label>Data de nascimento<input type="date" value={editBirthDate} onChange={(event) => setEditBirthDate(event.target.value)} max={todayIso()} /><small>{calculateAge(editBirthDate) !== null ? `${calculateAge(editBirthDate)} anos` : "Usada para idade e mensagem de aniversário."}</small></label>
@@ -6429,7 +6468,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
               {access.role === "admin" && <label>Professor responsável<select value={editTeacherId} onChange={(event) => setEditTeacherId(event.target.value)}><option value="">Sem professor definido</option>{teachers.filter((teacher) => teacher.active !== false || teacher.id === editTeacherId).map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.name}{teacher.active === false ? " · inativo" : ""}</option>)}</select><small>Lista os professores vinculados a esta academia.</small></label>}
               <button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : "Salvar alterações"}</button>
             </form> : <p className="student-profile-empty student-profile-readonly">A edição de dados pessoais e permissões é exclusiva da gestão.</p>}
-            {access.role === "admin" && <section className="member-password-reset"><div><span>SEGURANÇA DE ACESSO</span><strong>Senha temporária</strong><p>A senha não é salva no sistema. Ao entrar, o aluno será obrigado a criar a própria senha.</p></div><button className="detail-secondary" type="button" onClick={() => { setShowPasswordReset((current) => !current); setTemporaryPassword(""); }}>{showPasswordReset ? "Cancelar" : "Redefinir senha"}</button>{showPasswordReset && <form onSubmit={resetStudentPassword}><label>Senha temporária<input type="text" value={temporaryPassword} onChange={(event) => setTemporaryPassword(event.target.value)} autoComplete="off" minLength={10} required /></label><div><button className="detail-secondary" type="button" onClick={generateTemporaryPassword}>Gerar senha forte</button><button className="detail-save" type="submit" disabled={resettingPassword || !temporaryPassword}>{resettingPassword ? "Definindo..." : "Confirmar senha temporária"}</button></div></form>}</section>}
+            {access.role === "admin" && <section className="member-password-reset"><div><span>SEGURANÇA DE ACESSO</span><strong>Senha temporária</strong><p>A senha não é salva no sistema. Ao entrar, o aluno será obrigado a criar a própria senha.</p></div><button className="detail-secondary" type="button" onClick={() => { setShowPasswordReset((current) => !current); setTemporaryPassword(""); setPasswordResetComplete(false); }}>{showPasswordReset ? "Cancelar" : "Redefinir senha"}</button>{showPasswordReset && <form onSubmit={resetStudentPassword}><label>Senha temporária<input type="text" value={temporaryPassword} onChange={(event) => { setTemporaryPassword(event.target.value); setPasswordResetComplete(false); }} autoComplete="off" minLength={10} required /></label><div><button className="detail-secondary" type="button" onClick={generateTemporaryPassword}>Gerar senha forte</button>{passwordResetComplete ? <button className="detail-save" type="button" onClick={() => void navigator.clipboard?.writeText(temporaryPassword).then(() => onFeedback("Senha copiada. Entregue-a ao aluno por um canal seguro."))}>Copiar senha para entregar</button> : <button className="detail-save" type="submit" disabled={resettingPassword || !temporaryPassword}>{resettingPassword ? "Definindo..." : "Definir senha temporária"}</button>}</div></form>}</section>}
             {access.role === "admin" && <div className="student-account-actions"><button className="detail-toggle" type="button" onClick={toggleStudent}>{selectedStudent.archived || selectedStudent.active === false ? "Reativar cadastro" : "Suspender acesso"}</button>{!selectedStudent.archived && <button className="detail-danger" type="button" onClick={() => void archiveStudent()}>Remover da lista</button>}</div>}
             </div></details>
           </> : <div className="directory-empty detail-empty"><UserRoundCheck /><h3>Selecione um aluno</h3><p>Escolha um cadastro para visualizar e editar os dados.</p></div>}
@@ -7139,6 +7178,9 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   const access = useAccess();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [loginMethod, setLoginMethod] = useState<StudentLoginMethod>("email_password");
+  const [studentUsername, setStudentUsername] = useState("");
   const [phone, setPhone] = useState("");
   const [cpf, setCpf] = useState("");
   const [address, setAddress] = useState("");
@@ -7189,7 +7231,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   const { registrationFee, monthlyPayment, feePayment, installments, feeInstallments } = enrollmentPayload(signupBilling, discountedPrice);
   function signupCharges(studentId: string): MonthlyCharge[] {
     const rows: MonthlyCharge[] = [];
-    function add(amount: number, date: string, count: number, method: string, fee: boolean) {
+    function add(amount: number, date: string, count: number, method: string, paymentParts: Array<{ method: PaymentMethod; amount: number }>, fee: boolean) {
       if (!(amount > 0)) return;
       const id = (fee ? "registration-fee-" : "registration-") + studentId;
       const title = fee ? "Taxa de matrícula" : selectedPlanName;
@@ -7200,11 +7242,11 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
         origin: i ? "installment" : "student_registration", chargeType: fee ? "registration" : "monthly",
         ...(count > 1 ? { installmentGroupId: id, billingCycleDate: date, originalAmount: amount, basePlanName: title } : {}),
         ...(i ? { parentChargeId: id } : {}),
-        ...(method ? { status: "paid", paymentMethod: method as PaymentMethod } : { status: "pending" }),
+        ...(method ? { status: "paid", paymentMethod: paymentParts.length === 1 ? paymentParts[0].method : method as PaymentMethod, ...(paymentParts.length > 1 ? { paymentBreakdown: paymentParts } : {}) } : { status: "pending" }),
       }));
     }
-    add(discountedPrice, firstDueDate, installments, monthlyPayment, false);
-    add(registrationFee, todayIso(), feeInstallments, feePayment, true);
+    add(discountedPrice, firstDueDate, installments, monthlyPayment, enrollmentPayload(signupBilling, discountedPrice).monthlyPaymentParts, false);
+    add(registrationFee, todayIso(), feeInstallments, feePayment, enrollmentPayload(signupBilling, discountedPrice).feePaymentParts, true);
     return rows;
   }
 
@@ -7219,6 +7261,9 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
     setError(null);
     const random = Array.from(crypto.getRandomValues(new Uint32Array(2))).map((value) => value.toString(36).toUpperCase()).join("").slice(0, 8);
     const invitationCode = `DF-${random}`;
+    const studentInvitedEmail = loginMethod === "username" ? null : email.trim().toLowerCase() || null;
+    const studentContactEmail = loginMethod === "username" ? contactEmail.trim().toLowerCase() || null : email.trim().toLowerCase() || null;
+    const invitedUsername = role === "student" && loginMethod === "username" ? normalizeUsername(studentUsername) : null;
     try {
       if (db) {
         const codeRef = doc(db, "accessCodes", invitationCode);
@@ -7229,8 +7274,8 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
           academyId: access.academyId,
           role,
           invitedName: capitalizeName(name.trim()),
-          invitedEmail: email.trim() || null,
-          ...(role === "student" ? { phone: phone || null, cpf: cpf || null, address: address.trim() || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planInterval: selectedPlan?.interval ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, initialDueDate: selectedPlan ? firstDueDate : null, planStartedAt: selectedPlan ? planStartDate : null, planEndsAt: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, anatomyProfile, birthDate: birthDate || null } : { phone: phone || null, cpf: cpf || null, birthDate: birthDate || null, cref: cref.trim() || null, specialty: capitalizeName(specialty.trim()) || null }),
+          invitedEmail: role === "student" ? studentInvitedEmail : email.trim() || null,
+          ...(role === "student" ? { loginMethod, invitedUsername, contactEmail: studentContactEmail, phone: phone || null, cpf: cpf || null, address: address.trim() || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planInterval: selectedPlan?.interval ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, initialDueDate: selectedPlan ? firstDueDate : null, planStartedAt: selectedPlan ? planStartDate : null, planEndsAt: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, anatomyProfile, birthDate: birthDate || null } : { phone: phone || null, cpf: cpf || null, birthDate: birthDate || null, cref: cref.trim() || null, specialty: capitalizeName(specialty.trim()) || null }),
           active: true,
           createdBy: access.userId,
           createdAt: serverTimestamp(),
@@ -7244,7 +7289,9 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
           }
           batch.set(doc(db, "academies", access.academyId, "pendingStudents", invitationCode), {
             name: capitalizeName(name.trim()),
-            email: email.trim() || null,
+            email: studentContactEmail,
+            loginMethod,
+            username: invitedUsername,
             phone: phone || null,
             cpf: cpf || null,
             birthDate: birthDate || null,
@@ -7268,7 +7315,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
         const id = `local-${role}-${Date.now()}`;
         if (role === "student") {
           const students = readLocalCollection<RegisteredStudent>(access.academyId, "students");
-          writeLocalCollection(access.academyId, "students", [...students, { id, name: capitalizeName(name.trim()), email: email.trim() || null, phone: phone || null, cpf: cpf || null, address: address.trim() || null, birthDate: birthDate || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, planInterval: selectedPlan?.interval ?? null, initialDueDate: selectedPlan ? firstDueDate : null, nextBillingDate: selectedPlan ? firstDueDate : null, planStartedAt: selectedPlan ? planStartDate : null, planEndsAt: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, joinedAt: todayIso(), teacherId: null, anatomyProfile, active: true, accessBlocked: false }]);
+          writeLocalCollection(access.academyId, "students", [...students, { id, name: capitalizeName(name.trim()), email: studentContactEmail, username: invitedUsername, loginMethod, loginIdentifier: invitedUsername ?? studentInvitedEmail, phone: phone || null, cpf: cpf || null, address: address.trim() || null, birthDate: birthDate || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, planInterval: selectedPlan?.interval ?? null, initialDueDate: selectedPlan ? firstDueDate : null, nextBillingDate: selectedPlan ? firstDueDate : null, planStartedAt: selectedPlan ? planStartDate : null, planEndsAt: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, joinedAt: todayIso(), teacherId: null, anatomyProfile, active: true, accessBlocked: false }]);
           writeLocalCollection(access.academyId, "monthlyCharges", [...readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges"), ...signupCharges(id)]);
 
         } else {
@@ -7278,21 +7325,22 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
       }
       setCode(invitationCode);
       onFeedback(`${role === "student" ? "Aluno" : "Professor"} cadastrado. Envie o código para ativar o acesso.`);
-    } catch {
-      setError("Não foi possível cadastrar este aluno agora.");
+    } catch (error) {
+      const message = withErrorReference("Não foi possível concluir o cadastro agora.", error);
+      setError(message);
     } finally {
       setSaving(false);
     }
   }
   const appUrl = typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com";
   const firstName = name.trim().split(" ")[0] || "";
-  const accessHint = email.trim()
-    ? `entre com Google ou crie uma senha usando o e-mail ${email.trim()}`
-    : "toque em “Ativar minha conta”, crie um usuário e uma senha (não precisa de e-mail)";
+  const accessHint = role === "student"
+    ? loginMethod === "username" ? `use o usuário ${normalizeUsername(studentUsername)} e crie uma senha` : loginMethod === "google" ? `use Continuar com Google com ${email.trim()}` : `use o e-mail ${email.trim()} e crie uma senha`
+    : email.trim() ? `entre com o e-mail ${email.trim()} (Google ou senha)` : "crie um usuário e uma senha";
   const inviteWhatsappHref = phone ? whatsappMessageHref(phone, role === "teacher"
     ? `Olá, ${firstName}! Seu acesso de professor à ${academyName} foi criado. Abra ${appUrl}, ${accessHint} e informe o código ${code ?? ""}.`
     : sendWelcome
-      ? welcomeStudentMessage({ name, academyName, code: code ?? "", appUrl, email: email.trim() || undefined })
+      ? welcomeStudentMessage({ name, academyName, code: code ?? "", appUrl, loginInstruction: loginMethod === "username" ? `Crie seu acesso com o usuário ${normalizeUsername(studentUsername)} e uma senha.` : loginMethod === "google" ? `Use Continuar com Google com ${email.trim()}.` : `Crie seu acesso com o e-mail ${email.trim()} e uma senha.` })
       : `Olá, ${firstName}! Seu acesso à ${academyName} foi criado. Abra ${appUrl}, ${accessHint} e informe o código ${code ?? ""}.`) : "";
   const steps = role === "student" ? ["Quem é", "Plano", "Dados", "Enviar"] : ["Quem é", "Acesso", "Perfil"];
   const lastStep = steps.length - 1;
@@ -7302,6 +7350,11 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   function stepError(current: number) {
     if (current === 0 && !name.trim()) return "Informe o nome completo.";
     if (current === 0 && phone && !phoneReady) return "Confira o número de WhatsApp com DDD.";
+    if (role === "student" && current === 0) {
+      if (loginMethod === "username" && !/^[a-z0-9][a-z0-9._-]{2,30}$/.test(normalizeUsername(studentUsername))) return "Informe um usuário com 3 a 31 caracteres, sem espaços ou acentos.";
+      if (loginMethod !== "username" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return "Informe o e-mail que o aluno usará para entrar.";
+      if (loginMethod === "username" && contactEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail.trim())) return "Confira o e-mail de contato ou deixe-o em branco.";
+    }
     if (role === "student" && current === 1) {
       if (signupDiscountType && !signupDiscount) return "Confira o desconto.";
       if (selectedPlan && !firstDueDate) return "Informe o fim do plano / vencimento.";
@@ -7309,7 +7362,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
       return enrollmentError(signupBilling, discountedPrice);
     }
     if (role === "student" && current === 2 && !birthDate) return "Informe a data de nascimento.";
-    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return current >= (role === "student" ? 2 : 1) ? "Confira o e-mail ou deixe em branco." : null;
+    if (role === "teacher" && email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return current >= 1 ? "Confira o e-mail ou deixe em branco." : null;
     return null;
   }
 
@@ -7336,7 +7389,11 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
           <form className="student-form wizard-form" onSubmit={goNext} onChange={() => { if (error) setError(null); }} noValidate>
             {step === 0 && <div className="wizard-panel" key="s0">
               <label>Nome completo<input value={name} onChange={(event) => setName(capitalizeName(event.target.value))} autoComplete="name" autoFocus /></label>
-              <label>WhatsApp<input value={phone} onChange={(event) => setPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /><small>O código de acesso vai por aqui.</small></label>
+              <label>WhatsApp<input value={phone} onChange={(event) => setPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /><small>Use este número para enviar o link e o código por WhatsApp.</small></label>
+              {role === "student" && <>
+                <label>Forma de login<select value={loginMethod} onChange={(event) => setLoginMethod(event.target.value as StudentLoginMethod)}><option value="email_password">E-mail e senha</option><option value="google">Conta Google</option><option value="username">Usuário e senha</option></select><small>O aluno usará este identificador para entrar depois da ativação.</small></label>
+                {loginMethod === "username" ? <><label>Nome de usuário<input value={studentUsername} onChange={(event) => setStudentUsername(normalizeUsername(event.target.value))} autoComplete="username" placeholder="Ex.: joao.silva" /><small>3 a 31 caracteres; sem espaços ou acentos. O aluno criará a senha ao ativar.</small></label><label>E-mail de contato <small>opcional</small><input type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} autoComplete="email" placeholder="aluno@exemplo.com" /></label></> : <label>{loginMethod === "google" ? "E-mail da conta Google" : "E-mail de acesso"}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="aluno@exemplo.com" /><small>{loginMethod === "google" ? "O aluno deve ativar usando Continuar com Google e esta mesma conta." : "Aceita Gmail, Hotmail ou outro endereço. O aluno criará uma senha para o app."}</small></label>}
+              </>}
             </div>}
             {role === "student" && step === 1 && <div className="wizard-panel" key="s1">
               {availablePlans.length > 0 ? <div className="plan-choices" role="radiogroup" aria-label="Plano"><button type="button" role="radio" aria-checked={!planId} className={!planId ? "selected" : ""} onClick={() => chooseSignupPlan("")}>Sem plano</button>{availablePlans.map((item) => <button key={item.id} type="button" role="radio" aria-checked={planId === item.id} className={planId === item.id ? "selected" : ""} onClick={() => chooseSignupPlan(item.id, item)}><strong>{item.name}</strong><span>{money(item.price)} · {item.interval}</span>{item.weeklyVisitLimit ? <small>Até {item.weeklyVisitLimit} entradas por semana{item.allowedWeekdays?.length ? ` · ${item.allowedWeekdays.length} dia(s) fixo(s)` : ""}</small> : <small>Acesso sem limite semanal{item.allowedWeekdays?.length ? ` · ${item.allowedWeekdays.length} dia(s) fixo(s)` : ""}</small>}{(item.registrationFee ?? 0) > 0 && <small>Matrícula opcional {money(item.registrationFee!)}</small>}</button>)}</div>
@@ -7348,14 +7405,11 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             {role === "student" && step === 2 && <div className="wizard-panel" key="s2">
               <label>Data de nascimento<input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} max={todayIso()} autoFocus /></label>
               <fieldset className="wizard-toggle"><legend>Modelo do corpo no treino</legend><div>{(["feminino", "masculino"] as const).map((option) => <button key={option} type="button" aria-pressed={anatomyProfile === option} onClick={() => setAnatomyProfile(option)}>{option === "feminino" ? "Feminino" : "Masculino"}</button>)}</div></fieldset>
-              <details className="wizard-more"><summary>Mais dados (opcional): e-mail, CPF, endereço</summary>
-                <label>E-mail<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="Deixe em branco se não tiver" /></label>
-                <label>CPF<input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label>
-                <label>Endereço<input value={address} onChange={(event) => setAddress(event.target.value)} autoComplete="street-address" placeholder="Rua, número, bairro e cidade" /></label>
-              </details>
+              <label>CPF <small>opcional</small><input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label>
+              <label>Endereço <small>opcional</small><input value={address} onChange={(event) => setAddress(event.target.value)} autoComplete="street-address" placeholder="Rua, número, bairro e cidade" /></label>
             </div>}
             {role === "student" && step === 3 && <div className="wizard-panel wizard-review" key="s3">
-              <dl><div><dt>Aluno</dt><dd>{name}</dd></div><div><dt>WhatsApp</dt><dd>{phone || "não informado"}</dd></div><div><dt>Plano</dt><dd>{selectedPlanName}{selectedPlan ? ` · ${money(discountedPrice)}` : ""}{selectedPlan && signupDiscount ? ` (desconto de ${signupDiscount.type === "percent" ? `${signupDiscount.value}%` : money(signupDiscount.value)})` : ""}</dd></div>{selectedPlan && <><div><dt>Início do plano</dt><dd>{formatDate(planStartDate)}</dd></div><div><dt>Fim / vencimento</dt><dd>{formatDate(firstDueDate)}</dd></div></>}{signupCharges("preview").map((row) => <div key={row.id}><dt>{row.planName}</dt><dd>{money(row.amount)} · {row.status === "paid" ? "Pago · " + paymentMethodLabel(row.paymentMethod) : "A receber · " + formatDate(row.dueDate)}</dd></div>)}<div><dt>Acesso</dt><dd>{email.trim() || "usuário e senha (sem e-mail)"}</dd></div></dl>
+              <dl><div><dt>Aluno</dt><dd>{name}</dd></div><div><dt>WhatsApp</dt><dd>{phone || "não informado"}</dd></div><div><dt>Plano</dt><dd>{selectedPlanName}{selectedPlan ? ` · ${money(discountedPrice)}` : ""}{selectedPlan && signupDiscount ? ` (desconto de ${signupDiscount.type === "percent" ? `${signupDiscount.value}%` : money(signupDiscount.value)})` : ""}</dd></div>{selectedPlan && <><div><dt>Início do plano</dt><dd>{formatDate(planStartDate)}</dd></div><div><dt>Fim / vencimento</dt><dd>{formatDate(firstDueDate)}</dd></div></>}{signupCharges("preview").map((row) => <div key={row.id}><dt>{row.planName}</dt><dd>{money(row.amount)} · {row.status === "paid" ? "Pago · " + chargePaymentLabel(row) : "A receber · " + formatDate(row.dueDate)}</dd></div>)}<div><dt>Login do aluno</dt><dd>{loginMethod === "username" ? `Usuário: ${normalizeUsername(studentUsername)}` : loginMethod === "google" ? `Google: ${email.trim()}` : `E-mail e senha: ${email.trim()}`}</dd></div><div><dt>Como ativar</dt><dd>Entrar com o login indicado, tocar em “Ativar minha conta” e informar o código. A senha é criada pelo aluno e não fica salva no cadastro.</dd></div></dl>
               {phoneReady && <label className="welcome-toggle"><input type="checkbox" checked={sendWelcome} onChange={(event) => setSendWelcome(event.target.checked)} /><span>Mensagem de boas-vindas<small>Agradece em nome da academia e envia o link do app com o código.</small></span></label>}
             </div>}
             {role === "teacher" && step === 1 && <div className="wizard-panel" key="t1">
@@ -7373,7 +7427,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             <div className="student-modal-actions">{step > 0 ? <button type="button" className="modal-secondary" onClick={() => { setError(null); setStep(step - 1); }}>Voltar</button> : <button type="button" className="modal-secondary" onClick={onClose}>Cancelar</button>}<button type="submit" disabled={saving}>{step < lastStep ? "Continuar" : saving ? "Salvando..." : "Cadastrar e gerar código"}</button></div>
           </form>
         ) : (
-          <div className="student-invite-result wizard-done"><h3>{name}</h3><div className="generated-code"><code>{code}</code><button onClick={() => navigator.clipboard?.writeText(code).then(() => onFeedback("Código copiado."))}>Copiar</button></div>{inviteWhatsappHref ? <a className="whatsapp-invite-action" href={inviteWhatsappHref} target="_blank" rel="noreferrer"><MessageCircle size={17} /> {role === "student" && sendWelcome ? "Enviar boas-vindas pelo WhatsApp" : "Enviar código pelo WhatsApp"}</a> : <p>Sem WhatsApp informado: copie o código e entregue para a pessoa.</p>}<p className="wizard-done-hint">No app, a pessoa toca em “Ativar minha conta”, {email.trim() ? `entra com ${email.trim()}` : "cria um usuário e uma senha"} e informa o código.{selectedPlan ? ` Mensalidade de ${money(selectedPlan.price)} lançada para ${formatDate(firstDueDate)}.` : ""}</p><button className="student-modal-close" onClick={onClose}>Concluir</button></div>
+          <div className="student-invite-result wizard-done"><h3>{name}</h3><div className="generated-code"><code>{code}</code><button onClick={() => navigator.clipboard?.writeText(code).then(() => onFeedback("Código copiado."))}>Copiar</button></div><section className="activation-destination"><strong>Login configurado</strong><p>{role === "student" ? loginMethod === "username" ? `Usuário: ${normalizeUsername(studentUsername)}. O aluno cria uma senha na ativação.` : loginMethod === "google" ? `Conta Google: ${email.trim()}. O aluno deve tocar em “Continuar com Google” com esta conta.` : `E-mail: ${email.trim()}. O aluno cria uma senha para o app.` : email.trim() ? `E-mail: ${email.trim()}` : "O aluno cria um usuário e uma senha na ativação."}</p><p>Na primeira vez, toque em “Ativar minha conta” e informe o código. Depois, o código não será mais necessário.</p><small>Senha não é armazenada no cadastro. Para usuário sem e-mail, a gestão pode redefini-la com senha temporária pelo perfil do aluno.</small></section>{inviteWhatsappHref ? <a className="whatsapp-invite-action" href={inviteWhatsappHref} target="_blank" rel="noreferrer"><MessageCircle size={17} /> {role === "student" && sendWelcome ? "Enviar instruções pelo WhatsApp" : "Enviar código pelo WhatsApp"}</a> : <p>Sem WhatsApp informado: copie o código e entregue à pessoa.</p>}<button className="student-modal-close" onClick={onClose}>Concluir</button></div>
         )}
       </section>
     </div>

@@ -382,6 +382,8 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .billing-progress { height: 7px; margin: 20px 20px 8px; overflow: hidden; background: #3c302d; }
 .billing-progress span { display: block; height: 100%; background: var(--bronze-400); }
 .billing-progress-label { display: flex; justify-content: space-between; gap: 12px; padding: 0 20px 20px; color: var(--steel-500); font-size: 10px; }
+.finance-revenue-summary .billing-progress-label { flex-wrap: wrap; }
+.finance-revenue-summary .billing-progress-label span { min-width: 0; }
 .charges-panel { margin-top: 18px; overflow: hidden; }
 .charge-filters { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .charge-filters button { border: 1px solid var(--line); background: transparent; color: var(--steel-500); padding: 7px 9px; font-size: 10px; }
@@ -415,6 +417,7 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .student-payment-status.overdue strong { color: #e0a49e; }
 .student-payment-status.dueSoon strong { color: #e0c27e; }
 @media (max-width: 720px) { .billing-overview > header, .charges-panel > header { display: grid; } .billing-overview header > small { text-align: left; } .charge-filters { justify-content: flex-start; } .charge-row { grid-template-columns: 1fr auto; gap: 10px; } .charge-row > b { grid-column: 2; grid-row: 1; } .charge-status { grid-column: 1; width: fit-content; } .charge-action { grid-column: 2; grid-row: 2; } }
+@media (max-width: 720px) { .finance-revenue-summary .billing-summary-grid { grid-template-columns: 1fr; } .finance-revenue-summary .billing-summary-grid > div { min-height: 0; grid-template-columns: minmax(0, 1fr) auto; padding: 13px 16px; } .finance-revenue-summary .billing-summary-grid strong { font-size: 16px; } .finance-revenue-summary .billing-progress-label { display: grid; gap: 7px; padding: 0 16px 16px; } }
 .training-layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(280px, .8fr); gap: 14px; margin-top: 18px; }
 .training-layout-redesigned { align-items: start; }
 .training-layout-redesigned > article:first-child > .exercise-library { margin: 0 22px 22px; border-top: 1px solid var(--line); padding-top: 18px; }
@@ -6401,6 +6404,15 @@ button:not(:disabled):active {
 .enrollment-fields .fee-toggle { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .enrollment-fields .fee-toggle input { width: 20px; height: 20px; min-height: 0; accent-color: var(--bronze-300); }
 .enrollment-fields small { line-height: 1.5; color: var(--steel-300); }
+.enrollment-payment-methods { display: grid; gap: 9px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--panel) 75%, transparent); }
+.enrollment-payment-method-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, .7fr) auto; align-items: end; gap: 8px; }
+.enrollment-payment-method-row label { display: grid; gap: 4px; }
+.enrollment-payment-method-row button, .add-payment-method { min-height: 38px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--bronze-300); background: transparent; cursor: pointer; }
+.enrollment-payment-methods > small { color: var(--steel-300); }
+.activation-destination { display: grid; gap: 6px; margin: 14px 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; text-align: left; }
+.activation-destination p, .activation-destination small { margin: 0; line-height: 1.5; }
+.activation-destination small { color: var(--steel-300); }
+@media (max-width: 540px) { .enrollment-payment-method-row { grid-template-columns: minmax(0, 1fr) minmax(100px, .75fr); } .enrollment-payment-method-row button { grid-column: 1 / -1; } }
 
 .week-selector, .sequence-selector { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .week-selector button, .sequence-selector button, .week-review { display: grid; gap: 6px; text-align: left; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: rgba(255,255,255,.04); color: inherit; }
@@ -6743,3 +6755,9 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
   .workout-inline-parameters { margin-left: 0; }
   .student-execution-preview-card { grid-template-columns: 34px 78px minmax(0, 1fr); gap: 8px; }
 }
+.global-error-notice { position: fixed; z-index: 10000; inset: auto 16px 90px; display: flex; justify-content: space-between; align-items: center; gap: 12px; max-width: 760px; margin-inline: auto; padding: 14px 16px; border: 1px solid #bd7773; border-radius: 10px; background: #211819; color: #f5eded; box-shadow: 0 12px 36px #0008; }
+.global-error-notice code, .app-error-screen code { font-family: ui-monospace, monospace; font-weight: 700; }
+.global-error-notice button, .app-error-screen button { padding: 8px 12px; border: 1px solid currentColor; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+.app-error-screen { min-height: 100dvh; display: grid; align-content: center; justify-items: center; gap: 12px; padding: 24px; background: #08090a; color: #f5f1e9; text-align: center; }
+.app-error-screen h1, .app-error-screen p { margin: 0; }
+@media (max-width: 540px) { .global-error-notice { inset: auto 10px 86px; align-items: flex-start; font-size: 13px; } }

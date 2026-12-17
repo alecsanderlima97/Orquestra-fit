@@ -7,6 +7,7 @@ import { ref, uploadBytes, getBytes, deleteObject } from 'firebase/storage';
 let env;
 const projectId = 'demo-orquestra-fit-audit';
 const db = (uid) => env.authenticatedContext(uid, { email: `${uid}@example.test` }).firestore();
+const dbWithIdentity = (uid, email, provider = 'password') => env.authenticatedContext(uid, { email, firebase: { sign_in_provider: provider } }).firestore();
 const path = (name) => `academies/a/${name}`;
 const photoPath = path('assessment-photos/student/assessment/frente.jpg');
 const jpeg = new Uint8Array([255, 216, 255, 217]);
@@ -148,14 +149,29 @@ async function seedInvite(code, uid) {
     academyId: 'a', role: 'student', active: true, invitedEmail: `${uid}@example.test`, plan: 'Mensal', planId: 'monthly', planPrice: 120, weeklyVisitLimit: 3,
   }));
 }
-function activation(code, uid, studentPatch = {}, userPatch = {}) {
-  const store = db(uid); const batch = writeBatch(store);
+function activation(code, uid, studentPatch = {}, userPatch = {}, store = db(uid)) {
+  const batch = writeBatch(store);
   batch.update(doc(store, `accessCodes/${code}`), { active: false, claimedBy: uid, claimedAt: serverTimestamp() });
   batch.set(doc(store, path(`members/${uid}`)), { userId: uid, role: 'student', active: true, activationCodeId: code });
   batch.set(doc(store, path(`students/${uid}`)), { userId: uid, active: true, accessBlocked: false, activationCodeId: code, plan: 'Mensal', planId: 'monthly', planPrice: 120, weeklyVisitLimit: 3, ...studentPatch });
   batch.set(doc(store, `users/${uid}`), { activeAcademyId: 'a', activationCodeId: code, ...userPatch });
   return batch;
 }
+test('convite de usuário só ativa com o usuário reservado e senha', async () => {
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'accessCodes/USERNAME'), {
+    academyId: 'a', role: 'student', active: true, invitedEmail: null, invitedUsername: 'joao.silva',
+    loginMethod: 'username', contactEmail: null, plan: 'Mensal', planId: 'monthly', planPrice: 120,
+    weeklyVisitLimit: 3,
+  }));
+  const correct = dbWithIdentity('joao', 'joao.silva@accounts.orquestra-fit.local');
+  await assertSucceeds(activation('USERNAME', 'joao', {
+    username: 'joao.silva', loginMethod: 'username', loginIdentifier: 'joao.silva', email: null,
+  }, { username: 'joao.silva' }, correct).commit());
+  const wrong = dbWithIdentity('other', 'other@accounts.orquestra-fit.local');
+  await assertFails(activation('USERNAME', 'other', {
+    username: 'other', loginMethod: 'username', loginIdentifier: 'other', email: null,
+  }, { username: 'other' }, wrong).commit());
+});
 test('convite vinculado ao e-mail funciona uma vez e preserva plano e limite', async () => {
   await seedInvite('VALID', 'new-student');
   await assertSucceeds(activation('VALID', 'new-student').commit());

@@ -25,6 +25,19 @@ test("baixa manual e correção do meio preservam valor, data e responsável da 
   assert.throws(() => enrollmentWrites({ ...input, payment: "desconhecido" }));
 });
 
+test("guarda formas combinadas quando os valores quitam a cobrança", () => {
+  const [paid] = enrollmentWrites({ ...input, payment: "pix", paymentParts: [
+    { method: "pix", amount: 60 }, { method: "dinheiro", amount: 40 },
+  ] });
+  assert.equal(paid.data.status, "paid");
+  assert.deepEqual(paid.data.paymentBreakdown, [
+    { method: "pix", amount: 60 }, { method: "dinheiro", amount: 40 },
+  ]);
+  assert.throws(() => enrollmentWrites({ ...input, payment: "pix", paymentParts: [
+    { method: "pix", amount: 60 }, { method: "dinheiro", amount: 30 },
+  ] }), /soma dos pagamentos/);
+});
+
 test("parcelas fecham em centavos e preservam o ciclo, sem repetir um parcelamento", () => {
   const rows = enrollmentWrites({ ...input, count: 3 });
   assert.deepEqual(rows.map((row) => row.data.amount), [33.34, 33.33, 33.33]);

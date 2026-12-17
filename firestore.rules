@@ -25,6 +25,15 @@ service cloud.firestore {
       return belongsToAcademy(academyId) && membership(academyId).data.role == 'student';
     }
 
+    function matchesInvitationIdentity(invitation) {
+      return signedIn() &&
+        (invitation.get('invitedEmail', null) == null || invitation.invitedEmail == request.auth.token.email) &&
+        (invitation.get('invitedUsername', null) == null || request.auth.token.email == invitation.invitedUsername + '@accounts.orquestra-fit.local') &&
+        (invitation.get('loginMethod', null) == null ||
+          (invitation.get('loginMethod', null) == 'google' && request.auth.token.firebase.sign_in_provider == 'google.com') ||
+          (invitation.get('loginMethod', null) in ['email_password', 'username'] && request.auth.token.firebase.sign_in_provider == 'password'));
+    }
+
     function isStudentInGoodFinancialStanding(academyId) {
       let studentPath = /databases/$(database)/documents/academies/$(academyId)/students/$(request.auth.uid);
       return isStudent(academyId) &&
@@ -63,12 +72,12 @@ service cloud.firestore {
     }
 
     function validInvitation(codeId, academyId, role) {
+      let invitation = get(/databases/$(database)/documents/accessCodes/$(codeId)).data;
       return signedIn() &&
-        get(/databases/$(database)/documents/accessCodes/$(codeId)).data.active == true &&
-        get(/databases/$(database)/documents/accessCodes/$(codeId)).data.academyId == academyId &&
-        get(/databases/$(database)/documents/accessCodes/$(codeId)).data.role == role &&
-        (get(/databases/$(database)/documents/accessCodes/$(codeId)).data.get('invitedEmail', null) == null ||
-          get(/databases/$(database)/documents/accessCodes/$(codeId)).data.get('invitedEmail', null) == request.auth.token.email) &&
+        invitation.active == true &&
+        invitation.academyId == academyId &&
+        invitation.role == role &&
+        matchesInvitationIdentity(invitation) &&
         getAfter(/databases/$(database)/documents/accessCodes/$(codeId)).data.active == false &&
         getAfter(/databases/$(database)/documents/accessCodes/$(codeId)).data.claimedBy == request.auth.uid;
     }
@@ -92,6 +101,11 @@ service cloud.firestore {
     function invitedStudentData() {
       let invitation = get(/databases/$(database)/documents/accessCodes/$(request.resource.data.activationCodeId)).data;
       return request.resource.data.get('planId', null) == invitation.get('planId', null) &&
+        (!invitation.keys().hasAny(['loginMethod']) ||
+          (request.resource.data.get('loginMethod', null) == invitation.loginMethod &&
+            request.resource.data.get('loginIdentifier', null) == (invitation.loginMethod == 'username' ? invitation.invitedUsername : invitation.invitedEmail) &&
+            request.resource.data.get('username', null) == (invitation.loginMethod == 'username' ? invitation.invitedUsername : null) &&
+            request.resource.data.get('email', null) == invitation.get('contactEmail', invitation.get('invitedEmail', null)))) &&
         request.resource.data.get('planPrice', null) == invitation.get('planPrice', null) &&
         request.resource.data.get('plan', null) == invitation.get('plan', null) &&
         request.resource.data.get('planInterval', null) == invitation.get('planInterval', null) &&
@@ -107,7 +121,7 @@ service cloud.firestore {
           'planInterval', 'planPrice', 'weeklyVisitLimit', 'dailyEntryLimit', 'allowedWeekdays',
           'registrationFee', 'initialDueDate', 'nextBillingDate', 'planStartedAt', 'joinedAt',
           'anatomyProfile', 'birthDate', 'phone', 'cpf', 'address', 'active', 'accessBlocked',
-          'activationCodeId', 'createdAt', 'discountType', 'discountValue']);
+          'activationCodeId', 'createdAt', 'discountType', 'discountValue', 'loginMethod', 'loginIdentifier']);
     }
 
     // Campos financeiros que só a gestão define (desconto e liberação de cobrança).
@@ -120,17 +134,14 @@ service cloud.firestore {
       // O código é um segredo de uso único: permite leitura apenas por ID,
       // e nunca enumeração da coleção. Convites vinculados a e-mail só podem
       // ser consultados pela conta convidada.
-      allow get: if signedIn() && resource.data.active == true &&
-        (resource.data.get('invitedEmail', null) == null ||
-          resource.data.get('invitedEmail', null) == request.auth.token.email);
+      allow get: if signedIn() && resource.data.active == true && matchesInvitationIdentity(resource.data);
       allow list: if false;
       allow create: if signedIn() && isAdmin(request.resource.data.academyId) &&
         request.resource.data.active == true &&
         request.resource.data.role in ['admin', 'teacher', 'student'] &&
         (request.resource.data.role != 'admin' || isDeveloper()) &&
         (request.resource.data.role != 'admin' || request.resource.data.invitedEmail is string);
-      allow update: if signedIn() && resource.data.active == true &&
-        (resource.data.get('invitedEmail', null) == null || resource.data.invitedEmail == request.auth.token.email) &&
+      allow update: if signedIn() && resource.data.active == true && matchesInvitationIdentity(resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'claimedBy', 'claimedAt']) &&
         request.resource.data.active == false &&
         request.resource.data.claimedBy == request.auth.uid &&

@@ -983,7 +983,9 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
       return {
         id: item.id,
         name: typeof data.invitedName === "string" ? data.invitedName : "Aluno sem nome",
-        email: typeof data.invitedEmail === "string" ? data.invitedEmail : null,
+        email: typeof data.contactEmail === "string" ? data.contactEmail : typeof data.invitedEmail === "string" ? data.invitedEmail : null,
+        username: typeof data.invitedUsername === "string" ? data.invitedUsername : null,
+        loginMethod: data.loginMethod === "google" || data.loginMethod === "username" || data.loginMethod === "email_password" ? data.loginMethod : null,
         phone: typeof data.phone === "string" ? data.phone : null,
         cpf: typeof data.cpf === "string" ? data.cpf : null,
         birthDate: typeof data.birthDate === "string" ? data.birthDate : null,
@@ -1149,9 +1151,10 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       Boolean(planId && !monthly && Number(code.planPrice ?? 1) > 0) || monthlyChanged;
 
     const planSnap = billingChanged && planId ? await transaction.get(firestore.doc(`academies/${academyId}/plans/${planId}`)) : null;
-    const updates: Record<string, unknown> = activeId
+  const loginMethod = code.loginMethod === "google" || code.loginMethod === "username" || code.loginMethod === "email_password" ? code.loginMethod : null;
+  const updates: Record<string, unknown> = activeId
       ? { name, email, phone, cpf, birthDate, teacherId: optionalText(payload.teacherId, 128), anatomyProfile: payload.anatomyProfile === "feminino" ? "feminino" : "masculino" }
-      : { invitedName: name, invitedEmail: email, phone, cpf, address, birthDate };
+      : { invitedName: name, invitedEmail: loginMethod === "username" ? null : email?.toLowerCase() ?? null, contactEmail: email?.toLowerCase() ?? null, phone, cpf, address, birthDate };
     let chargesPreserved = false;
     const chargeOps: Array<{ kind: "set"; id: string; data: Record<string, unknown> } | { kind: "delete"; id: string }> = [];
     let planName = typeof code.plan === "string" ? code.plan : "Sem plano";
@@ -1175,12 +1178,14 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
         if (!alreadyBilled && planId) chargeOps.push(...enrollmentWrites({
           ...actor, id: monthlySnap.id, original: monthly, preserve: chargesPreserved || (!monthlyChanged && Number(payload.installments ?? 1) === 1),
           payment: payload.monthlyPayment, count: payload.installments,
+          paymentParts: payload.monthlyPaymentParts,
           paymentNote: payload.paymentNote,
           proposed: { ...common, planName: plan.name, amount: applyDiscount(plan.price, discount?.type, discount?.value), dueDate: firstDueDate, chargeType: "monthly" },
         }));
         chargeOps.push(...enrollmentWrites({
           ...actor, id: feeSnap.id, original: fee, preserve: chargeHasActivity(fee ?? null),
           payment: payload.feePayment, count: payload.feeInstallments,
+          paymentParts: payload.feePaymentParts,
           paymentNote: payload.paymentNote,
           proposed: { ...common, planName: "Taxa de matrícula", amount: plan.registrationFee, dueDate: fee?.dueDate ?? todayInSaoPaulo(), chargeType: "registration" },
         }));
@@ -1948,6 +1953,42 @@ export const resetMemberPassword = onCall({ region }, async (request) => {
   await auth.updateUser(targetUserId, { password: temporaryPassword });
   await setPasswordChangeRequired(targetUserId, true);
   await audit(academyId, request.auth.uid, "member_password_reset", targetUserId);
+  return { ok: true };
+});
+
+/** Redefine senha de uma conta ainda não ativada vinculada a um convite da academia. */
+export const resetPendingStudentPassword = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para continuar.");
+  const data = request.data as ResetPayload & { codeId?: unknown };
+  const academyId = readString(data.academyId, "a academia");
+  const codeId = readString(data.codeId, "o convite");
+  if (codeId.includes("/")) throw new HttpsError("invalid-argument", "Convite inválido.");
+  const temporaryPassword = validatePassword(data.newPassword);
+  const membership = await activeMembership(academyId, request.auth.uid);
+  if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode redefinir senhas.");
+  const inviteRef = firestore.collection("accessCodes").doc(codeId);
+  const inviteSnapshot = await inviteRef.get();
+  const invitation = inviteSnapshot.data();
+  if (!invitation || invitation.academyId !== academyId || invitation.role !== "student" || invitation.active !== true) {
+    throw new HttpsError("failed-precondition", "Este convite não está mais aguardando ativação.");
+  }
+  if (invitation.loginMethod === "google") throw new HttpsError("failed-precondition", "A senha desta conta é gerenciada pelo Google. Oriente o aluno a recuperar a conta Google.");
+  const authEmail = invitation.loginMethod === "username" && typeof invitation.invitedUsername === "string"
+    ? `${invitation.invitedUsername}@accounts.orquestra-fit.local`
+    : typeof invitation.invitedEmail === "string" ? invitation.invitedEmail : null;
+  if (!authEmail) throw new HttpsError("failed-precondition", "O convite não tem um login recuperável cadastrado.");
+  let user;
+  try {
+    user = await auth.getUserByEmail(authEmail);
+  } catch (error) {
+    if ((error as { code?: string }).code === "auth/user-not-found") {
+      throw new HttpsError("failed-precondition", "O aluno ainda não criou este acesso. Peça que faça o primeiro cadastro antes de redefinir a senha.");
+    }
+    throw error;
+  }
+  await auth.updateUser(user.uid, { password: temporaryPassword });
+  await setPasswordChangeRequired(user.uid, true);
+  await audit(academyId, request.auth.uid, "pending_student_password_reset", user.uid);
   return { ok: true };
 });
 

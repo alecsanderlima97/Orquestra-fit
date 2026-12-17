@@ -9,6 +9,7 @@ import { AcademyGate } from "./academy-gate";
 import { AccessProvider } from "./access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
 import { legacyUsername, normalizeUsername } from "@/lib/auth/username";
+import { withErrorReference } from "@/lib/errors/presentation";
 
 type AuthGateProps = { children: ReactNode };
 
@@ -58,9 +59,9 @@ export function AuthGate({ children }: AuthGateProps) {
         if (!mounted) return;
         console.error("Não foi possível concluir o retorno do provedor de acesso.", error);
         const code = (error as { code?: string }).code;
-        setRedirectError(code === "auth/unauthorized-domain"
+        setRedirectError(withErrorReference(code === "auth/unauthorized-domain"
           ? "Este endereço ainda não foi autorizado no Firebase. Adicione o domínio aos domínios autorizados."
-          : "O provedor não conseguiu concluir o acesso. Tente novamente.");
+          : "O provedor não conseguiu concluir o acesso. Tente novamente.", error));
       })
       .finally(() => {
         if (mounted) {
@@ -163,22 +164,26 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
       }
     } catch (error) {
       const code = (error as { code?: string }).code;
-      setStatus(authenticationMessage(code, mode === "signup"));
+      setStatus(withErrorReference(authenticationMessage(code, mode === "signup"), error));
     } finally {
       setSubmitting(false);
     }
   }
 
   async function resetPassword() {
-    if (!auth || !identifier.trim() || !identifier.includes("@")) {
+    if (identifier.trim() && !identifier.includes("@")) {
+      setStatus("A recuperação automática usa e-mail. Para login por usuário, peça à gestão da academia para redefinir a senha no seu cadastro.");
+      return;
+    }
+    if (!auth || !identifier.trim()) {
       setStatus("Informe seu e-mail para receber a redefinição de senha.");
       return;
     }
     try {
       await sendPasswordResetEmail(auth, identifier.trim());
       setStatus("Enviamos as instruções de redefinição para seu e-mail.");
-    } catch {
-      setStatus("Não foi possível enviar a redefinição agora.");
+    } catch (error) {
+      setStatus(withErrorReference("Não foi possível enviar a redefinição agora.", error));
     }
   }
 
@@ -193,16 +198,16 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
     } catch (error) {
       const code = (error as { code?: string }).code;
       if (code === "auth/popup-blocked") {
-        setStatus("O navegador interno bloqueou a entrada. Abra este endereço no Safari ou Chrome e toque novamente em Continuar com Google.");
+        setStatus(withErrorReference("O navegador interno bloqueou a entrada. Abra este endereço no Safari ou Chrome e toque novamente em Continuar com Google.", error));
         return;
       }
       if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-        setStatus("A janela de entrada foi fechada antes da confirmação. Tente novamente.");
+        setStatus(withErrorReference("A janela de entrada foi fechada antes da confirmação. Tente novamente.", error));
         return;
       }
-      setStatus(code === "auth/unauthorized-domain"
+      setStatus(withErrorReference(code === "auth/unauthorized-domain"
         ? "Este endereço não está autorizado no Firebase. Confirme localhost, fit.orquestracs.com e orquestra-fit.vercel.app nos domínios autorizados."
-        : `Não foi possível entrar com o Google${code ? ` (${code})` : ""}.`);
+        : "Não foi possível entrar com o Google.", error));
     } finally {
       setSubmitting(false);
     }
@@ -225,19 +230,13 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
       await signInWithPopup(auth, provider);
     } catch (error) {
       const code = (error as { code?: string }).code;
-      if (code === "auth/popup-blocked") {
-        setStatus("O navegador bloqueou a janela da Microsoft. Permita pop-ups ou abra o sistema no Chrome ou Edge e tente novamente.");
-      } else if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-        setStatus("A janela de acesso da Microsoft foi fechada antes da confirmação. Tente novamente.");
-      } else if (code === "auth/unauthorized-domain") {
-        setStatus("Este endereço ainda não está autorizado no Firebase para entrar com Microsoft.");
-      } else if (code === "auth/operation-not-allowed") {
-        setStatus("A entrada Microsoft ainda não foi habilitada nas configurações do Firebase.");
-      } else if (code === "auth/account-exists-with-different-credential") {
-        setStatus("Este e-mail já possui outro método de acesso no Orquestra Fit. Entre pelo método já cadastrado para continuar.");
-      } else {
-        setStatus("Não foi possível entrar com a conta Microsoft. Confira se o provedor está habilitado e tente novamente.");
-      }
+      const message = code === "auth/popup-blocked" ? "O navegador bloqueou a janela da Microsoft. Permita pop-ups ou abra o sistema no Chrome ou Edge e tente novamente."
+        : code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request" ? "A janela de acesso da Microsoft foi fechada antes da confirmação. Tente novamente."
+        : code === "auth/unauthorized-domain" ? "Este endereço ainda não está autorizado no Firebase para entrar com Microsoft."
+        : code === "auth/operation-not-allowed" ? "A entrada Microsoft ainda não foi habilitada nas configurações do Firebase."
+        : code === "auth/account-exists-with-different-credential" ? "Este e-mail já possui outro método de acesso no Orquestra Fit. Entre pelo método já cadastrado para continuar."
+        : "Não foi possível entrar com a conta Microsoft. Confira se o provedor está habilitado e tente novamente.";
+      setStatus(withErrorReference(message, error));
     } finally {
       setSubmitting(false);
     }
@@ -258,21 +257,14 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
       await signInWithPopup(auth, provider);
     } catch (error) {
       const code = (error as { code?: string }).code;
-      if (code === "auth/popup-blocked") {
-        setStatus("O navegador bloqueou a janela do Facebook. Permita pop-ups ou tente novamente no Chrome ou Safari.");
-      } else if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-        setStatus("A janela de acesso do Facebook foi fechada antes da confirmação. Tente novamente.");
-      } else if (code === "auth/unauthorized-domain") {
-        setStatus("Este endereço ainda não está autorizado no Firebase para entrar com Facebook.");
-      } else if (code === "auth/operation-not-allowed") {
-        setStatus("A entrada pelo Facebook ainda não foi habilitada nas configurações do Firebase.");
-      } else if (code === "auth/account-exists-with-different-credential") {
-        setStatus("Este e-mail já possui outro método de acesso no Orquestra Fit. Entre pelo método já cadastrado para continuar.");
-      } else if (code === "auth/missing-email") {
-        setStatus("O Facebook não compartilhou um e-mail. Autorize o compartilhamento ou use a conta vinculada ao convite.");
-      } else {
-        setStatus("Não foi possível entrar com o Facebook. Confira se o provedor está habilitado e tente novamente.");
-      }
+      const message = code === "auth/popup-blocked" ? "O navegador bloqueou a janela do Facebook. Permita pop-ups ou tente novamente no Chrome ou Safari."
+        : code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request" ? "A janela de acesso do Facebook foi fechada antes da confirmação. Tente novamente."
+        : code === "auth/unauthorized-domain" ? "Este endereço ainda não está autorizado no Firebase para entrar com Facebook."
+        : code === "auth/operation-not-allowed" ? "A entrada pelo Facebook ainda não foi habilitada nas configurações do Firebase."
+        : code === "auth/account-exists-with-different-credential" ? "Este e-mail já possui outro método de acesso no Orquestra Fit. Entre pelo método já cadastrado para continuar."
+        : code === "auth/missing-email" ? "O Facebook não compartilhou um e-mail. Autorize o compartilhamento ou use a conta vinculada ao convite."
+        : "Não foi possível entrar com o Facebook. Confira se o provedor está habilitado e tente novamente.";
+      setStatus(withErrorReference(message, error));
     } finally {
       setSubmitting(false);
     }

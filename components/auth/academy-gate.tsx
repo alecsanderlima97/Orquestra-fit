@@ -6,6 +6,8 @@ import { httpsCallable } from "firebase/functions";
 import { collection, doc, getDoc, getDocFromServer, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
 import { Building2, CheckCircle2, ShieldCheck } from "lucide-react";
 import { auth, db, functions } from "@/lib/firebase/client";
+import { invitationIdentityMatches, type InvitationLoginMethod } from "@/lib/auth/invitation-identity";
+import { errorReference, withErrorReference } from "@/lib/errors/presentation";
 import { AccessProvider, AccessRole } from "./access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
 
@@ -34,6 +36,7 @@ export function AcademyGate({ user, children }: AcademyGateProps) {
   const [profile, setProfile] = useState<UserProfile | null | undefined>(undefined);
   const [member, setMember] = useState<MemberProfile | null | undefined>(undefined);
   const [loadError, setLoadError] = useState(false);
+  const [loadErrorCode, setLoadErrorCode] = useState("");
   const [resolvedUserId, setResolvedUserId] = useState<string | null>(null);
   const [passwordChangeRequired, setPasswordChangeRequired] = useState<boolean | undefined>(undefined);
 
@@ -79,10 +82,11 @@ export function AcademyGate({ user, children }: AcademyGateProps) {
         setMember(memberSnapshot.exists() ? (memberSnapshot.data() as MemberProfile) : null);
         setResolvedUserId(user.uid);
       })
-      .catch(() => {
+      .catch((error) => {
         if (!cancelled) {
           window.clearTimeout(timeoutId);
           setLoadError(true);
+          setLoadErrorCode(errorReference(error));
           setResolvedUserId(user.uid);
         }
       });
@@ -94,7 +98,7 @@ export function AcademyGate({ user, children }: AcademyGateProps) {
   }, [user]);
 
   if (resolvedUserId !== user.uid || profile === undefined || member === undefined || passwordChangeRequired === undefined) return <main className="auth-loading"><OrquestraLoader label="Preparando seu acesso" /></main>;
-  if (loadError) return <main className="auth-loading">Não foi possível confirmar seu acesso agora. Atualize a página para tentar novamente.</main>;
+  if (loadError) return <main className="auth-loading" role="alert">Não foi possível confirmar seu acesso agora. Atualize a página para tentar novamente. Código do erro: <code>{loadErrorCode}</code></main>;
   if (!profile?.activeAcademyId) {
     return profile?.accountType === "developer"
       ? <CreateAcademy user={user} onCreated={(nextProfile) => { setProfile(nextProfile); setMember({ role: "admin", active: true }); }} />
@@ -185,8 +189,8 @@ function RequiredPasswordChange({ user, academyId }: { user: User; academyId: st
       await httpsCallable<{ academyId: string; newPassword: string }, { ok: boolean }>(functions, "changeOwnPassword")({ academyId, newPassword });
       await user.getIdToken(true);
       window.location.reload();
-    } catch {
-      setStatus("Não foi possível atualizar a senha agora. Tente novamente ou procure a academia.");
+    } catch (error) {
+      setStatus(withErrorReference("Não foi possível atualizar a senha agora. Tente novamente ou procure a academia.", error));
     } finally {
       setSubmitting(false);
     }
@@ -241,6 +245,9 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         role: "admin" | "teacher" | "student";
         invitedName?: string;
         invitedEmail?: string;
+        invitedUsername?: string | null;
+        contactEmail?: string | null;
+        loginMethod?: InvitationLoginMethod | null;
         plan?: string;
         planId?: string | null;
         planInterval?: string | null;
@@ -267,6 +274,20 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       if (invitedEmail && !signedInEmail && user.providerData.some((provider) => provider.providerId === "facebook.com")) {
         setStatus("O Facebook não compartilhou um e-mail para confirmar este convite. Autorize o compartilhamento de e-mail ou entre por outra conta com o mesmo endereço autorizado.");
         setErrorCode("INVITED_EMAIL_MISSING");
+        return;
+      }
+      const tokenResult = await user.getIdTokenResult();
+      const signInProvider = typeof tokenResult.claims.firebase === "object" && tokenResult.claims.firebase !== null && "sign_in_provider" in tokenResult.claims.firebase
+        ? String(tokenResult.claims.firebase.sign_in_provider)
+        : null;
+      if (!invitationIdentityMatches(invitation, { email: user.email, displayName: user.displayName, providers: user.providerData.map((provider) => provider.providerId), signInProvider })) {
+        const usernameInvite = invitation.loginMethod === "username";
+        setStatus(usernameInvite
+          ? `Este convite exige o usuário ${invitation.invitedUsername}. Entre com esse usuário antes de informar o código.`
+          : invitation.loginMethod === "google"
+            ? `Entre com a conta Google ${invitation.invitedEmail} antes de informar o código.`
+            : `Este convite foi reservado para ${invitation.invitedEmail}. Entre com esse mesmo e-mail.`);
+        setErrorCode(usernameInvite ? "INVITED_USERNAME_MISMATCH" : invitation.loginMethod === "google" ? "GOOGLE_ACCOUNT_REQUIRED" : "INVITED_EMAIL_MISMATCH");
         return;
       }
       if (invitedEmail && invitedEmail !== signedInEmail) {
@@ -298,8 +319,10 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         batch.set(doc(firestore, "academies", invitation.academyId, "students", user.uid), {
           userId: user.uid,
           name: invitation.invitedName ?? user.displayName ?? user.email ?? "Aluno",
-          email: invitation.invitedEmail ?? (user.email?.endsWith("@accounts.orquestra-fit.local") ? null : user.email) ?? null,
-          username: user.email?.endsWith("@accounts.orquestra-fit.local") ? user.displayName ?? null : null,
+          email: invitation.contactEmail ?? invitation.invitedEmail ?? (user.email?.endsWith("@accounts.orquestra-fit.local") ? null : user.email) ?? null,
+          username: invitation.loginMethod === "username" ? invitation.invitedUsername ?? null : user.email?.endsWith("@accounts.orquestra-fit.local") ? user.displayName ?? null : null,
+          ...(invitation.loginMethod ? { loginMethod: invitation.loginMethod } : {}),
+          loginIdentifier: invitation.loginMethod === "username" ? invitation.invitedUsername ?? null : invitation.invitedEmail ?? (user.email?.endsWith("@accounts.orquestra-fit.local") ? user.displayName : user.email) ?? null,
           plan: invitation.plan ?? null,
           planId: invitation.planId ?? null,
           planInterval: invitation.planInterval ?? null,
@@ -381,9 +404,12 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       );
     } catch (error) {
       const firebaseCode = (error as { code?: unknown })?.code;
-      const readableCode = typeof firebaseCode === "string" && firebaseCode.trim() ? firebaseCode : "erro-desconhecido";
+      const readableCode = typeof firebaseCode === "string" && firebaseCode.trim() ? firebaseCode : errorReference(error);
       console.error("[ativação] Falha no fluxo", { stage: failureStage, code: readableCode });
-      setStatus(`Não foi possível concluir a ativação ao ${failureStage}.`);
+      const identityFailure = readableCode.includes("permission-denied") && failureStage === "consultar o código";
+      setStatus(identityFailure
+        ? "O login não corresponde ao convite. Confira o e-mail, a conta Google ou o usuário informado pela academia e tente novamente."
+        : `Não foi possível concluir a ativação ao ${failureStage}.`);
       setErrorCode(readableCode);
     } finally {
       setSubmitting(false);
@@ -396,7 +422,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         <div className="auth-mark"><ShieldCheck size={28} /></div>
         <p>ORQUESTRA FIT</p>
         <h1 id="activation-title">Ative seu acesso</h1>
-        <span>Entre com seu e-mail e senha ou Google e informe o código recebido da academia para liberar seu perfil.</span>
+        <span>Entre com o login definido no cadastro (e-mail e senha, Google ou usuário e senha). Na primeira vez, informe também o código da academia.</span>
         <form onSubmit={submit}>
           <label><ShieldCheck size={17} /> Código de ativação<input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} autoComplete="one-time-code" placeholder="Ex.: DF-7K4M2P" required /></label>
           {status && <p className="auth-status activation-error" role="alert" aria-live="assertive">{status}{errorCode && <><br /><strong>Código do erro: <code>{errorCode}</code></strong><br /><span>Informe este código ao suporte para localizar a falha.</span></>}</p>}
