@@ -985,6 +985,7 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
         id: item.id,
         name: typeof data.invitedName === "string" ? data.invitedName : "Aluno sem nome",
         email: typeof data.contactEmail === "string" ? data.contactEmail : typeof data.invitedEmail === "string" ? data.invitedEmail : null,
+        loginEmail: data.loginMethod !== "username" && typeof data.invitedEmail === "string" ? data.invitedEmail : null,
         username: typeof data.invitedUsername === "string" ? data.invitedUsername : null,
         loginMethod: data.loginMethod === "google" || data.loginMethod === "username" || data.loginMethod === "email_password" ? data.loginMethod : null,
         phone: typeof data.phone === "string" ? data.phone : null,
@@ -1063,6 +1064,25 @@ function optionalText(value: unknown, max: number) {
   const trimmed = value.trim();
   if (trimmed.length > max) throw new HttpsError("invalid-argument", "Um dos campos passou do tamanho permitido.");
   return trimmed || null;
+}
+
+function studentLoginMethod(value: unknown) {
+  if (value === "username" || value === "email_password" || value === "google") return value;
+  throw new HttpsError("invalid-argument", "Forma de login inválida.");
+}
+
+function studentLoginEmail(value: unknown) {
+  const email = optionalText(value, 160)?.toLowerCase() ?? null;
+  if (email && !/^\S+@\S+\.\S+$/.test(email)) throw new HttpsError("invalid-argument", "E-mail de acesso inválido.");
+  return email;
+}
+
+function studentLoginUsername(value: unknown) {
+  const username = optionalText(value, 80)?.toLowerCase() ?? null;
+  if (!username || !/^[a-z0-9][a-z0-9._-]{2,30}$/.test(username)) {
+    throw new HttpsError("invalid-argument", "O usuário deve ter de 3 a 31 caracteres, sem espaços ou acentos.");
+  }
+  return username;
 }
 
 function optionalIsoDate(value: unknown) {
@@ -1183,6 +1203,10 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
   if (name.length < 2 || name.length > 120) throw new HttpsError("invalid-argument", "Informe o nome completo do aluno.");
   const email = optionalText(payload.email, 160);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpsError("invalid-argument", "E-mail inválido.");
+  const requestedLoginMethod = payload.loginMethod == null ? null : studentLoginMethod(payload.loginMethod);
+  const requestedLoginUsername = requestedLoginMethod === "username" ? studentLoginUsername(payload.username) : null;
+  const requestedLoginEmail = requestedLoginMethod && requestedLoginMethod !== "username" ? studentLoginEmail(payload.loginEmail) : null;
+  if (requestedLoginMethod && requestedLoginMethod !== "username" && !requestedLoginEmail) throw new HttpsError("invalid-argument", "Informe o e-mail que o aluno usará para entrar.");
   const phone = optionalText(payload.phone, 30);
   const cpf = optionalText(payload.cpf, 20);
   let normalizedCpf: string | null;
@@ -1240,10 +1264,13 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       Boolean(planId && !monthly && Number(code.planPrice ?? 1) > 0) || monthlyChanged;
 
     const planSnap = billingChanged && planId ? await transaction.get(firestore.doc(`academies/${academyId}/plans/${planId}`)) : null;
-  const loginMethod = code.loginMethod === "google" || code.loginMethod === "username" || code.loginMethod === "email_password" ? code.loginMethod : null;
+  const currentLoginMethod = code.loginMethod === "google" || code.loginMethod === "username" || code.loginMethod === "email_password" ? code.loginMethod : null;
+  const loginMethod = requestedLoginMethod ?? currentLoginMethod;
+  const loginUsername = requestedLoginMethod ? requestedLoginUsername : (typeof code.invitedUsername === "string" ? code.invitedUsername : null);
+  const loginEmail = requestedLoginMethod && requestedLoginMethod !== "username" ? requestedLoginEmail : (typeof code.invitedEmail === "string" ? code.invitedEmail.toLowerCase() : null);
   const updates: Record<string, unknown> = activeId
       ? { name, email, phone, cpf, birthDate, teacherId: optionalText(payload.teacherId, 128), anatomyProfile: payload.anatomyProfile === "feminino" ? "feminino" : "masculino" }
-      : { invitedName: name, invitedEmail: loginMethod === "username" ? null : email?.toLowerCase() ?? null, contactEmail: email?.toLowerCase() ?? null, phone, cpf, address, birthDate };
+      : { invitedName: name, invitedEmail: loginMethod === "username" ? null : loginEmail, invitedUsername: loginMethod === "username" ? loginUsername : null, contactEmail: email?.toLowerCase() ?? null, phone, cpf, address, birthDate, loginMethod };
     let chargesPreserved = false;
     const chargeOps: Array<{ kind: "set"; id: string; data: Record<string, unknown> } | { kind: "delete"; id: string }> = [];
     let planName = typeof code.plan === "string" ? code.plan : "Sem plano";
@@ -1324,7 +1351,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
     if (!activeId) updates.cpfClaimId = nextClaimRef?.id ?? null;
     transaction.update(codeRef, updates);
     const pendingData = {
-      name, email, phone, cpf, birthDate, address, plan: planName,
+      name, email, loginMethod, username: loginMethod === "username" ? loginUsername : null, loginEmail: loginMethod === "username" ? null : loginEmail, phone, cpf, birthDate, address, plan: planName,
       planId: billingChanged ? planId : (code.planId ?? null),
       discountType: billingChanged ? (discount?.type ?? null) : (currentDiscount?.type ?? null),
       discountValue: billingChanged ? (discount?.value ?? 0) : (currentDiscount?.value ?? 0),
@@ -2070,6 +2097,122 @@ export const resetMemberPassword = onCall({ region }, async (request) => {
   await setPasswordChangeRequired(targetUserId, true);
   await audit(academyId, request.auth.uid, "member_password_reset", targetUserId);
   return { ok: true };
+});
+
+/**
+ * Altera a identificação de acesso de um aluno já ativado.
+ * A alteração é aplicada no Firebase Authentication e nos espelhos do aluno,
+ * membro, perfil global e convite original. Assim a tela não fica apenas com
+ * uma etiqueta diferente enquanto o login real continua apontando para o
+ * endereço antigo.
+ */
+export const updateStudentLogin = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para alterar o login.");
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const academyId = readString(payload.academyId, "a academia");
+  const studentId = readString(payload.studentId, "o aluno");
+  if ([academyId, studentId].some((id) => id.includes("/"))) throw new HttpsError("invalid-argument", "Cadastro inválido.");
+  await requireAdmin(academyId, request.auth.uid, "Somente a gestão pode alterar o login do aluno.");
+
+  const method = studentLoginMethod(payload.loginMethod);
+  const username = method === "username" ? studentLoginUsername(payload.username) : null;
+  const loginEmail = method === "username" ? null : studentLoginEmail(payload.loginEmail);
+  const contactEmail = studentLoginEmail(payload.contactEmail);
+  if (!loginEmail && method !== "username") throw new HttpsError("invalid-argument", "Informe o e-mail que o aluno usará para entrar.");
+  const studentRef = firestore.doc(`academies/${academyId}/students/${studentId}`);
+  const studentSnapshot = await studentRef.get();
+  if (!studentSnapshot.exists) throw new HttpsError("not-found", "Aluno não encontrado nesta academia.");
+  const student = studentSnapshot.data() ?? {};
+  const authUid = typeof student.userId === "string" && student.userId ? student.userId : studentId;
+  const memberRef = firestore.doc(`academies/${academyId}/members/${authUid}`);
+  const memberSnapshot = await memberRef.get();
+  if (memberSnapshot.data()?.role !== "student" || memberSnapshot.data()?.active !== true) {
+    throw new HttpsError("failed-precondition", "Este cadastro ainda não possui um acesso de aluno ativado.");
+  }
+
+  let authUser;
+  try {
+    authUser = await auth.getUser(authUid);
+  } catch (error) {
+    if ((error as { code?: string }).code === "auth/user-not-found") {
+      throw new HttpsError("failed-precondition", "A conta de autenticação deste aluno não foi encontrada.");
+    }
+    throw error;
+  }
+  const providers = new Set(authUser.providerData.map((provider) => provider.providerId));
+  const targetAuthEmail = method === "username" ? `${username}@accounts.orquestra-fit.local` : loginEmail!;
+  const currentAuthEmail = authUser.email?.toLowerCase() ?? null;
+  if (method === "google") {
+    if (!providers.has("google.com")) throw new HttpsError("failed-precondition", "Este acesso não é uma conta Google. Escolha usuário e senha ou e-mail e senha.");
+    if (currentAuthEmail !== targetAuthEmail.toLowerCase()) throw new HttpsError("failed-precondition", "O e-mail da conta Google só pode ser alterado pelo próprio Google.");
+  } else if (!providers.has("password")) {
+    throw new HttpsError("failed-precondition", "A conta atual usa um provedor externo. Para trocar para senha, o aluno precisa criar primeiro um acesso por e-mail ou usuário.");
+  }
+  if (currentAuthEmail !== targetAuthEmail.toLowerCase()) {
+    try {
+      const existing = await auth.getUserByEmail(targetAuthEmail);
+      if (existing.uid !== authUid) throw new HttpsError("already-exists", "Este e-mail ou usuário já está vinculado a outra conta.");
+    } catch (error) {
+      if ((error as { code?: string }).code !== "auth/user-not-found") throw error;
+    }
+    try {
+      await auth.updateUser(authUid, {
+        email: targetAuthEmail,
+        ...(method === "username" ? { displayName: username } : {}),
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === "auth/email-already-exists") throw new HttpsError("already-exists", "Este e-mail ou usuário já está vinculado a outra conta.");
+      throw error;
+    }
+  } else if (method === "username" && authUser.displayName !== username) {
+    await auth.updateUser(authUid, { displayName: username });
+  }
+
+  const activationCodeId = typeof student.activationCodeId === "string" && student.activationCodeId ? student.activationCodeId : null;
+  const batch = firestore.batch();
+  batch.set(studentRef, {
+    loginMethod: method,
+    username,
+    loginIdentifier: method === "username" ? username : loginEmail,
+    email: contactEmail,
+    loginUpdatedAt: FieldValue.serverTimestamp(),
+    loginUpdatedBy: request.auth.uid,
+  }, { merge: true });
+  batch.set(memberRef, {
+    loginMethod: method,
+    username,
+    loginIdentifier: method === "username" ? username : loginEmail,
+    email: method === "username" ? null : loginEmail,
+    updatedAt: FieldValue.serverTimestamp(),
+  }, { merge: true });
+  batch.set(firestore.doc(`users/${authUid}`), {
+    email: method === "username" ? null : loginEmail,
+    username,
+    loginMethod: method,
+    loginIdentifier: method === "username" ? username : loginEmail,
+    updatedAt: FieldValue.serverTimestamp(),
+  }, { merge: true });
+  if (activationCodeId && !activationCodeId.includes("/")) {
+    batch.set(firestore.doc(`accessCodes/${activationCodeId}`), {
+      loginMethod: method,
+      invitedUsername: username,
+      invitedEmail: method === "username" ? null : loginEmail,
+      contactEmail,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+  }
+  batch.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), {
+    type: "student_login_updated",
+    actorId: request.auth.uid,
+    targetUserId: authUid,
+    previousLoginMethod: student.loginMethod ?? null,
+    previousLoginIdentifier: student.loginIdentifier ?? student.username ?? student.email ?? null,
+    loginMethod: method,
+    loginIdentifier: method === "username" ? username : loginEmail,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  await batch.commit();
+  return { ok: true, loginMethod: method, loginIdentifier: method === "username" ? username : loginEmail };
 });
 
 /** Redefine senha de uma conta ainda não ativada vinculada a um convite da academia. */
