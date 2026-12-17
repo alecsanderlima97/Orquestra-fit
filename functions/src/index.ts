@@ -1107,19 +1107,6 @@ function cpfClaimRef(academyId: string, cpf: string) {
   return firestore.doc(`academies/${academyId}/studentCpfClaims/${createHash("sha256").update(cpf).digest("hex")}`);
 }
 
-async function hasStudentCpfConflict(transaction: Transaction, academyId: string, cpf: string, codeId: string) {
-  const academy = firestore.collection("academies").doc(academyId);
-  const [students, pending, invitations] = await Promise.all([
-    transaction.get(academy.collection("students")),
-    transaction.get(academy.collection("pendingStudents")),
-    transaction.get(firestore.collection("accessCodes").where("academyId", "==", academyId)),
-  ]);
-  return duplicateStudentCpf(cpf, codeId,
-    students.docs.map((row) => ({ id: row.id, ...row.data() })),
-    pending.docs.map((row) => ({ id: row.id, ...row.data() })),
-    invitations.docs.map((row) => ({ id: row.id, ...row.data() })));
-}
-
 /**
  * Confere registros legados fora da transação que reserva o CPF.
  *
@@ -1155,24 +1142,46 @@ export const reserveStudentCpf = onCall({ region }, async (request) => {
   catch (error) { throw new HttpsError("invalid-argument", (error as Error).message); }
   if (!cpf) throw new HttpsError("invalid-argument", "Informe o CPF para reservar.");
   const claimRef = cpfClaimRef(academyId, cpf);
-  return firestore.runTransaction(async (transaction) => {
-    const [claim, code] = await Promise.all([transaction.get(claimRef), transaction.get(firestore.doc(`accessCodes/${codeId}`))]);
-    if (code.exists) throw new HttpsError("already-exists", "Este código de cadastro já foi usado. Tente novamente.");
-    if (await hasStudentCpfConflict(transaction, academyId, cpf, codeId)) {
+  const codeRef = firestore.collection("accessCodes").doc(codeId);
+  try {
+    // A leitura ampla de registros antigos fica fora da transação. Consultas
+    // de coleções dentro de uma transação do Firestore podem resultar em
+    // functions/internal mesmo quando o CPF é válido. A claim abaixo continua
+    // sendo criada de forma atômica e é a trava definitiva de unicidade.
+    const initialCode = await codeRef.get();
+    if (initialCode.exists) throw new HttpsError("already-exists", "Este código de cadastro já foi usado. Tente novamente.");
+    if (await hasLegacyStudentCpfConflict(academyId, cpf, codeId)) {
       throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno cadastrado ou aguardando acesso.");
     }
-    if (claim.exists && claim.data()?.codeId !== codeId) {
-      const oldCodeId = claim.data()?.codeId;
-      if (typeof oldCodeId !== "string" || oldCodeId.includes("/")) throw new HttpsError("already-exists", "Este CPF já está em uso.");
-      const [oldCode, oldPending] = await Promise.all([
-        transaction.get(firestore.doc(`accessCodes/${oldCodeId}`)),
-        transaction.get(firestore.doc(`academies/${academyId}/pendingStudents/${oldCodeId}`)),
-      ]);
-      if (oldCode.exists || oldPending.exists) throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno cadastrado ou aguardando acesso.");
-    }
-    transaction.set(claimRef, { codeId, cpf, createdAt: FieldValue.serverTimestamp() });
-    return { ok: true, claimId: claimRef.id };
-  });
+    return firestore.runTransaction(async (transaction) => {
+      const [claim, code] = await Promise.all([transaction.get(claimRef), transaction.get(codeRef)]);
+      if (code.exists) throw new HttpsError("already-exists", "Este código de cadastro já foi usado. Tente novamente.");
+      if (claim.exists && claim.data()?.codeId !== codeId) {
+        const oldCodeId = claim.data()?.codeId;
+        if (typeof oldCodeId !== "string" || oldCodeId.includes("/")) throw new HttpsError("already-exists", "Este CPF já está em uso.");
+        const [oldCode, oldPending] = await Promise.all([
+          transaction.get(firestore.doc(`accessCodes/${oldCodeId}`)),
+          transaction.get(firestore.doc(`academies/${academyId}/pendingStudents/${oldCodeId}`)),
+        ]);
+        if (oldCode.exists || oldPending.exists) throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno cadastrado ou aguardando acesso.");
+      }
+      if (!claim.exists) {
+        transaction.create(claimRef, { codeId, cpf, createdAt: FieldValue.serverTimestamp() });
+      }
+      return { ok: true, claimId: claimRef.id };
+    });
+  } catch (error) {
+    const errorCode = error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+    const callableCodes = new Set([
+      "cancelled", "unknown", "invalid-argument", "deadline-exceeded", "not-found", "already-exists",
+      "permission-denied", "resource-exhausted", "failed-precondition", "aborted", "out-of-range",
+      "unimplemented", "internal", "unavailable", "data-loss", "unauthenticated",
+    ]);
+    if (error instanceof HttpsError || callableCodes.has(errorCode)) throw error;
+    const reference = `CPF-${randomUUID().slice(0, 8).toUpperCase()}`;
+    console.error("reserve_student_cpf_failed", { reference, academyId, codeId, error });
+    throw new HttpsError("internal", `Não foi possível reservar o CPF agora. Informe o código ${reference} ao suporte.`);
+  }
 });
 
 /** Aplica a mesma reserva aos convites antigos antes da primeira ativação. */
@@ -1275,6 +1284,19 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
   const codeRef = activeId ? academy.collection("students").doc(activeId) : firestore.collection("accessCodes").doc(recordId);
   const charges = academy.collection("monthlyCharges");
   if (requestedPlanId?.includes("/")) throw new HttpsError("invalid-argument", "Plano inválido.");
+  // Descobre o vínculo atual antes da transação para que a verificação de
+  // registros legados não faça consultas amplas dentro dela.
+  const initialCodeSnapshot = await codeRef.get();
+  const initialCode = initialCodeSnapshot.data() ?? {};
+  const initialCodeId = activeId
+    ? (typeof initialCode.activationCodeId === "string" && initialCode.activationCodeId ? initialCode.activationCodeId : activeId)
+    : recordId;
+  const initialOldCpf = typeof initialCode.cpf === "string" && initialCode.cpf.replace(/\D/g, "").length === 11
+    ? initialCode.cpf.replace(/\D/g, "")
+    : null;
+  const legacyCpfConflict = normalizedCpf && normalizedCpf !== initialOldCpf
+    ? await hasLegacyStudentCpfConflict(academyId, normalizedCpf, initialCodeId)
+    : false;
   return firestore.runTransaction(async (transaction) => {
     const code = (await transaction.get(codeRef)).data();
     if (!code || (!activeId && (code.academyId !== academyId || code.role !== "student" || code.active !== true))) {
@@ -1383,7 +1405,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       oldClaimRef ? transaction.get(oldClaimRef) : Promise.resolve(null),
       nextClaimRef && normalizedCpf !== oldCpf ? transaction.get(nextClaimRef) : Promise.resolve(null),
     ]);
-    if (normalizedCpf && normalizedCpf !== oldCpf && await hasStudentCpfConflict(transaction, academyId, normalizedCpf, codeId)) {
+    if (normalizedCpf && normalizedCpf !== oldCpf && legacyCpfConflict) {
       throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno cadastrado ou aguardando acesso.");
     }
     if (nextClaim?.exists && nextClaim.data()?.codeId !== codeId) {
