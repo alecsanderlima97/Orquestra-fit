@@ -489,8 +489,8 @@ function CreateAcademy({ user, onCreated }: { user: User; onCreated: (profile: U
       }, { merge: true });
       await batch.commit();
       onCreated({ activeAcademyId: academyRef.id, accountType: developer ? "developer" : "academy_admin" });
-    } catch {
-      setStatus("Não foi possível criar a academia. Confirme se as regras do Firestore foram publicadas.");
+    } catch (error) {
+      setStatus(withErrorReference("Não foi possível criar a academia. Confirme se as regras do Firestore foram publicadas.", error));
     } finally {
       setSubmitting(false);
     }

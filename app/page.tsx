@@ -863,6 +863,7 @@ export default function Home() {
   const [activeWorkout, setActiveWorkout] = useState<WorkoutRecord | null>(null);
   const [activeWorkoutId, setActiveWorkoutId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canSwitchRole = access.accountType === "developer";
 
   useEffect(() => {
@@ -902,9 +903,11 @@ export default function Home() {
   }, [access.academyId, access.userId]);
 
   function announce(message: string) {
-    const visibleMessage = isSystemFailureMessage(message) && !message.includes("Código:") ? withErrorReference(message, message) : message;
+    if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
+    const failure = isSystemFailureMessage(message);
+    const visibleMessage = failure && !/Código(?: do erro)?:/i.test(message) ? withErrorReference(message, message) : message;
     setFeedback(visibleMessage);
-    window.setTimeout(() => setFeedback(null), 2600);
+    feedbackTimer.current = failure ? null : setTimeout(() => setFeedback(null), 2600);
   }
 
   function startStudentWorkout(workout?: WorkoutRecord) {
@@ -973,7 +976,7 @@ export default function Home() {
         {role === "professor" && <ProfessorWorkspace theme={theme} onThemeChange={setTheme} />}
         {role === "gestao" && <AdminWorkspace theme={theme} onThemeChange={setTheme} />}
         <AppGuide role={role} />
-        {feedback && <div className="action-feedback" role="status">{feedback}</div>}
+        {feedback && <div className="action-feedback" role={isSystemFailureMessage(feedback) ? "alert" : "status"}>{feedback}{isSystemFailureMessage(feedback) && <button type="button" aria-label="Fechar mensagem de erro" onClick={() => setFeedback(null)}>Fechar</button>}</div>}
       </main>
     </FeedbackContext.Provider>
   );
@@ -7179,7 +7182,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [contactEmail, setContactEmail] = useState("");
-  const [loginMethod, setLoginMethod] = useState<StudentLoginMethod>("email_password");
+  const [loginMethod, setLoginMethod] = useState<StudentLoginMethod>("username");
   const [studentUsername, setStudentUsername] = useState("");
   const [phone, setPhone] = useState("");
   const [cpf, setCpf] = useState("");
@@ -7266,15 +7269,16 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
     const studentInvitedEmail = loginMethod === "username" ? null : email.trim().toLowerCase() || null;
     const studentContactEmail = loginMethod === "username" ? contactEmail.trim().toLowerCase() || null : email.trim().toLowerCase() || null;
     const invitedUsername = role === "student" && loginMethod === "username" ? normalizeUsername(studentUsername) : null;
+    let failureStage = "salvar o cadastro";
     try {
       if (db) {
         const codeRef = doc(db, "accessCodes", invitationCode);
         if (role === "student" && cpfDigits && !functions) throw new Error("Serviço de cadastro indisponível.");
+        if (role === "student" && cpfDigits) failureStage = "reservar o CPF";
         const cpfClaimId = role === "student" && cpfDigits
           ? (await httpsCallable<{ academyId: string; codeId: string; cpf: string }, { ok: boolean; claimId: string }>(functions!, "reserveStudentCpf")({ academyId: access.academyId, codeId: invitationCode, cpf: cpfDigits })).data.claimId
           : null;
-
-
+        failureStage = "salvar convite, aluno e cobranças";
         const batch = writeBatch(db);
         batch.set(codeRef, {
           academyId: access.academyId,
@@ -7334,7 +7338,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
       onFeedback(`${role === "student" ? "Aluno" : "Professor"} cadastrado. Envie o código para ativar o acesso.`);
     } catch (error) {
       const duplicateCpf = (error as { code?: string }).code === "functions/already-exists" || error instanceof Error && error.message.startsWith("Este CPF");
-      const message = withErrorReference(duplicateCpf && error instanceof Error ? error.message : "Não foi possível concluir o cadastro agora.", error);
+      const message = withErrorReference(duplicateCpf && error instanceof Error ? error.message : `Não foi possível ${failureStage}.`, error);
       setError(message);
     } finally {
       setSaving(false);
@@ -7399,7 +7403,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
               <label>Nome completo<input value={name} onChange={(event) => setName(capitalizeName(event.target.value))} autoComplete="name" autoFocus /></label>
               <label>WhatsApp<input value={phone} onChange={(event) => setPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /><small>Use este número para enviar o link e o código por WhatsApp.</small></label>
               {role === "student" && <>
-                <label>Forma de login<select value={loginMethod} onChange={(event) => setLoginMethod(event.target.value as StudentLoginMethod)}><option value="email_password">E-mail e senha</option><option value="google">Conta Google</option><option value="username">Usuário e senha</option></select><small>O aluno usará este identificador para entrar depois da ativação.</small></label>
+                <label>Como o aluno vai entrar?<select value={loginMethod} onChange={(event) => setLoginMethod(event.target.value as StudentLoginMethod)}><option value="username">Usuário e senha (sem e-mail)</option><option value="email_password">E-mail e senha</option><option value="google">Conta Google</option></select><small>O e-mail só é necessário se você escolher e-mail ou Google. O código é usado apenas na primeira entrada.</small></label>
                 {loginMethod === "username" ? <><label>Nome de usuário<input value={studentUsername} onChange={(event) => setStudentUsername(normalizeUsername(event.target.value))} autoComplete="username" placeholder="Ex.: joao.silva" /><small>3 a 31 caracteres; sem espaços ou acentos. O aluno criará a senha ao ativar.</small></label><label>E-mail de contato <small>opcional</small><input type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} autoComplete="email" placeholder="aluno@exemplo.com" /></label></> : <label>{loginMethod === "google" ? "E-mail da conta Google" : "E-mail de acesso"}<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="aluno@exemplo.com" /><small>{loginMethod === "google" ? "O aluno deve ativar usando Continuar com Google e esta mesma conta." : "Aceita Gmail, Hotmail ou outro endereço. O aluno criará uma senha para o app."}</small></label>}
               </>}
             </div>}

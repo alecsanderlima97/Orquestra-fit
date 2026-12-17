@@ -59,6 +59,8 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
   font-size: 13px;
   font-weight: 700;
 }
+.action-feedback[role="alert"] { display: flex; align-items: flex-start; gap: 12px; border-color: #e38b81; }
+.action-feedback button { flex: 0 0 auto; padding: 2px 4px; border: 0; background: transparent; color: #f1eee7; text-decoration: underline; }
 
 .permissions-backdrop { position: fixed; inset: 0; z-index: 35; display: grid; place-items: center; padding: 24px; background: #050607b8; }
 .permissions-panel { width: min(720px, 100%); max-height: min(720px, calc(100vh - 48px)); overflow: auto; border: 1px solid var(--line); background: #111315; box-shadow: 0 24px 70px #000b; padding: 28px; }

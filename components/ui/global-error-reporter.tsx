@@ -31,5 +31,5 @@ export function GlobalErrorReporter({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  return <>{children}{incident && <div className="global-error-notice" role="alert"><span>Ocorreu uma falha inesperada. Código: <code>{incident}</code></span><button type="button" onClick={() => setIncident(null)}>Fechar</button></div>}</>;
+  return <>{children}{incident && <div className="global-error-notice" role="alert"><span>Ocorreu uma falha inesperada. Código do erro: <code>{incident}</code></span><button type="button" onClick={() => setIncident(null)}>Fechar</button></div>}</>;
 }

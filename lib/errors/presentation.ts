@@ -13,7 +13,7 @@ export function errorReference(error?: unknown) {
 }
 
 export function withErrorReference(message: string, error?: unknown) {
-  return `${message} Código: ${errorReference(error)}.`;
+  return `${message} Código do erro: ${errorReference(error)}.`;
 }
 
 export function isSystemFailureMessage(message: string) {
