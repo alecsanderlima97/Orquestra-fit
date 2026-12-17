@@ -221,6 +221,21 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  async function readActivationCode(codeRef: ReturnType<typeof doc>) {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await getDoc(codeRef);
+      } catch (error) {
+        lastError = error;
+        const code = String((error as { code?: unknown })?.code ?? "");
+        if (!code.includes("unavailable") && !code.includes("deadline-exceeded")) throw error;
+        if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 500 * (attempt + 1)));
+      }
+    }
+    throw lastError;
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!db || !code.trim()) return;
@@ -233,7 +248,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
 
     try {
       const codeRef = doc(firestore, "accessCodes", normalizedCode);
-      const codeSnapshot = await getDoc(codeRef);
+      const codeSnapshot = await readActivationCode(codeRef);
       if (!codeSnapshot.exists() || codeSnapshot.data().active !== true) {
         setStatus("Esse código é inválido, expirou ou já foi utilizado.");
         setErrorCode("INVITATION_INVALID_OR_USED");
@@ -412,8 +427,11 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       const readableCode = typeof firebaseCode === "string" && firebaseCode.trim() ? firebaseCode : errorReference(error);
       console.error("[ativação] Falha no fluxo", { stage: failureStage, code: readableCode });
       const identityFailure = readableCode.includes("permission-denied") && failureStage === "consultar o código";
+      const connectionFailure = (readableCode.includes("unavailable") || readableCode.includes("deadline-exceeded")) && failureStage === "consultar o código";
       setStatus(identityFailure
         ? "O login não corresponde ao convite. Confira o e-mail, a conta Google ou o usuário informado pela academia e tente novamente."
+        : connectionFailure
+          ? "Não foi possível conectar ao servidor para consultar o código. Confira a internet, aguarde alguns segundos e tente novamente."
         : failureStage === "validar o CPF do aluno" && readableCode.includes("already-exists")
           ? "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro."
         : `Não foi possível concluir a ativação ao ${failureStage}.`);
