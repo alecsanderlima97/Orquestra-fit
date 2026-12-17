@@ -177,7 +177,7 @@ function activation(code, uid, studentPatch = {}, userPatch = {}, store = db(uid
   const batch = writeBatch(store);
   batch.update(doc(store, `accessCodes/${code}`), { active: false, claimedBy: uid, claimedAt: serverTimestamp() });
   batch.set(doc(store, path(`members/${uid}`)), { userId: uid, role: 'student', active: true, activationCodeId: code });
-  batch.set(doc(store, path(`students/${uid}`)), { userId: uid, active: true, accessBlocked: false, activationCodeId: code, plan: 'Mensal', planId: 'monthly', planPrice: 120, weeklyVisitLimit: 3, ...studentPatch });
+  batch.set(doc(store, path(`students/${uid}`)), { userId: uid, active: true, accessBlocked: false, activationCodeId: code, plan: 'Mensal', planId: 'monthly', planEndsAt: null, planPrice: 120, weeklyVisitLimit: 3, ...studentPatch });
   batch.set(doc(store, `users/${uid}`), { activeAcademyId: 'a', activationCodeId: code, ...userPatch });
   return batch;
 }

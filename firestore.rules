@@ -123,7 +123,7 @@ service cloud.firestore {
         request.resource.data.active == true && request.resource.data.accessBlocked == false &&
         request.resource.data.keys().hasOnly(['userId', 'name', 'email', 'username', 'plan', 'planId',
           'planInterval', 'planPrice', 'weeklyVisitLimit', 'dailyEntryLimit', 'allowedWeekdays',
-          'registrationFee', 'initialDueDate', 'nextBillingDate', 'planStartedAt', 'joinedAt',
+          'registrationFee', 'initialDueDate', 'nextBillingDate', 'planStartedAt', 'planEndsAt', 'joinedAt',
           'anatomyProfile', 'birthDate', 'phone', 'cpf', 'address', 'active', 'accessBlocked',
           'activationCodeId', 'createdAt', 'discountType', 'discountValue', 'loginMethod', 'loginIdentifier']);
     }
