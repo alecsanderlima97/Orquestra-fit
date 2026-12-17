@@ -1219,7 +1219,17 @@ export const reserveActivationCpf = onCall({ region }, async (request) => {
       return { ok: true };
     });
   } catch (error) {
-    if (error instanceof HttpsError) throw error;
+    // Preserve erros de negócio do callable. Em alguns bundles/revisões do
+    // runtime, `instanceof HttpsError` pode falhar mesmo quando o erro possui
+    // um código válido; nesse caso não transforme `already-exists` ou
+    // `permission-denied` em um falso `functions/internal`.
+    const errorCode = error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+    const callableCodes = new Set([
+      "cancelled", "unknown", "invalid-argument", "deadline-exceeded", "not-found", "already-exists",
+      "permission-denied", "resource-exhausted", "failed-precondition", "aborted", "out-of-range",
+      "unimplemented", "internal", "unavailable", "data-loss", "unauthenticated",
+    ]);
+    if (error instanceof HttpsError || callableCodes.has(errorCode)) throw error;
     const reference = `CPF-${randomUUID().slice(0, 8).toUpperCase()}`;
     console.error("reserve_activation_cpf_failed", { reference, codeId, error });
     throw new HttpsError("internal", `Não foi possível validar o CPF agora. Informe o código ${reference} ao suporte.`);
