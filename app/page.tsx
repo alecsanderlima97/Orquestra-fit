@@ -6019,7 +6019,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       (billingFilter === "Todos" || payment === billingFilter) &&
       (accessFilter === "Todos" ? !student.archived : accessStatus === accessFilter);
   });
-  const waitingStudents = Array.from(waitingById.values()).filter((item) => !claimedCodes.has(item.id) && matchesSearch(search, item.name, item.email, item.username, item.phone, item.plan));
+  const waitingStudents = Array.from(waitingById.values()).filter((item) => !claimedCodes.has(item.id) && matchesSearch(search, item.name, item.email, item.username, item.phone, item.cpf, item.plan));
   useEffect(() => {
     // Limpeza de segurança: se o aluno já ativou e o registro não saiu, a gestão remove.
     if (!db || access.role !== "admin") return;
@@ -7386,7 +7386,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
       onFeedback(`${role === "student" ? "Aluno" : "Professor"} cadastrado. Envie o código para ativar o acesso.`);
     } catch (error) {
       const duplicateCpf = (error as { code?: string }).code === "functions/already-exists" || error instanceof Error && error.message.startsWith("Este CPF");
-      const message = withErrorReference(duplicateCpf && error instanceof Error ? error.message : `Não foi possível ${failureStage}.`, error);
+      const message = withErrorReference(duplicateCpf && error instanceof Error ? `${error.message} Procure o CPF na aba Alunos e edite o cadastro existente ou confira o número informado.` : `Não foi possível ${failureStage}.`, error);
       setError(message);
     } finally {
       setSaving(false);
