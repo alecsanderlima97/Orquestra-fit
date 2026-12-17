@@ -1163,7 +1163,14 @@ export const reserveStudentCpf = onCall({ region }, async (request) => {
           transaction.get(firestore.doc(`accessCodes/${oldCodeId}`)),
           transaction.get(firestore.doc(`academies/${academyId}/pendingStudents/${oldCodeId}`)),
         ]);
-        if (oldCode.exists || oldPending.exists) throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno cadastrado ou aguardando acesso.");
+        // Convites cancelados ou cadastros antigos removidos podem deixar uma
+        // claim órfã. Só um convite ainda ativo ou um pré-cadastro existente
+        // mantém o CPF ocupado; aluno ativo/arquivado já foi verificado na
+        // consulta legada acima.
+        if ((oldCode.exists && oldCode.data()?.active === true) || oldPending.exists) {
+          throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno cadastrado ou aguardando acesso.");
+        }
+        transaction.update(claimRef, { codeId, cpf, reclaimedAt: FieldValue.serverTimestamp() });
       }
       if (!claim.exists) {
         transaction.create(claimRef, { codeId, cpf, createdAt: FieldValue.serverTimestamp() });
@@ -1221,7 +1228,18 @@ export const reserveActivationCpf = onCall({ region }, async (request) => {
         throw new HttpsError("failed-precondition", "Convite não encontrado ou já ativado.");
       }
       if (claim.exists && claim.data()?.codeId !== codeId) {
-        throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro.");
+        const oldCodeId = claim.data()?.codeId;
+        if (typeof oldCodeId !== "string" || oldCodeId.includes("/")) {
+          throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro.");
+        }
+        const [oldCode, oldPending] = await Promise.all([
+          transaction.get(firestore.doc(`accessCodes/${oldCodeId}`)),
+          transaction.get(firestore.doc(`academies/${initialCode.academyId}/pendingStudents/${oldCodeId}`)),
+        ]);
+        if ((oldCode.exists && oldCode.data()?.active === true) || oldPending.exists) {
+          throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro.");
+        }
+        transaction.update(claimRef, { codeId, cpf, reclaimedAt: FieldValue.serverTimestamp() });
       }
       if (!claim.exists) transaction.create(claimRef, { codeId, cpf, createdAt: FieldValue.serverTimestamp() });
       if (code.cpfClaimId !== claimRef.id) transaction.update(codeRef, { cpfClaimId: claimRef.id });
