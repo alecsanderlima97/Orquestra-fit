@@ -214,6 +214,7 @@ function RequiredPasswordChange({ user, academyId }: { user: User; academyId: st
 function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profile: UserProfile, member: MemberProfile) => void }) {
   const [code, setCode] = useState("");
   const [status, setStatus] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -221,14 +222,17 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
     if (!db || !code.trim()) return;
     setSubmitting(true);
     setStatus(null);
+    setErrorCode(null);
     const firestore = db;
     const normalizedCode = code.trim().toUpperCase();
+    let failureStage = "consultar o código";
 
     try {
       const codeRef = doc(firestore, "accessCodes", normalizedCode);
       const codeSnapshot = await getDoc(codeRef);
       if (!codeSnapshot.exists() || codeSnapshot.data().active !== true) {
         setStatus("Esse código é inválido, expirou ou já foi utilizado.");
+        setErrorCode("INVITATION_INVALID_OR_USED");
         return;
       }
 
@@ -262,14 +266,17 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       const signedInEmail = user.email?.trim().toLowerCase();
       if (invitedEmail && !signedInEmail && user.providerData.some((provider) => provider.providerId === "facebook.com")) {
         setStatus("O Facebook não compartilhou um e-mail para confirmar este convite. Autorize o compartilhamento de e-mail ou entre por outra conta com o mesmo endereço autorizado.");
+        setErrorCode("INVITED_EMAIL_MISSING");
         return;
       }
       if (invitedEmail && invitedEmail !== signedInEmail) {
         setStatus(`Este convite foi reservado para ${invitation.invitedEmail}. Entre com esse mesmo e-mail pelo Google ou pelo login e senha cadastrados.`);
+        setErrorCode("INVITED_EMAIL_MISMATCH");
         return;
       }
       const memberRef = doc(firestore, "academies", invitation.academyId, "members", user.uid);
       const userRef = doc(firestore, "users", user.uid);
+      failureStage = "carregar o perfil da conta";
       const existingUserSnapshot = await getDoc(userRef);
       const existingUser = existingUserSnapshot.exists() ? existingUserSnapshot.data() as { academyIds?: string[]; accountType?: string } : {};
       const academyIds = Array.from(new Set([...(existingUser.academyIds ?? []), invitation.academyId]));
@@ -344,6 +351,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         ...(invitation.role === "admin" && existingUser.accountType !== "developer" ? { accountType: "academy_admin" as const } : {}),
       };
       batch.set(userRef, userData, { merge: true });
+      failureStage = "salvar a ativação";
       await batch.commit();
       if (invitation.role === "student" && invitation.planId && invitation.initialDueDate) {
         try {
@@ -372,8 +380,11 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         { role: invitation.role, active: true },
       );
     } catch (error) {
-      const errorCode = (error as { code?: string }).code;
-      setStatus(errorCode ? `Não foi possível ativar este acesso (${errorCode}).` : "Não foi possível ativar este acesso. Confira o código ou tente novamente.");
+      const firebaseCode = (error as { code?: unknown })?.code;
+      const readableCode = typeof firebaseCode === "string" && firebaseCode.trim() ? firebaseCode : "erro-desconhecido";
+      console.error("[ativação] Falha no fluxo", { stage: failureStage, code: readableCode });
+      setStatus(`Não foi possível concluir a ativação ao ${failureStage}.`);
+      setErrorCode(readableCode);
     } finally {
       setSubmitting(false);
     }
@@ -388,7 +399,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         <span>Entre com seu e-mail e senha ou Google e informe o código recebido da academia para liberar seu perfil.</span>
         <form onSubmit={submit}>
           <label><ShieldCheck size={17} /> Código de ativação<input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} autoComplete="one-time-code" placeholder="Ex.: DF-7K4M2P" required /></label>
-          {status && <p className="auth-status" role="status">{status}</p>}
+          {status && <p className="auth-status activation-error" role="alert" aria-live="assertive">{status}{errorCode && <><br /><strong>Código do erro: <code>{errorCode}</code></strong><br /><span>Informe este código ao suporte para localizar a falha.</span></>}</p>}
           <button type="submit" disabled={submitting}>{submitting ? "Ativando..." : "Ativar acesso"}</button>
         </form>
         <p className="onboarding-note"><CheckCircle2 size={16} /> Este código só pode ser usado uma vez.</p>

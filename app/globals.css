@@ -2764,6 +2764,8 @@ button:not(:disabled):active { transform: translateY(1px) scale(.995); }
 .auth-panel > .auth-link { display: block; width: 100%; text-align: center; line-height: 1.45; }
 .auth-panel > .auth-link + .auth-link { margin-top: 10px; }
 .auth-status { margin: 0; color: #f0c48d; line-height: 1.4; }
+.activation-error { overflow-wrap: anywhere; }
+.activation-error code { font-size: .95em; }
 .auth-loading { min-height: 100vh; display: grid; place-items: center; background: #111110; color: #f4f1ec; }
 .onboarding-note { display: flex; align-items: center; gap: 8px; margin: 22px 0 0; color: #bcb7ae; font-size: 13px; }
 .onboarding-note svg { color: #d9ae58; flex: 0 0 auto; }
