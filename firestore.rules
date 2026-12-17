@@ -101,6 +101,7 @@ service cloud.firestore {
     function invitedStudentData() {
       let invitation = get(/databases/$(database)/documents/accessCodes/$(request.resource.data.activationCodeId)).data;
       return request.resource.data.get('planId', null) == invitation.get('planId', null) &&
+        request.resource.data.get('cpf', null) == invitation.get('cpf', null) &&
         (!invitation.keys().hasAny(['loginMethod']) ||
           (request.resource.data.get('loginMethod', null) == invitation.loginMethod &&
             request.resource.data.get('loginIdentifier', null) == (invitation.loginMethod == 'username' ? invitation.invitedUsername : invitation.invitedEmail) &&
@@ -139,6 +140,11 @@ service cloud.firestore {
       allow create: if signedIn() && isAdmin(request.resource.data.academyId) &&
         request.resource.data.active == true &&
         request.resource.data.role in ['admin', 'teacher', 'student'] &&
+        (request.resource.data.role != 'student' || request.resource.data.get('cpf', null) == null || request.resource.data.cpf == '' ||
+          (request.resource.data.cpf is string && request.resource.data.cpf.matches('^[0-9]{11}$') &&
+            request.resource.data.get('cpfClaimId', null) is string &&
+            get(/databases/$(database)/documents/academies/$(request.resource.data.academyId)/studentCpfClaims/$(request.resource.data.cpfClaimId)).data.codeId == codeId &&
+            get(/databases/$(database)/documents/academies/$(request.resource.data.academyId)/studentCpfClaims/$(request.resource.data.cpfClaimId)).data.cpf == request.resource.data.cpf)) &&
         (request.resource.data.role != 'admin' || isDeveloper()) &&
         (request.resource.data.role != 'admin' || request.resource.data.invitedEmail is string);
       allow update: if signedIn() && resource.data.active == true && matchesInvitationIdentity(resource.data) &&
@@ -209,7 +215,7 @@ service cloud.firestore {
         (studentId == request.auth.uid &&
           request.resource.data.activationCodeId is string &&
           validInvitation(request.resource.data.activationCodeId, academyId, 'student') && invitedStudentData());
-      allow update: if isAdmin(academyId) ||
+      allow update: if (isAdmin(academyId) && request.resource.data.get('cpf', null) == resource.data.get('cpf', null)) ||
         (isTeacher(academyId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approvedRank', 'rankApprovedAt', 'rankApprovedBy']) &&
           request.resource.data.get('approvedRank', null) in ['Bronze', 'Prata', 'Ouro', 'Diamante'] &&
@@ -223,11 +229,18 @@ service cloud.firestore {
     // convite, por isso só a gestão lê. O próprio aluno pode apagar o registro
     // depois de ativar a conta com esse mesmo código.
     match /academies/{academyId}/pendingStudents/{codeId} {
-      allow read, create, update: if isAdmin(academyId);
+      allow read: if isAdmin(academyId);
+      allow create: if isAdmin(academyId) &&
+        request.resource.data.get('cpf', null) == getAfter(/databases/$(database)/documents/accessCodes/$(codeId)).data.get('cpf', null);
+      allow update: if isAdmin(academyId) && request.resource.data.get('cpf', null) == resource.data.get('cpf', null);
       allow delete: if isAdmin(academyId) ||
         (signedIn() &&
           exists(/databases/$(database)/documents/academies/$(academyId)/students/$(request.auth.uid)) &&
           get(/databases/$(database)/documents/academies/$(academyId)/students/$(request.auth.uid)).data.get('activationCodeId', null) == codeId);
+    }
+
+    match /academies/{academyId}/studentCpfClaims/{claimId} {
+      allow read, write: if false;
     }
 
     match /academies/{academyId}/teachers/{teacherId} {

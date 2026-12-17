@@ -134,6 +134,17 @@ test('históricos imutáveis não são liberados pela regra genérica; estoque c
   await assertFails(deleteDoc(doc(db('manager'), path('plans/monthly'))));
   await assertSucceeds(updateDoc(doc(db('manager'), path('stockItems/water')), { stock: 6 }));
 });
+test('CPF de aluno exige reserva no servidor e não pode ser trocado diretamente', async () => {
+  const store = db('manager');
+  const invite = { academyId: 'a', role: 'student', active: true, invitedName: 'Aluno', cpf: '12345678909', cpfClaimId: 'claim-test' };
+  await assertFails(setDoc(doc(store, 'accessCodes/CPF-NEW'), invite));
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), path('studentCpfClaims/claim-test')), { codeId: 'CPF-NEW', cpf: '12345678909' }));
+  await assertSucceeds(setDoc(doc(store, 'accessCodes/CPF-NEW'), invite));
+  await assertFails(setDoc(doc(store, 'accessCodes/CPF-OTHER'), invite));
+  await assertSucceeds(setDoc(doc(store, path('pendingStudents/CPF-NEW')), { name: 'Aluno', cpf: '12345678909' }));
+  await assertFails(updateDoc(doc(store, path('pendingStudents/CPF-NEW')), { cpf: '99999999999' }));
+  await assertFails(updateDoc(doc(store, path('students/student')), { cpf: '99999999999' }));
+});
 test('limite semanal aceita vazio ou 1 a 7, nunca negativo ou fracionário', async () => {
   const target = doc(db('manager'), path('plans/monthly'));
   for (const weeklyVisitLimit of [null, 1, 3, 7]) await assertSucceeds(updateDoc(target, { weeklyVisitLimit }));

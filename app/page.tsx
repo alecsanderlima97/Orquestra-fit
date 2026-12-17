@@ -5609,7 +5609,7 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
     if (openId === item.id) { setOpenId(null); return; }
     setOpenId(item.id);
     const currentPlanId = item.planId ?? "";
-    setForm({ name: item.name, planId: currentPlanId, discountType: item.discountType ?? "", discountValue: item.discountValue ? String(item.discountValue).replace(".", ",") : "", planStartedAt: item.planStartedAt ?? item.firstDueDate ?? todayIso(), planEndsAt: item.planEndsAt ?? item.firstDueDate ?? "", planEndsAtManual: Boolean(item.planEndsAt), phone: item.phone ?? "", email: item.email ?? "", cpf: item.cpf ?? "", birthDate: item.birthDate ?? "", address: item.address ?? "", controlIdUserId: item.controlIdUserId === null ? "" : String(item.controlIdUserId), faceEnrolled: item.faceEnrolled });
+    setForm({ name: item.name, planId: currentPlanId, discountType: item.discountType ?? "", discountValue: item.discountValue ? String(item.discountValue).replace(".", ",") : "", planStartedAt: item.planStartedAt ?? item.firstDueDate ?? todayIso(), planEndsAt: item.planEndsAt ?? item.firstDueDate ?? "", planEndsAtManual: Boolean(item.planEndsAt), phone: item.phone ?? "", email: item.email ?? "", cpf: maskCpf(item.cpf ?? ""), birthDate: item.birthDate ?? "", address: item.address ?? "", controlIdUserId: item.controlIdUserId === null ? "" : String(item.controlIdUserId), faceEnrolled: item.faceEnrolled });
     setBilling(enrollmentForm(item.registrationFee ?? charges.find((row) => row.id === "registration-fee-" + item.id)?.amount));
   }
 
@@ -5673,7 +5673,7 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
 
     } catch (error) {
       const code = error instanceof Error && "code" in error ? String((error as { code: string }).code) : "";
-      onFeedback(code.includes("failed-precondition") || code.includes("invalid-argument") ? (error as Error).message : "Não foi possível salvar o cadastro agora.");
+      onFeedback(code.includes("failed-precondition") || code.includes("invalid-argument") || code.includes("already-exists") ? (error as Error).message : "Não foi possível salvar o cadastro agora.");
     } finally {
       setSaving(false);
     }
@@ -6018,7 +6018,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     setEditName(selectedStudent.name);
     setEditEmail(selectedStudent.email ?? "");
     setEditPhone(selectedStudent.phone ?? "");
-    setEditCpf(selectedStudent.cpf ?? "");
+    setEditCpf(maskCpf(selectedStudent.cpf ?? ""));
     setEditBirthDate(selectedStudent.birthDate ?? "");
     setEditPlan(selectedStudent.planId ?? "");
     setEditBilling(enrollmentForm(selectedStudent.registrationFee));
@@ -7257,6 +7257,8 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
       setError("Informe o nome completo.");
       return;
     }
+    const cpfDigits = cpf.replace(/\D/g, "");
+    if (cpfDigits && cpfDigits.length !== 11) { setError("Informe os 11 dígitos do CPF."); return; }
     setSaving(true);
     setError(null);
     const random = Array.from(crypto.getRandomValues(new Uint32Array(2))).map((value) => value.toString(36).toUpperCase()).join("").slice(0, 8);
@@ -7267,6 +7269,10 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
     try {
       if (db) {
         const codeRef = doc(db, "accessCodes", invitationCode);
+        if (role === "student" && cpfDigits && !functions) throw new Error("Serviço de cadastro indisponível.");
+        const cpfClaimId = role === "student" && cpfDigits
+          ? (await httpsCallable<{ academyId: string; codeId: string; cpf: string }, { ok: boolean; claimId: string }>(functions!, "reserveStudentCpf")({ academyId: access.academyId, codeId: invitationCode, cpf: cpfDigits })).data.claimId
+          : null;
 
 
         const batch = writeBatch(db);
@@ -7275,7 +7281,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
           role,
           invitedName: capitalizeName(name.trim()),
           invitedEmail: role === "student" ? studentInvitedEmail : email.trim() || null,
-          ...(role === "student" ? { loginMethod, invitedUsername, contactEmail: studentContactEmail, phone: phone || null, cpf: cpf || null, address: address.trim() || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planInterval: selectedPlan?.interval ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, initialDueDate: selectedPlan ? firstDueDate : null, planStartedAt: selectedPlan ? planStartDate : null, planEndsAt: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, anatomyProfile, birthDate: birthDate || null } : { phone: phone || null, cpf: cpf || null, birthDate: birthDate || null, cref: cref.trim() || null, specialty: capitalizeName(specialty.trim()) || null }),
+          ...(role === "student" ? { loginMethod, invitedUsername, contactEmail: studentContactEmail, phone: phone || null, cpf: cpfDigits || null, ...(cpfClaimId ? { cpfClaimId } : {}), address: address.trim() || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planInterval: selectedPlan?.interval ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, initialDueDate: selectedPlan ? firstDueDate : null, planStartedAt: selectedPlan ? planStartDate : null, planEndsAt: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, anatomyProfile, birthDate: birthDate || null } : { phone: phone || null, cpf: cpf || null, birthDate: birthDate || null, cref: cref.trim() || null, specialty: capitalizeName(specialty.trim()) || null }),
           active: true,
           createdBy: access.userId,
           createdAt: serverTimestamp(),
@@ -7293,7 +7299,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             loginMethod,
             username: invitedUsername,
             phone: phone || null,
-            cpf: cpf || null,
+            cpf: cpfDigits || null,
             birthDate: birthDate || null,
             address: address.trim() || null,
             plan: selectedPlanName,
@@ -7315,6 +7321,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
         const id = `local-${role}-${Date.now()}`;
         if (role === "student") {
           const students = readLocalCollection<RegisteredStudent>(access.academyId, "students");
+          if (cpfDigits && students.some((student) => student.cpf?.replace(/\D/g, "") === cpfDigits)) throw new Error("Este CPF já pertence a outro aluno cadastrado.");
           writeLocalCollection(access.academyId, "students", [...students, { id, name: capitalizeName(name.trim()), email: studentContactEmail, username: invitedUsername, loginMethod, loginIdentifier: invitedUsername ?? studentInvitedEmail, phone: phone || null, cpf: cpf || null, address: address.trim() || null, birthDate: birthDate || null, plan: selectedPlanName, planId: selectedPlan?.id ?? null, planPrice: selectedPlan?.price ?? null, weeklyVisitLimit: selectedPlan?.weeklyVisitLimit ?? null, dailyEntryLimit: selectedPlan?.dailyEntryLimit ?? 1, allowedWeekdays: selectedPlan?.allowedWeekdays ?? [], registrationFee, planInterval: selectedPlan?.interval ?? null, initialDueDate: selectedPlan ? firstDueDate : null, nextBillingDate: selectedPlan ? firstDueDate : null, planStartedAt: selectedPlan ? planStartDate : null, planEndsAt: selectedPlan ? firstDueDate : null, discountType: signupDiscount?.type ?? null, discountValue: signupDiscount?.value ?? 0, joinedAt: todayIso(), teacherId: null, anatomyProfile, active: true, accessBlocked: false }]);
           writeLocalCollection(access.academyId, "monthlyCharges", [...readLocalCollection<MonthlyCharge>(access.academyId, "monthlyCharges"), ...signupCharges(id)]);
 
@@ -7326,7 +7333,8 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
       setCode(invitationCode);
       onFeedback(`${role === "student" ? "Aluno" : "Professor"} cadastrado. Envie o código para ativar o acesso.`);
     } catch (error) {
-      const message = withErrorReference("Não foi possível concluir o cadastro agora.", error);
+      const duplicateCpf = (error as { code?: string }).code === "functions/already-exists" || error instanceof Error && error.message.startsWith("Este CPF");
+      const message = withErrorReference(duplicateCpf && error instanceof Error ? error.message : "Não foi possível concluir o cadastro agora.", error);
       setError(message);
     } finally {
       setSaving(false);
