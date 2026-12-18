@@ -818,6 +818,43 @@ function exerciseGifSource(exercise: Pick<ExerciseRecord, "name" | "gifUrl" | "g
     || (profile === "masculino" ? exercise.gifFemaleOptimizedUrl || exercise.gifFemaleUrl && proxiedFemaleGifUrl(exercise.gifFemaleUrl) : exercise.gifMaleOptimizedUrl || exercise.gifMaleUrl) || "";
 }
 
+type ExerciseGifFields = Pick<ExerciseRecord, "name" | "gifUrl" | "gifPath" | "gifMaleUrl" | "gifMalePath" | "gifFemaleUrl" | "gifFemalePath" | "gifOptimizedUrl" | "gifOptimizedPath" | "gifMaleOptimizedUrl" | "gifMaleOptimizedPath" | "gifFemaleOptimizedUrl" | "gifFemaleOptimizedPath">;
+
+async function downloadExerciseGif(path: string | undefined) {
+  if (!storage || !path) return "";
+  try {
+    return await getDownloadURL(storageRef(storage, path));
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Garante que uma ficha publicada carregue a URL do GIF mesmo quando o
+ * exercício antigo guardou somente o caminho do arquivo no Storage.
+ */
+async function resolveExerciseGifMedia(exercise: ExerciseGifFields): Promise<Partial<ExerciseGifFields>> {
+  const fallbackFile = !exercise.gifUrl && !exercise.gifMaleUrl && !exercise.gifMalePath
+    ? verifiedGifDefinition(exercise.name)?.maleFile
+    : undefined;
+  const genericPath = exercise.gifPath || exercise.gifMalePath || (fallbackFile ? gifLibraryStoragePath(fallbackFile) : "");
+  const malePath = exercise.gifMalePath || genericPath;
+  const femalePath = exercise.gifFemalePath || genericPath;
+  const [genericUrl, maleUrl, femaleUrl] = await Promise.all([
+    exercise.gifUrl ? Promise.resolve(exercise.gifUrl) : downloadExerciseGif(genericPath),
+    exercise.gifMaleUrl ? Promise.resolve(exercise.gifMaleUrl) : downloadExerciseGif(malePath),
+    exercise.gifFemaleUrl ? Promise.resolve(exercise.gifFemaleUrl) : downloadExerciseGif(femalePath),
+  ]);
+  return {
+    gifUrl: exercise.gifUrl || genericUrl || undefined,
+    gifPath: exercise.gifPath || (genericUrl ? genericPath : undefined),
+    gifMaleUrl: exercise.gifMaleUrl || maleUrl || genericUrl || undefined,
+    gifMalePath: exercise.gifMalePath || (maleUrl || genericUrl ? malePath : undefined),
+    gifFemaleUrl: exercise.gifFemaleUrl || femaleUrl || genericUrl || undefined,
+    gifFemalePath: exercise.gifFemalePath || (femaleUrl || genericUrl ? femalePath : undefined),
+  };
+}
+
 function machineCode(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
@@ -2164,7 +2201,7 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
   const closeAnatomy = useCallback(() => setAnatomyExercise(null), []);
   useEffect(() => () => { sessionMounted.current = false; }, []);
   const exerciseIdsKey = (workout?.exerciseDetails ?? []).map((exercise) => exercise.exerciseId).filter(Boolean).join("|");
-  const exercises = useMemo<SessionExercise[]>(() => workout?.exerciseDetails?.length ? workout.exerciseDetails.map((exercise) => { const currentMedia = exerciseMedia[exercise.exerciseId] ?? {}; const metricMode = exerciseMetricLabels(exercise).mode; const defaults = defaultExerciseDetails(exercise); const merged = { ...exercise, ...currentMedia, name: exercise.name }; const directGif = exerciseGifSource(merged, anatomyProfile); const hasStoredGif = Boolean(merged.gifPath || merged.gifMalePath || merged.gifFemalePath || currentMedia.gifPath); const preparation = gifPreparation[exercise.exerciseId]; const gifLoading = Boolean(db && functions && hasStoredGif && !merged.gifOptimizedUrl && !merged.gifMaleOptimizedUrl && !merged.gifFemaleOptimizedUrl && preparation !== "failed"); return { name: exercise.name, group: exercise.muscleGroup || "Treino", secondaryMuscles: exercise.secondaryMuscles, anatomyRegion: exercise.anatomyRegion, bodyRegion: exercise.bodyRegion, instructions: exercise.instructions, videoUrl: exercise.videoUrl, gifUrl: gifLoading ? "" : directGif, gifLoading, equipmentName: exercise.equipmentName || equipmentForExercise(exercise.name), machineCode: exercise.machineCode, metricMode, sets: Number(exercise.sets) || Number(defaults.sets) || 1, reps: exercise.reps || defaults.reps, load: exercise.load || defaults.load, rest: `${exercise.rest || defaults.rest} s` }; }) : workoutPlan.map((exercise) => ({ ...exercise, metricMode: exerciseMetricLabels(exercise).mode })), [workout, exerciseMedia, anatomyProfile, gifPreparation]);
+  const exercises = useMemo<SessionExercise[]>(() => workout?.exerciseDetails?.length ? workout.exerciseDetails.map((exercise) => { const currentMedia = exerciseMedia[exercise.exerciseId] ?? {}; const metricMode = exerciseMetricLabels(exercise).mode; const defaults = defaultExerciseDetails(exercise); const merged = { ...exercise, ...currentMedia, name: exercise.name }; const directGif = exerciseGifSource(merged, anatomyProfile); const hasStoredGif = Boolean(merged.gifPath || merged.gifMalePath || merged.gifFemalePath || currentMedia.gifPath); const preparation = gifPreparation[exercise.exerciseId]; const gifLoading = Boolean(db && functions && hasStoredGif && !directGif && !merged.gifOptimizedUrl && !merged.gifMaleOptimizedUrl && !merged.gifFemaleOptimizedUrl && preparation !== "failed"); return { name: exercise.name, group: exercise.muscleGroup || "Treino", secondaryMuscles: exercise.secondaryMuscles, anatomyRegion: exercise.anatomyRegion, bodyRegion: exercise.bodyRegion, instructions: exercise.instructions, videoUrl: exercise.videoUrl, gifUrl: directGif, gifLoading, equipmentName: exercise.equipmentName || equipmentForExercise(exercise.name), machineCode: exercise.machineCode, metricMode, sets: Number(exercise.sets) || Number(defaults.sets) || 1, reps: exercise.reps || defaults.reps, load: exercise.load || defaults.load, rest: `${exercise.rest || defaults.rest} s` }; }) : workoutPlan.map((exercise) => ({ ...exercise, metricMode: exerciseMetricLabels(exercise).mode })), [workout, exerciseMedia, anatomyProfile, gifPreparation]);
   const totalSets = exercises.reduce((sum, item) => sum + item.sets, 0);
   const previousExecutions = useStudentWorkoutExecutions();
   const previousSets = useMemo(() => {
@@ -2232,6 +2269,37 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
     }
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
   }, [access.academyId, exerciseIdsKey]);
+  useEffect(() => {
+    if (!workout || !storage || !workout.exerciseDetails?.length) return;
+    let active = true;
+    const details = workout.exerciseDetails;
+    void Promise.all(details.map(async (detail) => {
+      const current = exerciseMedia[detail.exerciseId] ?? {};
+      const merged = { ...detail, ...current, name: detail.name };
+      if (merged.gifUrl || merged.gifMaleUrl || merged.gifFemaleUrl || merged.gifOptimizedUrl || merged.gifMaleOptimizedUrl || merged.gifFemaleOptimizedUrl) return null;
+      const resolved = await resolveExerciseGifMedia(merged);
+      const media = Object.fromEntries(Object.entries(resolved).filter(([, value]) => Boolean(value))) as Partial<ExerciseGifFields>;
+      return Object.keys(media).length ? { id: detail.exerciseId, media } : null;
+    })).then((resolved) => {
+      if (!active) return;
+      const additions = resolved.filter((item): item is { id: string; media: Partial<ExerciseGifFields> } => Boolean(item));
+      if (!additions.length) return;
+      setExerciseMedia((current) => {
+        const next = { ...current };
+        let changed = false;
+        additions.forEach(({ id, media }) => {
+          const previous = next[id] ?? {};
+          const merged = { ...previous, ...media };
+          if (JSON.stringify(previous) !== JSON.stringify(merged)) {
+            next[id] = merged;
+            changed = true;
+          }
+        });
+        return changed ? next : current;
+      });
+    });
+    return () => { active = false; };
+  }, [exerciseMedia, workout]);
   useEffect(() => {
     if (!db || !functions || !workout) return;
     const targetIndex = openExerciseIndex ?? 0;
@@ -4512,8 +4580,12 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     const existing = codeWorkout(workoutCode);
     if (action !== "gallery" && existing && existing.id !== editingWorkoutId &&
         !window.confirm("Já existe o Treino " + workoutCode + " para este aluno. Substituir “" + existing.name + "”?")) return;
-    const details = selectedExercises.map((exerciseId) => {
+    const selectedRows = await Promise.all(selectedExercises.map(async (exerciseId) => {
       const exercise = availableExercises.find((item) => item.id === exerciseId);
+      return exercise ? { ...exercise, ...(await resolveExerciseGifMedia(exercise)) } : undefined;
+    }));
+    const details = selectedExercises.map((exerciseId, index) => {
+      const exercise = selectedRows[index];
       return { exerciseId, name: exercise?.name ?? "Exercício", muscleGroup: exercise?.muscleGroup, secondaryMuscles: exercise?.secondaryMuscles, anatomyRegion: exercise?.anatomyRegion, instructions: exercise?.instructions, videoUrl: exercise?.videoUrl, gifUrl: exercise?.gifUrl, gifPath: exercise?.gifPath, gifMaleUrl: exercise?.gifMaleUrl, gifMalePath: exercise?.gifMalePath, gifFemaleUrl: exercise?.gifFemaleUrl, gifFemalePath: exercise?.gifFemalePath, gifOptimizedUrl: exercise?.gifOptimizedUrl, gifOptimizedPath: exercise?.gifOptimizedPath, gifMaleOptimizedUrl: exercise?.gifMaleOptimizedUrl, gifMaleOptimizedPath: exercise?.gifMaleOptimizedPath, gifFemaleOptimizedUrl: exercise?.gifFemaleOptimizedUrl, gifFemaleOptimizedPath: exercise?.gifFemaleOptimizedPath, equipmentName: exercise?.equipmentName || equipmentForExercise(exercise?.name ?? ""), machineCode: exercise?.machineCode, bodyRegion: exercise?.bodyRegion, phase: exercise?.phase, exerciseType: exercise?.exerciseType, recommendedLevels: exercise?.recommendedLevels, ...exerciseDetails[exerciseId] };
     });
     const exerciseList: WorkoutExerciseDetail[] = JSON.parse(JSON.stringify(details));
