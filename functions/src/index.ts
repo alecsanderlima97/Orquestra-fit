@@ -50,6 +50,7 @@ type ControlIdPairingPayload = { academyId?: unknown; expiresInMinutes?: unknown
 type ControlIdStudentSyncPayload = { academyId?: unknown; studentId?: unknown };
 type ControlIdStudentLinkPayload = { academyId?: unknown; studentId?: unknown; controlIdUserId?: unknown };
 type PendingStudentInvitesPayload = { academyId?: unknown };
+type CreateMemberInvitationPayload = Record<string, unknown> & { academyId?: unknown; role?: unknown };
 
 type PortalSyncResponse = {
   ok: boolean;
@@ -338,6 +339,9 @@ export const claimInvitation = onCall({ region }, async (request) => {
     if (!identityMatches) {
       throw new HttpsError("permission-denied", "Entre com o mesmo e-mail informado pela academia.");
     }
+    if (role === "student" && invitation.registrationStatus === "pending_completion") {
+      throw new HttpsError("failed-precondition", "A academia ainda precisa completar o cadastro deste aluno antes da ativação.");
+    }
 
     let invitationCpf: string | null = null;
     if (role === "student" && typeof invitation.cpf === "string" && invitation.cpf.trim()) {
@@ -448,6 +452,8 @@ export const claimInvitation = onCall({ region }, async (request) => {
         address: invitation.address ?? null,
         active: true,
         accessBlocked: false,
+        registrationStatus: "active",
+        activationConfirmedAt: timestamp,
         activationCodeId: codeId,
         ...(studentSnapshot?.exists && studentSnapshot.data()?.createdAt ? { createdAt: studentSnapshot.data()?.createdAt } : { createdAt: timestamp }),
       };
@@ -1190,7 +1196,7 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
   const payload = (request.data ?? {}) as PendingStudentInvitesPayload;
   const academyId = readString(payload.academyId, "a academia");
   const membership = await activeMembership(academyId, request.auth.uid);
-  if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode consultar convites pendentes.");
+  if (!(["admin", "teacher"] as string[]).includes(String(membership.data()?.role ?? ""))) throw new HttpsError("permission-denied", "Somente a gestão ou professores podem consultar convites pendentes.");
 
   const snapshot = await firestore.collection("accessCodes").where("academyId", "==", academyId).get();
   const invites = snapshot.docs
@@ -1224,6 +1230,7 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
         anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" : "masculino",
         active: true,
         pendingActivation: true,
+        registrationStatus: typeof data.registrationStatus === "string" ? data.registrationStatus : "activation_pending",
         activationCodeId: item.id,
         createdAt: data.createdAt ?? null,
       };
@@ -1407,6 +1414,146 @@ export const reserveStudentCpf = onCall({ region }, async (request) => {
   }
 });
 
+/**
+ * Cria o convite, a pré-matrícula, as cobranças e a reserva de CPF em uma
+ * única operação autorizada. O navegador não grava mais partes do cadastro
+ * diretamente: isso evita convites órfãos e os permission-denied intermitentes
+ * que aconteciam quando uma regra do Firestore ficava diferente da tela.
+ */
+export const createMemberInvitation = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para cadastrar.");
+  const payload = (request.data ?? {}) as CreateMemberInvitationPayload;
+  const academyId = readString(payload.academyId, "a academia");
+  const role = payload.role === "teacher" ? "teacher" : payload.role === "student" ? "student" : null;
+  if (!role || academyId.includes("/")) throw new HttpsError("invalid-argument", "Perfil de cadastro inválido.");
+  await requireAdmin(academyId, request.auth.uid, "Somente a gestão pode cadastrar alunos e professores.");
+  const actorUid = request.auth.uid;
+
+  const name = readString(payload.name, "o nome completo");
+  if (name.length < 2 || name.length > 120) throw new HttpsError("invalid-argument", "Informe um nome válido.");
+  const email = optionalText(payload.email, 160)?.toLowerCase() ?? null;
+  if (email && !/^\S+@\S+\.\S+$/.test(email)) throw new HttpsError("invalid-argument", "E-mail inválido.");
+  const phone = optionalText(payload.phone, 30);
+  const birthDate = optionalIsoDate(payload.birthDate);
+  const anatomyProfile = payload.anatomyProfile === "feminino" ? "feminino" : "masculino";
+  const address = optionalText(payload.address, 200);
+  const now = FieldValue.serverTimestamp();
+  const codeId = `DF-${randomBytes(4).toString("hex").toUpperCase()}`;
+  const codeRef = firestore.doc(`accessCodes/${codeId}`);
+  if ((await codeRef.get()).exists) throw new HttpsError("aborted", "Não foi possível gerar o código. Tente novamente.");
+
+  let loginMethod: string | null = null;
+  let invitedEmail: string | null = email;
+  let invitedUsername: string | null = null;
+  if (role === "student") {
+    loginMethod = studentLoginMethod(payload.loginMethod);
+    invitedUsername = loginMethod === "username" ? studentLoginUsername(payload.username) : null;
+    invitedEmail = loginMethod === "username" ? null : studentLoginEmail(payload.loginEmail ?? payload.email);
+    if (loginMethod !== "username" && !invitedEmail) throw new HttpsError("invalid-argument", "Informe o e-mail de acesso.");
+  }
+
+  let normalizedCpf: string | null = null;
+  if (role === "student") {
+    try { normalizedCpf = normalizeStudentCpf(payload.cpf); }
+    catch (error) { throw new HttpsError("invalid-argument", (error as Error).message); }
+  }
+
+  let plan: { id: string; name: string; price: number; registrationFee: number; interval: string; weeklyVisitLimit: number | null; dailyEntryLimit: number; allowedWeekdays: number[] } | null = null;
+  const planId = optionalText(payload.planId, 120);
+  if (planId?.includes("/")) throw new HttpsError("invalid-argument", "Plano inválido.");
+  if (role === "student" && planId) {
+    const planSnapshot = await firestore.doc(`academies/${academyId}/plans/${planId}`).get();
+    const data = planSnapshot.data();
+    if (!planSnapshot.exists || data?.active === false) throw new HttpsError("failed-precondition", "Plano não encontrado ou desativado.");
+    plan = {
+      id: planId,
+      name: typeof data?.name === "string" ? data.name : "Plano",
+      price: Math.max(0, Number(data?.price ?? 0)),
+      registrationFee: Math.max(0, Number(data?.registrationFee ?? 0)),
+      interval: typeof data?.interval === "string" ? data.interval : "Mensal",
+      weeklyVisitLimit: Number.isInteger(data?.weeklyVisitLimit) ? Number(data?.weeklyVisitLimit) : null,
+      dailyEntryLimit: Number.isInteger(data?.dailyEntryLimit) ? Number(data?.dailyEntryLimit) : 1,
+      allowedWeekdays: normalizeAllowedWeekdays(data?.allowedWeekdays),
+    };
+  }
+  const discount = normalizeDiscount(payload.discountType, payload.discountValue);
+  const monthlyAmount = plan ? applyDiscount(plan.price, discount?.type, discount?.value) : 0;
+  const registrationFeeRaw = Number(payload.registrationFee ?? plan?.registrationFee ?? 0);
+  if (!Number.isFinite(registrationFeeRaw) || registrationFeeRaw < 0 || Math.round(registrationFeeRaw * 100) !== registrationFeeRaw * 100) throw new HttpsError("invalid-argument", "Matrícula inválida.");
+  const registrationFee = Math.round(registrationFeeRaw * 100) / 100;
+  const planStartedAt = optionalIsoDate(payload.planStartedAt) ?? todayInSaoPaulo();
+  const firstDueDate = optionalIsoDate(payload.firstDueDate) ?? (plan ? planStartedAt : null);
+  const planEndsAt = optionalIsoDate(payload.planEndsAt) ?? firstDueDate;
+  if (planEndsAt && planEndsAt < planStartedAt) throw new HttpsError("invalid-argument", "O fim do plano não pode ser anterior ao início.");
+  const contactEmail = role === "student" ? optionalText(payload.contactEmail ?? payload.email, 160)?.toLowerCase() ?? null : email;
+  const cpfClaim = normalizedCpf ? cpfClaimRef(academyId, normalizedCpf) : null;
+  if (normalizedCpf && await hasLegacyStudentCpfConflict(academyId, normalizedCpf, codeId)) {
+    throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno cadastrado ou aguardando acesso.");
+  }
+
+  const chargeOps: Array<{ kind: "set" | "delete"; id: string; data?: Record<string, unknown> }> = [];
+  if (role === "student" && plan) {
+    try {
+      const actor = { uid: request.auth.uid, now };
+      chargeOps.push(...enrollmentWrites({
+        ...actor, id: `registration-${codeId}`, original: undefined, preserve: false,
+        payment: payload.monthlyPayment, paymentParts: payload.monthlyPaymentParts, count: payload.installments,
+        paymentNote: payload.paymentNote,
+        proposed: { studentId: codeId, studentName: name, planId: plan.id, planName: plan.name, amount: monthlyAmount, dueDate: firstDueDate, status: "pending", origin: "student_registration", accessCodeId: codeId, chargeType: "monthly" },
+      }));
+      chargeOps.push(...enrollmentWrites({
+        ...actor, id: `registration-fee-${codeId}`, original: undefined, preserve: false,
+        payment: payload.feePayment, paymentParts: payload.feePaymentParts, count: payload.feeInstallments,
+        paymentNote: payload.paymentNote,
+        proposed: { studentId: codeId, studentName: name, planId: plan.id, planName: "Taxa de matrícula", amount: registrationFee, dueDate: todayInSaoPaulo(), status: "pending", origin: "student_registration", accessCodeId: codeId, chargeType: "registration" },
+      }));
+    } catch (error) { throw new HttpsError("invalid-argument", error instanceof Error ? error.message : "Confira os pagamentos."); }
+  }
+
+    // Plano pode ser opcional (ex.: aula experimental). O dado obrigatório
+    // que impede a ativação é a data de nascimento, usada na identificação
+    // do aluno e no cadastro da academia.
+    const registrationStatus = role === "student" && !birthDate ? "pending_completion" : "activation_pending";
+  return firestore.runTransaction(async (transaction) => {
+    const latestCode = await transaction.get(codeRef);
+    if (latestCode.exists) throw new HttpsError("already-exists", "Este código já foi usado. Tente novamente.");
+    if (cpfClaim && normalizedCpf) {
+      const claim = await transaction.get(cpfClaim);
+      if (claim.exists && claim.data()?.codeId !== codeId) throw new HttpsError("already-exists", "Este CPF já está em uso.");
+      if (!claim.exists) transaction.create(cpfClaim, { codeId, cpf: normalizedCpf, createdAt: now });
+    }
+    const codeData: Record<string, unknown> = {
+      academyId, role, invitedName: name, invitedEmail,
+      ...(role === "student" ? {
+        loginMethod, invitedUsername, contactEmail, phone, cpf: normalizedCpf, address, birthDate,
+        plan: plan?.name ?? "Sem plano", planId: plan?.id ?? null, planInterval: plan?.interval ?? null,
+        planPrice: plan?.price ?? null, weeklyVisitLimit: plan?.weeklyVisitLimit ?? null,
+        dailyEntryLimit: plan?.dailyEntryLimit ?? 1, allowedWeekdays: plan?.allowedWeekdays ?? [],
+        registrationFee, initialDueDate: firstDueDate, planStartedAt, planEndsAt,
+        discountType: discount?.type ?? null, discountValue: discount?.value ?? 0, anatomyProfile,
+        registrationStatus,
+        ...(cpfClaim ? { cpfClaimId: cpfClaim.id } : {}),
+      } : { phone, cpf: optionalText(payload.cpf, 20), birthDate, cref: optionalText(payload.cref, 40), specialty: optionalText(payload.specialty, 120) }),
+      active: true, createdBy: actorUid, createdAt: now,
+    };
+    transaction.create(codeRef, codeData);
+    if (role === "student") {
+      transaction.create(firestore.doc(`academies/${academyId}/pendingStudents/${codeId}`), {
+        name, email: contactEmail, loginMethod, loginEmail: invitedEmail, username: invitedUsername, phone, cpf: normalizedCpf, birthDate, address,
+        plan: plan?.name ?? "Sem plano", planId: plan?.id ?? null, planPrice: plan?.price ?? null, planInterval: plan?.interval ?? null,
+        firstDueDate, planStartedAt, planEndsAt, registrationFee, discountType: discount?.type ?? null, discountValue: discount?.value ?? 0,
+        registrationStatus, controlIdUserId: null, faceEnrolled: false, createdBy: actorUid, createdAt: now,
+      });
+    }
+    for (const op of chargeOps) {
+      const ref = firestore.doc(`academies/${academyId}/monthlyCharges/${op.id}`);
+      if (op.kind === "set" && op.data) transaction.create(ref, { ...op.data, createdBy: actorUid, createdAt: now, ...(op.data.status === "paid" ? { paidAt: now, paidBy: actorUid } : {}) });
+    }
+    transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), { type: "invite_created", actorId: actorUid, targetUserId: codeId, role, registrationStatus, createdAt: now });
+    return { codeId, registrationStatus };
+  });
+});
+
 /** Aplica a mesma reserva aos convites antigos antes da primeira ativação. */
 export const reserveActivationCpf = onCall({ region }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para ativar o acesso.");
@@ -1572,9 +1719,11 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
   const loginMethod = requestedLoginMethod ?? currentLoginMethod;
   const loginUsername = requestedLoginMethod ? requestedLoginUsername : (typeof code.invitedUsername === "string" ? code.invitedUsername : null);
   const loginEmail = requestedLoginMethod && requestedLoginMethod !== "username" ? requestedLoginEmail : (typeof code.invitedEmail === "string" ? code.invitedEmail.toLowerCase() : null);
-  const updates: Record<string, unknown> = activeId
+    const nextRegistrationStatus = activeId ? (code.registrationStatus === "archived" ? "archived" : code.active === false ? "inactive" : "active") : (!birthDate ? "pending_completion" : "activation_pending");
+    const updates: Record<string, unknown> = activeId
       ? { name, email, phone, cpf, birthDate, teacherId: optionalText(payload.teacherId, 128), anatomyProfile: payload.anatomyProfile === "feminino" ? "feminino" : "masculino" }
-      : { invitedName: name, invitedEmail: loginMethod === "username" ? null : loginEmail, invitedUsername: loginMethod === "username" ? loginUsername : null, contactEmail: email?.toLowerCase() ?? null, phone, cpf, address, birthDate, loginMethod };
+      : { invitedName: name, invitedEmail: loginMethod === "username" ? null : loginEmail, invitedUsername: loginMethod === "username" ? loginUsername : null, contactEmail: email?.toLowerCase() ?? null, phone, cpf, address, birthDate, loginMethod, registrationStatus: nextRegistrationStatus };
+    updates.registrationStatus = nextRegistrationStatus;
     let chargesPreserved = false;
     const chargeOps: Array<{ kind: "set"; id: string; data: Record<string, unknown> } | { kind: "delete"; id: string }> = [];
     let planName = typeof code.plan === "string" ? code.plan : "Sem plano";
@@ -1662,6 +1811,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       firstDueDate: billingChanged && planId ? firstDueDate : (code.initialDueDate ?? null),
       planStartedAt: billingChanged && planId ? planStartedAt : (code.planStartedAt ?? null),
       planEndsAt: billingChanged && planId ? planEndsAt : (code.planEndsAt ?? null),
+      registrationStatus: nextRegistrationStatus,
       updatedAt: FieldValue.serverTimestamp(),
     };
     if (!activeId) {
@@ -1861,6 +2011,25 @@ export const linkActivatedStudentCharges = onDocumentCreated({ document: "academ
     count += 1;
   }
   if (count) await batch.commit();
+});
+
+/** Migra fichas criadas enquanto o aluno ainda estava sem aplicativo. */
+export const migratePendingStudentRecords = onDocumentCreated({ document: "academies/{academyId}/students/{studentId}", region }, async (event) => {
+  const data = event.data?.data();
+  const codeId = typeof data?.activationCodeId === "string" ? data.activationCodeId : "";
+  if (!codeId || codeId === event.params.studentId) return;
+  const academyPath = `academies/${event.params.academyId}`;
+  const [workouts, assessments, attendance] = await Promise.all([
+    firestore.collection(`${academyPath}/workouts`).where("studentRecordId", "==", codeId).get(),
+    firestore.collection(`${academyPath}/assessments`).where("studentId", "==", codeId).get(),
+    firestore.collection(`${academyPath}/attendance`).where("studentId", "==", codeId).get(),
+  ]);
+  const batch = firestore.batch();
+  const uid = event.params.studentId;
+  workouts.docs.forEach((item) => batch.update(item.ref, { studentId: uid, studentUserId: uid, studentRecordId: uid, migratedFromInvitation: codeId, migratedAt: FieldValue.serverTimestamp() }));
+  assessments.docs.forEach((item) => batch.update(item.ref, { studentId: uid, migratedFromInvitation: codeId, migratedAt: FieldValue.serverTimestamp() }));
+  attendance.docs.forEach((item) => batch.update(item.ref, { studentId: uid, migratedFromInvitation: codeId, migratedAt: FieldValue.serverTimestamp() }));
+  if (workouts.size + assessments.size + attendance.size) await batch.commit();
 });
 
 export const updatePendingStudentPlan = onCall({ region }, async (request) => {
@@ -2531,6 +2700,48 @@ export const updateStudentLogin = onCall({ region }, async (request) => {
   });
   await batch.commit();
   return { ok: true, loginMethod: method, loginIdentifier: method === "username" ? username : loginEmail };
+});
+
+/**
+ * Arquiva um cadastro sem apagar histórico, mas libera o CPF para correção
+ * ou novo cadastro. A exclusão da claim só pode acontecer no backend.
+ */
+export const archiveStudent = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para arquivar o cadastro.");
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const academyId = readString(payload.academyId, "a academia");
+  const recordId = readString(payload.studentId ?? payload.codeId, "o aluno");
+  if ([academyId, recordId].some((id) => id.includes("/"))) throw new HttpsError("invalid-argument", "Cadastro inválido.");
+  await requireAdmin(academyId, request.auth.uid, "Somente a gestão pode arquivar alunos.");
+  const academy = firestore.doc(`academies/${academyId}`);
+  const studentRef = academy.collection("students").doc(recordId);
+  const codeRef = firestore.collection("accessCodes").doc(recordId);
+  const pendingRef = academy.collection("pendingStudents").doc(recordId);
+  const initialStudent = await studentRef.get();
+  const initialCode = await codeRef.get();
+  const student = initialStudent.data() ?? {};
+  const code = initialCode.data() ?? {};
+  if (!initialStudent.exists && !(initialCode.exists && code.academyId === academyId)) throw new HttpsError("not-found", "Aluno ou convite não encontrado.");
+  const actualCodeId = typeof student.activationCodeId === "string" && student.activationCodeId ? student.activationCodeId : initialStudent.exists ? null : recordId;
+  const cpfRaw = typeof student.cpf === "string" && student.cpf ? student.cpf : typeof code.cpf === "string" ? code.cpf : null;
+  let cpf: string | null = null;
+  if (cpfRaw) {
+    try { cpf = normalizeStudentCpf(cpfRaw); } catch { cpf = null; }
+  }
+  const claimRef = cpf ? cpfClaimRef(academyId, cpf) : null;
+  const memberId = typeof student.userId === "string" && student.userId ? student.userId : initialStudent.exists ? recordId : null;
+  return firestore.runTransaction(async (transaction) => {
+    if (claimRef) {
+      const claim = await transaction.get(claimRef);
+      if (claim.exists && (!actualCodeId || claim.data()?.codeId === actualCodeId || claim.data()?.codeId === recordId)) transaction.delete(claimRef);
+    }
+    if (initialStudent.exists) transaction.update(studentRef, { active: false, archived: true, registrationStatus: "archived", cpf: null, archivedAt: FieldValue.serverTimestamp(), archivedBy: request.auth!.uid });
+    if (memberId) transaction.set(academy.collection("members").doc(memberId), { active: false, registrationStatus: "archived", archivedAt: FieldValue.serverTimestamp(), archivedBy: request.auth!.uid }, { merge: true });
+    if (initialCode.exists && code.academyId === academyId) transaction.set(codeRef, { active: false, registrationStatus: "archived", cpf: null, cpfClaimId: null, archivedAt: FieldValue.serverTimestamp(), archivedBy: request.auth!.uid }, { merge: true });
+    if (initialCode.exists && code.academyId === academyId) transaction.delete(pendingRef);
+    transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), { type: "student_archived", actorId: request.auth!.uid, targetUserId: recordId, cpfReleased: Boolean(cpf), createdAt: FieldValue.serverTimestamp() });
+    return { ok: true, cpfReleased: Boolean(cpf) };
+  });
 });
 
 /** Redefine senha de uma conta ainda não ativada vinculada a um convite da academia. */

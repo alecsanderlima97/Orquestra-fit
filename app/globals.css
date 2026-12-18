@@ -6265,14 +6265,20 @@ button:not(:disabled):active {
 @media (prefers-reduced-motion: reduce) { .assist-reveal > article { animation: none; } .assist-chips button { transition: none; } }
 
 /* Cadastro em etapas (aluno e professor) */
-.member-wizard { max-width: 520px; }
+.member-wizard { width: min(760px, 100%); max-width: 760px; }
 .wizard-steps { display: flex; gap: 6px; margin: 0 0 16px; padding: 0; list-style: none; }
 .wizard-steps li { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; padding-top: 8px; border-top: 3px solid var(--line); color: var(--steel-500); font-size: 11px; font-weight: 600; }
 .wizard-steps li span { display: inline-grid; flex: none; place-items: center; width: 20px; height: 20px; border: 1px solid currentColor; border-radius: 50%; font-size: 10px; }
 .wizard-steps li.done { border-top-color: var(--bronze-500); color: var(--steel-300); }
 .wizard-steps li.current { border-top-color: var(--bronze-300); color: var(--paper); }
 .wizard-steps li.current span { border-color: var(--bronze-300); background: var(--bronze-400); color: #17120a; }
-.wizard-panel { display: grid; gap: 14px; animation: wizard-in .2s ease both; }
+.wizard-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; animation: wizard-in .2s ease both; }
+.member-wizard .wizard-panel > .plan-choices,
+.member-wizard .wizard-panel > .wizard-toggle,
+.member-wizard .wizard-panel > .wizard-more,
+.member-wizard .wizard-panel > .wizard-review,
+.member-wizard .wizard-panel > .wizard-done,
+.member-wizard .wizard-panel > .wizard-panel-actions { grid-column: 1 / -1; }
 @keyframes wizard-in { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
 .plan-choices { display: grid; gap: 8px; }
 .plan-choices button { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.03); color: var(--paper); text-align: left; cursor: pointer; }
@@ -6301,6 +6307,7 @@ button:not(:disabled):active {
 @media (prefers-reduced-motion: reduce) { .wizard-panel { animation: none; } }
 .wizard-done { display: grid; gap: 12px; }
 .wizard-done .student-modal-close { min-height: 44px; border: 1px solid var(--line); background: transparent; color: var(--paper); }
+@media (max-width: 680px) { .member-wizard { width: 100%; } .member-wizard .wizard-panel { grid-template-columns: 1fr; } .member-wizard .wizard-panel > .plan-choices, .member-wizard .wizard-panel > .wizard-toggle, .member-wizard .wizard-panel > .wizard-more, .member-wizard .wizard-panel > .wizard-review, .member-wizard .wizard-panel > .wizard-done, .member-wizard .wizard-panel > .wizard-panel-actions { grid-column: auto; } }
 
 /* Montagem de treino em etapas */
 .workout-wizard .wizard-steps button { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }

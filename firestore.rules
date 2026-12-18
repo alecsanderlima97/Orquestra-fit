@@ -121,11 +121,13 @@ service cloud.firestore {
         request.resource.data.get('discountValue', 0) == invitation.get('discountValue', 0) &&
         request.resource.data.get('approvedRank', 'Bronze') == 'Bronze' &&
         request.resource.data.active == true && request.resource.data.accessBlocked == false &&
+        request.resource.data.get('registrationStatus', 'active') == 'active' &&
         request.resource.data.keys().hasOnly(['userId', 'name', 'email', 'username', 'plan', 'planId',
           'planInterval', 'planPrice', 'weeklyVisitLimit', 'dailyEntryLimit', 'allowedWeekdays',
           'registrationFee', 'initialDueDate', 'nextBillingDate', 'planStartedAt', 'planEndsAt', 'joinedAt',
           'anatomyProfile', 'birthDate', 'phone', 'cpf', 'address', 'active', 'accessBlocked',
-          'activationCodeId', 'createdAt', 'discountType', 'discountValue', 'loginMethod', 'loginIdentifier']);
+          'activationCodeId', 'createdAt', 'discountType', 'discountValue', 'loginMethod', 'loginIdentifier',
+          'registrationStatus', 'activationConfirmedAt']);
     }
 
     // Campos financeiros que só a gestão define (desconto e liberação de cobrança).

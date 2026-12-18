@@ -13,13 +13,13 @@ export function GlobalErrorReporter({ children }: { children: ReactNode }) {
     };
     const onError = (event: ErrorEvent) => report(event.error);
     const onRejection = (event: PromiseRejectionEvent) => report(event.reason);
+    // console.error também é usado por handlers que já trataram a falha
+    // (por exemplo, uma consulta opcional sem índice). Não transforme esse
+    // log em um alerta para o cliente: somente exceções não tratadas acima
+    // devem interromper a experiência e gerar um código de suporte.
     const originalConsoleError = console.error;
     const trackedConsoleError: typeof console.error = (...args) => {
-      const source = args.find((item) => item && typeof item === "object" && ("code" in item || "digest" in item));
-      const incidentSource = source ?? args.find((item) => typeof item === "string") ?? "Unhandled application error";
-      const code = errorReference(incidentSource);
-      originalConsoleError(`[${code}] Application failure`);
-      setIncident(code);
+      originalConsoleError(...args);
     };
     console.error = trackedConsoleError;
     window.addEventListener("error", onError);
