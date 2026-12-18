@@ -265,7 +265,7 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .student-finance-history em { font-size: 9px; font-style: normal; white-space: nowrap; }
 .student-finance-empty { margin: 12px 0 0; color: var(--steel-400); font-size: 11px; line-height: 1.45; }
 .student-profile-divider { margin: 20px 22px 0; border-top: 1px solid var(--line); padding-top: 15px; }
-.student-profile-collapse { margin: 18px 22px 22px; border: 1px solid var(--line); background: #101314; }
+.student-profile-collapse { margin: 18px 22px 22px; border: 1px solid var(--line); border-radius: 14px; background: #101314; overflow: hidden; }
 .student-profile-collapse > summary { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; color: var(--paper); cursor: pointer; list-style: none; }
 .student-profile-collapse > summary::-webkit-details-marker { display: none; }
 .student-profile-collapse > summary > span { display: grid; gap: 4px; }
@@ -275,6 +275,62 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .student-profile-collapse[open] > summary { border-bottom: 1px solid var(--line); background: rgba(182, 129, 73, .07); }
 .student-profile-collapse[open] > summary > svg { transform: rotate(180deg); }
 .student-profile-collapse-content { padding-top: 2px; }
+.is-editing-student-view > .workspace-intro { display: none; }
+.directory-layout.is-editing-student { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
+.directory-layout.is-editing-student > .directory-panel { display: none; }
+.directory-layout.is-editing-student > .student-detail-panel { grid-column: 1 / -1; min-height: 0; overflow: visible; }
+.directory-layout.is-editing-student > .student-detail-panel > *:not(.student-profile-collapse) { display: none; }
+.directory-layout.is-editing-student .student-profile-collapse { display: block; margin: 0; border: 1px solid var(--line); background: #101314; }
+.directory-layout.is-editing-student .student-profile-collapse > summary { display: none; }
+.directory-layout.is-editing-student .student-profile-collapse-content { padding: 0; }
+.student-edit-screen-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 24px; border-bottom: 1px solid var(--line); background: #171717; }
+.student-edit-screen-header > div { min-width: 0; }
+.student-edit-screen-header span { color: var(--bronze-300); font-size: 10px; font-weight: 800; letter-spacing: .14em; }
+.student-edit-screen-header h3 { margin: 6px 0 0; color: var(--paper); font-family: Georgia, serif; font-size: 24px; font-weight: 500; }
+.student-edit-screen-header p { margin: 6px 0 0; color: var(--steel-500); font-size: 12px; line-height: 1.45; }
+.student-edit-tabs { display: flex; gap: 4px; overflow-x: auto; padding: 12px 24px 0; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
+.student-edit-tabs button { min-height: 38px; border: 1px solid transparent; border-bottom: 2px solid transparent; border-radius: 9px 9px 0 0; background: transparent; color: var(--steel-500); padding: 0 12px; font-size: 11px; font-weight: 800; white-space: nowrap; cursor: pointer; transition: color .18s ease, background .18s ease, border-color .18s ease, transform .18s ease; }
+.student-edit-tabs button:hover { border-color: rgba(213,180,93,.28); background: rgba(213,180,93,.06); color: var(--paper); transform: translateY(-1px); }
+.student-edit-tabs button.active { border-color: rgba(213,180,93,.28); border-bottom-color: var(--bronze-300); background: #171717; color: var(--bronze-300); box-shadow: 0 -3px 14px rgba(213,180,93,.08); }
+.directory-layout.is-editing-student .student-detail-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 24px; }
+.directory-layout.is-editing-student .student-edit-tab-panel { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.directory-layout.is-editing-student .student-edit-status-grid { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin-bottom: 2px; border: 1px solid var(--line); background: var(--line); }
+.directory-layout.is-editing-student .student-edit-status-grid > div { min-width: 0; display: grid; gap: 5px; padding: 12px; background: #151819; }
+.directory-layout.is-editing-student .student-edit-status-grid { border-radius: 10px; overflow: hidden; }
+.student-edit-status-grid small { color: var(--steel-500); font-size: 9px; letter-spacing: .08em; }
+.student-edit-status-grid strong { color: var(--paper); font-size: 12px; overflow-wrap: anywhere; }
+.student-edit-status-grid > div:nth-child(1) strong { color: #b7d59c; }
+.student-edit-status-grid > div:nth-child(2) strong { color: #8cc7df; }
+.student-edit-status-grid > div:nth-child(3) strong { color: var(--bronze-300); }
+.student-edit-status-grid > div:nth-child(4) strong { color: var(--paper); }
+.student-edit-tab-helper { grid-column: 1 / -1; margin: 0; padding: 12px; border: 1px solid var(--line); background: #151819; color: var(--steel-500); font-size: 11px; line-height: 1.5; }
+.directory-layout.is-editing-student .student-detail-form > .plan-date-fields,
+.directory-layout.is-editing-student .student-detail-form > .enrollment-fields,
+.directory-layout.is-editing-student .student-detail-form > .detail-save,
+.directory-layout.is-editing-student .student-detail-form > .student-profile-readonly { grid-column: 1 / -1; }
+.directory-layout.is-editing-student .member-password-reset,
+.directory-layout.is-editing-student .student-account-actions { margin-left: 24px; margin-right: 24px; }
+.directory-layout.is-editing-student .detail-save,
+.directory-layout.is-editing-student .detail-secondary,
+.directory-layout.is-editing-student .detail-toggle,
+.directory-layout.is-editing-student .detail-danger { border-radius: 9px; transition: transform .18s ease, box-shadow .18s ease, filter .18s ease; }
+.directory-layout.is-editing-student .detail-save:hover,
+.directory-layout.is-editing-student .detail-secondary:hover,
+.directory-layout.is-editing-student .detail-toggle:hover,
+.directory-layout.is-editing-student .detail-danger:hover { transform: translateY(-1px); box-shadow: 0 5px 16px rgba(0,0,0,.22); filter: brightness(1.06); }
+@media (max-width: 700px) {
+  .student-edit-screen-header { flex-direction: column; }
+  .student-edit-screen-header .detail-secondary { width: 100%; justify-content: center; }
+  .directory-layout.is-editing-student .student-detail-form { grid-template-columns: 1fr; padding: 18px; }
+  .directory-layout.is-editing-student .student-edit-tab-panel { grid-template-columns: 1fr; }
+  .directory-layout.is-editing-student .student-edit-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .directory-layout.is-editing-student .student-detail-form > .plan-date-fields,
+  .directory-layout.is-editing-student .student-detail-form > .enrollment-fields,
+  .directory-layout.is-editing-student .student-detail-form > .detail-save,
+  .directory-layout.is-editing-student .student-detail-form > .student-profile-readonly { grid-column: auto; }
+  .directory-layout.is-editing-student .member-password-reset,
+  .directory-layout.is-editing-student .student-account-actions { margin-left: 18px; margin-right: 18px; }
+}
 .student-profile-readonly { margin: 16px 22px 20px; }
 .student-profile-messages { margin: 14px 22px 0; border: 1px solid #4b3a29; background: #171411; padding: 12px; }
 .student-profile-message-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
