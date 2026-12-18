@@ -37,6 +37,17 @@ body { margin: 0; background: #050606; color: var(--paper); font-family: var(--f
 .pwa-install-copy strong { color: var(--paper); font-size: 13px; }
 .pwa-install-copy span { display: inline-flex; align-items: center; gap: 5px; color: var(--steel-300); font-size: 11px; line-height: 1.4; }
 .pwa-install-action { border: 0; border-radius: 8px; background: var(--bronze-400); color: #17110b; padding: 9px 12px; font-size: 12px; font-weight: 800; }
+.pwa-install-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; margin-top: 18px; border: 1px solid #5a4936; border-radius: 14px; background: linear-gradient(135deg, #1a1510, #111416 72%); padding: 16px; }
+.pwa-install-card.compact { margin-top: 0; grid-template-columns: auto minmax(0, 1fr); }
+.pwa-install-card-icon { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid var(--bronze-400); border-radius: 11px; color: var(--bronze-300); background: #17120e; }
+.pwa-install-card-copy { display: grid; gap: 4px; min-width: 0; }
+.pwa-install-card-copy > span { color: var(--bronze-300); font-size: 10px; font-weight: 800; letter-spacing: .13em; }
+.pwa-install-card-copy strong { color: var(--paper); font-size: 14px; }
+.pwa-install-card-copy p { display: flex; align-items: flex-start; gap: 5px; margin: 0; color: var(--steel-500); font-size: 12px; line-height: 1.45; }
+.pwa-install-card-action { display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; }
+.pwa-install-card-hint { display: inline-flex; align-items: center; gap: 5px; color: var(--bronze-300); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.manager-profile-panel .pwa-install-card { margin: 22px 0 0; }
+@media (max-width: 640px) { .pwa-install-card { grid-template-columns: auto minmax(0, 1fr); } .pwa-install-card-action, .pwa-install-card-hint { grid-column: 1 / -1; width: 100%; } }
 @media (max-width: 640px) { .pwa-install-prompt { right: 12px; bottom: calc(82px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); } }
 .student-scroll { scrollbar-width: none; }
 button, input { font: inherit; }
@@ -4217,6 +4228,9 @@ input, select, textarea { border-radius: 10px; }
   transform: translateY(-50%);
 }
 .auth-password-toggle:hover { background: rgba(46, 225, 170, .08); color: #39e3b1; }
+.auth-panel form .auth-remember { display: flex; align-items: center; gap: 9px; margin: -3px 2px 0; color: rgba(210, 225, 228, .78); font-size: 12px; line-height: 1.4; cursor: pointer; }
+.auth-panel form .auth-remember input { width: 17px; height: 17px; accent-color: #2fe1aa; }
+.auth-panel form .auth-remember small { color: rgba(210, 225, 228, .58); font-size: 10px; }
 .auth-panel form .auth-forgot {
   justify-self: end;
   width: auto;

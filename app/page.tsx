@@ -13,7 +13,7 @@ import {
   Activity, ArrowLeft, ArrowRight, ArrowUp, Banknote, BarChart3, Bell, CalendarDays, Camera, Check, Footprints,
   ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardList, Clock3, Dumbbell, Flame, Gauge,
   House, LayoutDashboard, LockKeyhole, Menu, MoreHorizontal, Palette, Play, Plus, Printer, Search, Settings,
-  Eye, EyeOff, Pencil, PersonStanding, QrCode, Share2, ShieldCheck, Shuffle, Sparkles, Trophy, Dices, Images, User, UserRoundCheck, Users, WalletCards, MessageCircle, Package, GripVertical, X,
+  Download, Eye, EyeOff, Pencil, PersonStanding, QrCode, Share2, ShieldCheck, Shuffle, Sparkles, Trophy, Dices, Images, User, UserRoundCheck, Users, WalletCards, MessageCircle, Package, GripVertical, X,
 } from "lucide-react";
 import { useAccess } from "@/components/auth/access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
@@ -27,6 +27,7 @@ import { verifiedFemaleGifUrls } from "@/lib/workouts/verified-female-gifs";
 import { assistantFocuses, assistantGoals, assistantSizes, buildWorkoutPlan, describeCatalogGif, type AssistantFocus, type AssistantGoal, type AssistantSize } from "@/lib/workouts/assistant";
 import { AssessmentPhotoComparison, AssessmentPhotoInputs, deleteAssessmentPhotoFiles, uploadAssessmentPhotoFiles, type AssessmentPhotoFiles, type AssessmentPhotoPaths } from "@/components/assessments/assessment-photos";
 import { ControlIdConnectionSettings } from "@/components/settings/controlid-connection-settings";
+import { InstallAppCard } from "@/components/pwa/install-app-card";
 
 import type { BodyMeasurements } from "@/lib/anatomy-3d/proportions";
 const Anatomy3DViewer = dynamic(() => import("@/components/workouts/anatomy-3d-viewer").then((module) => module.Anatomy3DViewer), { ssr: false });
@@ -2096,6 +2097,7 @@ function Profile({ onNavigate, theme, onThemeChange }: { onNavigate: (tab: Stude
     { icon: WalletCards, label: "Plano e mensalidades" },
     { icon: Activity, label: "Avaliações físicas" },
     { icon: ShieldCheck, label: "Privacidade e segurança" },
+    { icon: Download, label: "Instalar aplicativo" },
     { icon: Palette, label: "Aparência" },
   ];
   function handleLink(label: string) {
@@ -2108,7 +2110,7 @@ function Profile({ onNavigate, theme, onThemeChange }: { onNavigate: (tab: Stude
   return (
     <div className="student-view profile-view">
       <div className="profile-identity"><StudentProfilePhoto profile={profile} rank={rank} /><small>ALUNO</small><h1>{accountName(profile?.name || profile?.displayName || access.user.displayName, access.user.email)}</h1><p>Conta vinculada à academia</p></div>
-      {links.map(({ icon: Icon, label }) => <div key={label}><button className="profile-link" type="button" onClick={() => handleLink(label)}><Icon /><span>{label}</span><ChevronRight className={openPanel === label ? "profile-chevron-open" : ""} /></button>{openPanel === label && <div className="profile-detail-card">{label === "Dados pessoais" && <><strong>{accountName(access.user.displayName, access.user.email)}</strong><span>{access.user.email?.endsWith("@accounts.orquestra-fit.local") ? `Login: ${access.user.displayName ?? "usuário da academia"}` : access.user.email || "E-mail não informado"}</span><small>Esses dados são vinculados à sua conta da academia.</small></>}{label === "Minha academia" && <StudentAcademyPanel />}{label === "Plano e mensalidades" && <StudentPlanPanel />}{label === "Privacidade e segurança" && <><strong>Acesso protegido</strong><span>O acesso é protegido pelo Firebase. Sua senha nunca é salva no aplicativo.</span><PasswordUpdateForm /></>}{label === "Aparência" && <><strong>Tema do ambiente</strong><ThemeSwitcher theme={theme} onChange={onThemeChange} /></>}</div>}</div>)}
+      {links.map(({ icon: Icon, label }) => <div key={label}><button className="profile-link" type="button" onClick={() => handleLink(label)}><Icon /><span>{label}</span><ChevronRight className={openPanel === label ? "profile-chevron-open" : ""} /></button>{openPanel === label && <div className="profile-detail-card">{label === "Dados pessoais" && <><strong>{accountName(access.user.displayName, access.user.email)}</strong><span>{access.user.email?.endsWith("@accounts.orquestra-fit.local") ? `Login: ${access.user.displayName ?? "usuário da academia"}` : access.user.email || "E-mail não informado"}</span><small>Esses dados são vinculados à sua conta da academia.</small></>}{label === "Minha academia" && <StudentAcademyPanel />}{label === "Plano e mensalidades" && <StudentPlanPanel />}{label === "Privacidade e segurança" && <><strong>Acesso protegido</strong><span>O acesso é protegido pelo Firebase. Sua senha nunca é salva no aplicativo.</span><PasswordUpdateForm /></>}{label === "Instalar aplicativo" && <InstallAppCard compact />}{label === "Aparência" && <><strong>Tema do ambiente</strong><ThemeSwitcher theme={theme} onChange={onThemeChange} /></>}</div>}</div>)}
       <div className="powered-by"><span>Plataforma</span><strong>Orquestra Fit</strong><small>acesso protegido por código</small></div>
       <button className="profile-link" type="button" onClick={() => void logout()}><ShieldCheck /><span>Sair com segurança</span><ChevronRight /></button>
     </div>
@@ -6735,6 +6737,7 @@ function ManagerProfilePanel({ profile, workspaceProfile, onClose, onFeedback }:
         {isManager && <CompanyFields value={form} onChange={update} onFill={(patch, key, expected) => setForm((current) => { if ((current[key] ?? "") !== expected) return current; const next = { ...current }; for (const [field, value] of Object.entries(patch)) { const name = field as keyof CompanyFieldsValue; if (!next[name]?.trim() && value) next[name] = value; } return next; })} />}
         <div className="form-actions"><button className="detail-save" type="submit" disabled={saving || photoSaving}>{saving ? "Salvando..." : "Salvar perfil"}</button><button className="secondary-action" type="button" onClick={() => void logout()}>Sair da conta</button></div>
       </form>
+      <InstallAppCard />
       {isManager && <div className="manager-profile-hours"><AcademyHoursSettings onFeedback={onFeedback} /></div>}
     </section>
   </div>;

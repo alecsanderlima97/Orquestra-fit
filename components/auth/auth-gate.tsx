@@ -105,6 +105,7 @@ function authenticationMessage(code?: string, creating = false) {
 
 function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
   const [identifier, setIdentifier] = useState(() => typeof window === "undefined" ? "" : window.localStorage.getItem("orquestra_fit_last_email") ?? window.localStorage.getItem("orquestra_fit_last_username") ?? "");
+  const [rememberIdentifier, setRememberIdentifier] = useState(() => typeof window !== "undefined" && Boolean(window.localStorage.getItem("orquestra_fit_last_email") || window.localStorage.getItem("orquestra_fit_last_username")));
   const [password, setPassword] = useState("");
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [status, setStatus] = useState<string | null>(initialStatus ?? null);
@@ -135,6 +136,7 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
     setSubmitting(true);
     setStatus(null);
     try {
+      await setPersistence(auth, browserLocalPersistence);
       const isEmail = identifier.includes("@");
       if (!isEmail) {
         const normalizedUsername = normalizeUsername(identifier);
@@ -142,7 +144,12 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
           setStatus("Use um nome de usuário com 3 a 31 caracteres, sem acentos ou espaços.");
           return;
         }
-        window.localStorage.setItem("orquestra_fit_last_username", normalizedUsername);
+        if (rememberIdentifier) {
+          window.localStorage.setItem("orquestra_fit_last_username", normalizedUsername);
+          window.localStorage.removeItem("orquestra_fit_last_email");
+        } else {
+          window.localStorage.removeItem("orquestra_fit_last_username");
+        }
         if (mode === "signup") {
           const credential = await createUserWithEmailAndPassword(auth, usernameAuthEmail(normalizedUsername), password);
           await updateProfile(credential.user, { displayName: normalizedUsername });
@@ -158,7 +165,12 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
           }
         }
       } else {
-        window.localStorage.setItem("orquestra_fit_last_email", identifier.trim());
+        if (rememberIdentifier) {
+          window.localStorage.setItem("orquestra_fit_last_email", identifier.trim());
+          window.localStorage.removeItem("orquestra_fit_last_username");
+        } else {
+          window.localStorage.removeItem("orquestra_fit_last_email");
+        }
         if (mode === "signup") await createUserWithEmailAndPassword(auth, identifier.trim(), password);
         else await signInWithEmailAndPassword(auth, identifier.trim(), password);
       }
@@ -194,6 +206,7 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
     try {
+      await setPersistence(auth, browserLocalPersistence);
       await signInWithPopup(auth, provider);
     } catch (error) {
       const code = (error as { code?: string }).code;
@@ -223,6 +236,7 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
       ...(identifier.includes("@") ? { login_hint: identifier.trim() } : {}),
     });
     try {
+      await setPersistence(auth, browserLocalPersistence);
       if (window.matchMedia("(pointer: coarse)").matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
         await signInWithRedirect(auth, provider);
         return;
@@ -250,6 +264,7 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
     provider.addScope("email");
     provider.setCustomParameters({ display: "popup" });
     try {
+      await setPersistence(auth, browserLocalPersistence);
       if (window.matchMedia("(pointer: coarse)").matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
         await signInWithRedirect(auth, provider);
         return;
@@ -297,6 +312,7 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
             <form onSubmit={submit} autoComplete="on">
               <label className="auth-field"><Mail size={20} /><span className="sr-only">E-mail ou usuário</span><input value={identifier} onChange={(event) => setIdentifier(event.target.value)} autoComplete="username" inputMode="email" placeholder={mode === "signup" ? "E-mail ou crie um usuário" : "E-mail ou usuário"} aria-label="Seu e-mail ou usuário" required /></label>
               <label className="auth-field"><LockKeyhole size={20} /><span className="sr-only">Senha</span><div className="auth-password-wrap"><input type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={6} placeholder="Sua senha" required /><button className="auth-password-toggle" type="button" onClick={() => setShowPassword((current) => !current)} aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}>{showPassword ? <EyeOff size={20} /> : <Eye size={20} />}</button></div></label>
+              {mode === "login" && <label className="auth-remember"><input type="checkbox" checked={rememberIdentifier} onChange={(event) => setRememberIdentifier(event.target.checked)} /> <span>Lembrar meu usuário neste dispositivo <small>(a senha fica protegida no gerenciador do navegador)</small></span></label>}
               {mode === "login" && <button className="auth-forgot" type="button" onClick={resetPassword}>Esqueci minha senha?</button>}
               {status && <p className="auth-status" role="status" aria-live="polite">{status}</p>}
               <button type="submit" disabled={submitting}><LogIn size={18} /> {submitting ? "Aguarde..." : mode === "signup" ? "Criar acesso" : "Entrar na plataforma"}</button>
