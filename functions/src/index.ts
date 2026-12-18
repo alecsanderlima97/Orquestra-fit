@@ -289,6 +289,165 @@ export const recordAuditEvent = onCall({ region }, async (request) => {
 });
 
 /**
+ * Ativa um convite de aluno, professor ou administrador em uma única
+ * transação do backend. A ativação não depende das regras de escrita do
+ * navegador e, portanto, não fica vulnerável a divergências de campos entre
+ * versões antigas e novas do aplicativo.
+ */
+export const claimInvitation = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para ativar seu acesso.");
+  const authContext = request.auth;
+
+  const rawCode = commandText((request.data as { code?: unknown } | null)?.code);
+  const codeId = rawCode.toUpperCase();
+  if (!/^DF-[A-Z0-9]{8}$/u.test(codeId)) {
+    throw new HttpsError("invalid-argument", "O código de ativação é inválido ou está incompleto.");
+  }
+
+  const userId = authContext.uid;
+  const authEmail = typeof authContext.token.email === "string" ? authContext.token.email.trim().toLowerCase() : null;
+  const codeRef = firestore.doc(`accessCodes/${codeId}`);
+  const userRef = firestore.doc(`users/${userId}`);
+
+  const result = await firestore.runTransaction(async (transaction) => {
+    const codeSnapshot = await transaction.get(codeRef);
+    if (!codeSnapshot.exists || codeSnapshot.data()?.active !== true) {
+      throw new HttpsError("failed-precondition", "Esse código é inválido, expirou ou já foi utilizado.");
+    }
+
+    const invitation = codeSnapshot.data() as Record<string, unknown>;
+    const academyId = commandText(invitation.academyId);
+    const role = commandText(invitation.role);
+    if (!academyId || !["admin", "teacher", "student"].includes(role)) {
+      throw new HttpsError("failed-precondition", "Este convite está incompleto. Gere um novo código na academia.");
+    }
+
+    const invitedEmail = commandText(invitation.invitedEmail).toLowerCase();
+    if (invitedEmail && invitedEmail !== authEmail) {
+      throw new HttpsError("permission-denied", "Entre com o mesmo e-mail informado pela academia.");
+    }
+
+    const memberRef = firestore.doc(`academies/${academyId}/members/${userId}`);
+    const studentRef = firestore.doc(`academies/${academyId}/students/${userId}`);
+    const teacherRef = firestore.doc(`academies/${academyId}/teachers/${userId}`);
+    const [userSnapshot, memberSnapshot, studentSnapshot, teacherSnapshot] = await Promise.all([
+      transaction.get(userRef),
+      transaction.get(memberRef),
+      role === "student" ? transaction.get(studentRef) : Promise.resolve(null),
+      role === "teacher" ? transaction.get(teacherRef) : Promise.resolve(null),
+    ]);
+
+    const existingUser = userSnapshot.data() ?? {};
+    const existingMember = memberSnapshot.data() ?? {};
+    if (memberSnapshot.exists && existingMember.role && existingMember.role !== role) {
+      throw new HttpsError("already-exists", "Esta conta já está vinculada a outro perfil nesta academia.");
+    }
+
+    const existingAcademyIds = Array.isArray(existingUser.academyIds) ? existingUser.academyIds.filter((item): item is string => typeof item === "string") : [];
+    const academyIds = Array.from(new Set([...existingAcademyIds, academyId]));
+    const timestamp = FieldValue.serverTimestamp();
+    const invitedName = commandText(invitation.invitedName);
+    const tokenName = commandText(authContext.token.name);
+    const fallbackName = authEmail ?? "Usuário";
+    const displayName = invitedName || tokenName || fallbackName;
+    const syntheticEmail = authEmail?.endsWith("@accounts.orquestra-fit.local") === true;
+    const accountEmail = syntheticEmail ? null : authEmail;
+    const baseMember = {
+      userId,
+      displayName,
+      email: accountEmail,
+      ...(syntheticEmail ? { username: tokenName || null } : {}),
+      role,
+      active: true,
+      activationCodeId: codeId,
+      ...(memberSnapshot.exists && existingMember.createdAt ? { createdAt: existingMember.createdAt } : { createdAt: timestamp }),
+    };
+
+    transaction.update(codeRef, { active: false, claimedBy: userId, claimedAt: timestamp });
+    transaction.set(memberRef, baseMember, { merge: true });
+
+    if (role === "student") {
+      const studentData = {
+        userId,
+        name: displayName,
+        email: invitedEmail || accountEmail,
+        ...(syntheticEmail ? { username: tokenName || null } : {}),
+        plan: invitation.plan ?? null,
+        planId: invitation.planId ?? null,
+        planInterval: invitation.planInterval ?? null,
+        planPrice: invitation.planPrice ?? null,
+        weeklyVisitLimit: Number.isInteger(invitation.weeklyVisitLimit) ? invitation.weeklyVisitLimit : null,
+        dailyEntryLimit: Number.isInteger(invitation.dailyEntryLimit) ? invitation.dailyEntryLimit : 1,
+        allowedWeekdays: Array.isArray(invitation.allowedWeekdays) ? invitation.allowedWeekdays.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6) : [],
+        registrationFee: typeof invitation.registrationFee === "number" ? invitation.registrationFee : 0,
+        initialDueDate: invitation.initialDueDate ?? null,
+        nextBillingDate: invitation.initialDueDate ?? null,
+        planStartedAt: new Date().toISOString(),
+        joinedAt: new Date().toISOString(),
+        anatomyProfile: invitation.anatomyProfile === "feminino" ? "feminino" : "masculino",
+        birthDate: invitation.birthDate ?? null,
+        phone: invitation.phone ?? null,
+        cpf: invitation.cpf ?? null,
+        address: invitation.address ?? null,
+        active: true,
+        accessBlocked: false,
+        activationCodeId: codeId,
+        ...(studentSnapshot?.exists && studentSnapshot.data()?.createdAt ? { createdAt: studentSnapshot.data()?.createdAt } : { createdAt: timestamp }),
+      };
+      transaction.set(studentRef, studentData, { merge: true });
+    } else if (role === "teacher") {
+      const teacherData = {
+        userId,
+        name: displayName,
+        email: invitedEmail || accountEmail,
+        phone: invitation.phone ?? null,
+        cpf: invitation.cpf ?? null,
+        birthDate: invitation.birthDate ?? null,
+        cref: invitation.cref ?? null,
+        specialty: invitation.specialty ?? null,
+        active: true,
+        activationCodeId: codeId,
+        ...(teacherSnapshot?.exists && teacherSnapshot.data()?.createdAt ? { createdAt: teacherSnapshot.data()?.createdAt } : { createdAt: timestamp }),
+      };
+      transaction.set(teacherRef, teacherData, { merge: true });
+    }
+
+    transaction.set(userRef, {
+      displayName: tokenName || displayName,
+      email: accountEmail,
+      ...(syntheticEmail ? { username: tokenName || null } : {}),
+      activeAcademyId: academyId,
+      academyIds,
+      activationCodeId: codeId,
+      ...(userSnapshot.exists && existingUser.createdAt ? { createdAt: existingUser.createdAt } : { createdAt: timestamp }),
+      ...(role === "admin" && existingUser.accountType !== "developer" ? { accountType: "academy_admin" } : {}),
+    }, { merge: true });
+
+    return { academyId, role, displayName };
+  });
+
+  // A cobrança criada junto do convite é apenas vinculada ao novo usuário;
+  // uma falha aqui não desfaz a ativação já concluída.
+  if (result.role === "student") {
+    const codeSnapshot = await codeRef.get();
+    const invitation = codeSnapshot.data() ?? {};
+    const chargeIds = [
+      Number(invitation.planPrice ?? 0) > 0 && invitation.initialDueDate ? `registration-${codeId}` : null,
+      Number(invitation.registrationFee ?? 0) > 0 ? `registration-fee-${codeId}` : null,
+    ].filter((value): value is string => Boolean(value));
+    await Promise.all(chargeIds.map(async (chargeId) => {
+      const chargeRef = firestore.doc(`academies/${result.academyId}/monthlyCharges/${chargeId}`);
+      const chargeSnapshot = await chargeRef.get();
+      if (chargeSnapshot.exists) {
+        await chargeRef.set({ studentId: userId, studentName: result.displayName, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
+    }));
+  }
+
+  return { ok: true, academyId: result.academyId, role: result.role };
+});
+
+/**
  * Ajuste administrativo de créditos de IA.
  * A escrita passa exclusivamente por esta função para que o navegador nunca
  * possa escolher o saldo, o responsável ou o tenant diretamente.

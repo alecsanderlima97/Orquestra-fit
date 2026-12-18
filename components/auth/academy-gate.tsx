@@ -3,7 +3,7 @@
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { signOut, type User } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
-import { collection, doc, getDoc, getDocFromServer, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
+import { collection, doc, getDoc, getDocFromServer, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import { Building2, CheckCircle2, ShieldCheck } from "lucide-react";
 import { auth, db, functions } from "@/lib/firebase/client";
 import { invitationIdentityMatches, type InvitationLoginMethod } from "@/lib/auth/invitation-identity";
@@ -315,112 +315,13 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         if (!functions) throw new Error("Serviço de validação do CPF indisponível.");
         await httpsCallable<{ codeId: string }, { ok: boolean }>(functions, "reserveActivationCpf")({ codeId: normalizedCode });
       }
-      const memberRef = doc(firestore, "academies", invitation.academyId, "members", user.uid);
-      const userRef = doc(firestore, "users", user.uid);
-      failureStage = "carregar o perfil da conta";
-      const existingUserSnapshot = await getDoc(userRef);
-      const existingUser = existingUserSnapshot.exists() ? existingUserSnapshot.data() as { academyIds?: string[]; accountType?: string } : {};
-      const academyIds = Array.from(new Set([...(existingUser.academyIds ?? []), invitation.academyId]));
-      const batch = writeBatch(firestore);
-      const now = serverTimestamp();
-
-      batch.update(codeRef, { active: false, claimedBy: user.uid, claimedAt: now });
-      batch.set(memberRef, {
-        userId: user.uid,
-        displayName: invitation.invitedName ?? user.displayName ?? user.email ?? "Usuário",
-        email: user.email?.endsWith("@accounts.orquestra-fit.local") ? null : user.email ?? null,
-        username: user.email?.endsWith("@accounts.orquestra-fit.local") ? user.displayName ?? null : null,
-        role: invitation.role,
-        active: true,
-        activationCodeId: normalizedCode,
-        createdAt: now,
-      });
-      if (invitation.role === "student") {
-        batch.set(doc(firestore, "academies", invitation.academyId, "students", user.uid), {
-          userId: user.uid,
-          name: invitation.invitedName ?? user.displayName ?? user.email ?? "Aluno",
-          email: invitation.contactEmail ?? invitation.invitedEmail ?? (user.email?.endsWith("@accounts.orquestra-fit.local") ? null : user.email) ?? null,
-          username: invitation.loginMethod === "username" ? invitation.invitedUsername ?? null : user.email?.endsWith("@accounts.orquestra-fit.local") ? user.displayName ?? null : null,
-          ...(invitation.loginMethod ? { loginMethod: invitation.loginMethod } : {}),
-          loginIdentifier: invitation.loginMethod === "username" ? invitation.invitedUsername ?? null : invitation.invitedEmail ?? (user.email?.endsWith("@accounts.orquestra-fit.local") ? user.displayName : user.email) ?? null,
-          plan: invitation.plan ?? null,
-          planId: invitation.planId ?? null,
-          planInterval: invitation.planInterval ?? null,
-          planPrice: invitation.planPrice ?? null,
-          weeklyVisitLimit: typeof invitation.weeklyVisitLimit === "number" && Number.isInteger(invitation.weeklyVisitLimit) ? invitation.weeklyVisitLimit : null,
-          dailyEntryLimit: typeof invitation.dailyEntryLimit === "number" && Number.isInteger(invitation.dailyEntryLimit) ? invitation.dailyEntryLimit : 1,
-          allowedWeekdays: Array.isArray(invitation.allowedWeekdays) ? invitation.allowedWeekdays.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6) : [],
-          registrationFee: invitation.registrationFee ?? 0,
-          initialDueDate: invitation.initialDueDate ?? null,
-          nextBillingDate: invitation.initialDueDate ?? null,
-          discountType: invitation.discountType === "amount" || invitation.discountType === "percent" ? invitation.discountType : null,
-          discountValue: typeof invitation.discountValue === "number" ? invitation.discountValue : 0,
-          planStartedAt: invitation.planStartedAt ?? new Date().toISOString().slice(0, 10),
-          planEndsAt: invitation.planEndsAt ?? invitation.initialDueDate ?? null,
-          joinedAt: new Date().toISOString(),
-          anatomyProfile: invitation.anatomyProfile === "feminino" ? "feminino" : "masculino",
-          birthDate: invitation.birthDate ?? null,
-          phone: invitation.phone ?? null,
-          cpf: invitation.cpf ?? null,
-          address: invitation.address ?? null,
-          active: true,
-          accessBlocked: false,
-          activationCodeId: normalizedCode,
-          createdAt: now,
-        });
-      } else if (invitation.role === "teacher") {
-        batch.set(doc(firestore, "academies", invitation.academyId, "teachers", user.uid), {
-          userId: user.uid,
-          name: invitation.invitedName ?? user.displayName ?? user.email ?? "Professor",
-          email: invitation.invitedEmail ?? user.email ?? null,
-          phone: invitation.phone ?? null,
-          cpf: invitation.cpf ?? null,
-          birthDate: invitation.birthDate ?? null,
-          cref: invitation.cref ?? null,
-          specialty: invitation.specialty ?? null,
-          active: true,
-          activationCodeId: normalizedCode,
-          createdAt: now,
-        });
-      }
-      const userData = {
-        displayName: user.displayName ?? user.email ?? "Usuário",
-        email: user.email?.endsWith("@accounts.orquestra-fit.local") ? null : user.email ?? null,
-        ...(user.email?.endsWith("@accounts.orquestra-fit.local") ? { username: user.displayName ?? null } : {}),
-        activeAcademyId: invitation.academyId,
-        academyIds,
-        activationCodeId: normalizedCode,
-        createdAt: now,
-        ...(invitation.role === "admin" && existingUser.accountType !== "developer" ? { accountType: "academy_admin" as const } : {}),
-      };
-      batch.set(userRef, userData, { merge: true });
       failureStage = "salvar a ativação";
-      await batch.commit();
-      if (invitation.role === "student" && invitation.planId && invitation.initialDueDate) {
-        try {
-          await updateDoc(doc(firestore, "academies", invitation.academyId, "monthlyCharges", `registration-${normalizedCode}`), {
-            studentId: user.uid,
-            studentName: invitation.invitedName ?? user.displayName ?? user.email ?? "Aluno",
-            updatedAt: serverTimestamp(),
-          });
-        } catch {
-          // O cadastro continua válido mesmo se a cobrança pendente não puder ser vinculada.
-        }
-      }
-      if (invitation.role === "student" && (invitation.registrationFee ?? 0) > 0) {
-        try {
-          await updateDoc(doc(firestore, "academies", invitation.academyId, "monthlyCharges", `registration-fee-${normalizedCode}`), {
-            studentId: user.uid,
-            studentName: invitation.invitedName ?? user.displayName ?? user.email ?? "Aluno",
-            updatedAt: serverTimestamp(),
-          });
-        } catch {
-          // A ativação não é bloqueada se a cobrança da taxa não puder ser vinculada.
-        }
-      }
+      const claim = httpsCallable<{ code: string }, { ok: boolean; academyId: string; role: AccessRole }>(functions, "claimInvitation");
+      const response = await claim({ code: normalizedCode });
+      if (!response.data.ok || !response.data.academyId) throw new Error("activation_failed");
       onActivated(
-        { activeAcademyId: invitation.academyId, accountType: invitation.role === "admin" ? "academy_admin" : undefined },
-        { role: invitation.role, active: true },
+        { activeAcademyId: response.data.academyId, accountType: response.data.role === "admin" ? "academy_admin" : undefined },
+        { role: response.data.role, active: true },
       );
     } catch (error) {
       const firebaseCode = (error as { code?: unknown })?.code;
