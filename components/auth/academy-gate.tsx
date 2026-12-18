@@ -239,6 +239,11 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!db || !code.trim()) return;
+    if (!functions) {
+      setStatus("O serviço seguro de ativação ainda não está disponível. Atualize a página e tente novamente.");
+      return;
+    }
+    const callableFunctions = functions;
     setSubmitting(true);
     setStatus(null);
     setErrorCode(null);
@@ -313,10 +318,10 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       if (invitation.role === "student" && invitation.cpf) {
         failureStage = "validar o CPF do aluno";
         if (!functions) throw new Error("Serviço de validação do CPF indisponível.");
-        await httpsCallable<{ codeId: string }, { ok: boolean }>(functions, "reserveActivationCpf")({ codeId: normalizedCode });
+        await httpsCallable<{ codeId: string }, { ok: boolean }>(callableFunctions, "reserveActivationCpf")({ codeId: normalizedCode });
       }
       failureStage = "salvar a ativação";
-      const claim = httpsCallable<{ code: string }, { ok: boolean; academyId: string; role: AccessRole }>(functions, "claimInvitation");
+      const claim = httpsCallable<{ code: string }, { ok: boolean; academyId: string; role: AccessRole }>(callableFunctions, "claimInvitation");
       const response = await claim({ code: normalizedCode });
       if (!response.data.ok || !response.data.academyId) throw new Error("activation_failed");
       onActivated(
