@@ -143,6 +143,19 @@ function PresenceHeartbeat({ user, academyId, role }: { user: User; academyId: s
           ...(startSession ? { presenceStatus: "present", presenceEnteredAt: now, presenceExitedAt: null } : {}),
           lastRole: role,
         }, { merge: true }),
+        ...(role === "student" ? [setDoc(doc(firestore, "academies", academyId, "attendance", `signal-app-${user.uid}-${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())}`), {
+          studentId: user.uid,
+          studentName: user.displayName || user.email?.split("@")[0] || "Aluno",
+          classId: null,
+          className: "Acesso ao aplicativo",
+          date: new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()),
+          time: new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date()),
+          status: "present",
+          source: "app",
+          sourceRef: user.uid,
+          sourceLabel: "Acesso ao aplicativo",
+          updatedAt: now,
+        }, { merge: true })] : []),
       ]);
       if (!auditWritten) {
         auditWritten = true;
@@ -200,15 +213,15 @@ function RequiredPasswordChange({ user, academyId }: { user: User; academyId: st
       <section className="auth-panel academy-onboarding" aria-labelledby="password-change-title">
         <div className="auth-mark"><ShieldCheck size={28} /></div>
         <p>SEGURANÇA DA CONTA</p>
-        <h1 id="password-change-title">Crie sua senha pessoal</h1>
-        <span>A academia forneceu uma senha temporária. Para proteger sua conta, escolha uma senha nova antes de continuar.</span>
+        <h1 id="password-change-title">Atualize sua senha</h1>
+        <span>Escolha uma senha pessoal do aplicativo para proteger seu acesso. Ela não é a senha do seu e-mail e não fica visível para a academia.</span>
         <form onSubmit={submit}>
           <label>Nova senha<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" minLength={10} required /></label>
           <label>Confirmar nova senha<input type="password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" minLength={10} required /></label>
           {status && <p className="auth-status" role="status">{status}</p>}
           <button type="submit" disabled={submitting}>{submitting ? "Atualizando..." : "Salvar nova senha"}</button>
         </form>
-        <p className="onboarding-note"><CheckCircle2 size={16} /> A senha temporária deixará de funcionar após esta alteração.</p>
+        <p className="onboarding-note"><CheckCircle2 size={16} /> A partir de agora, use a nova senha do Orquestra Fit nas próximas entradas.</p>
       </section>
     </main>
   );
@@ -267,8 +280,8 @@ function ActivateAccess({ onActivated }: { onActivated: (profile: UserProfile, m
       <section className="auth-panel academy-onboarding" aria-labelledby="activation-title">
         <div className="auth-mark"><ShieldCheck size={28} /></div>
         <p>ORQUESTRA FIT</p>
-        <h1 id="activation-title">Ative seu acesso</h1>
-        <span>Entre com o login definido no cadastro (e-mail e senha, Google ou usuário e senha). Na primeira vez, informe também o código da academia.</span>
+        <h1 id="activation-title">Confirme sua primeira entrada</h1>
+        <span>Você já entrou com o login definido pela academia. Agora informe o código recebido para liberar seu perfil; a senha criada é exclusiva do Orquestra Fit.</span>
         <form onSubmit={submit}>
           <label><ShieldCheck size={17} /> Código de ativação<input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} autoComplete="one-time-code" placeholder="Ex.: DF-7K4M2P" required /></label>
           {status && <p className="auth-status activation-error" role="alert" aria-live="assertive">{status}{errorCode && <><br /><strong>Código do erro: <code>{errorCode}</code></strong><br /><span>Informe este código ao suporte para localizar a falha.</span></>}</p>}

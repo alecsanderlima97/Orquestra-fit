@@ -24,6 +24,8 @@ const controlIdFunctionsBaseUrl = "https://southamerica-east1-orquestra-fit.clou
 const portalConnectorSecret = defineSecret("ORQUESTRA_CONNECTOR_SHARED_SECRET");
 const portalConnectorEndpoint = "https://portal.orquestracs.com/api/connectors/snapshot";
 
+type AttendanceSignalSource = "controlid" | "app" | "printed" | "manual" | "class" | "reconciler";
+
 type PasswordPayload = { academyId?: unknown; newPassword?: unknown };
 type ResetPayload = PasswordPayload & { targetUserId?: unknown };
 type ExerciseGifPayload = {
@@ -912,6 +914,59 @@ const controlIdAccessMessages: Record<string, string> = {
   weekly_limit_reached: "Acesso bloqueado. O limite semanal de entradas já foi atingido.",
 };
 
+function attendanceDateTime(value: unknown) {
+  const date = value && typeof value === "object" && "toDate" in value && typeof (value as { toDate?: unknown }).toDate === "function"
+    ? (value as { toDate: () => Date }).toDate()
+    : value instanceof Date ? value : new Date(String(value ?? ""));
+  if (Number.isNaN(date.getTime())) return { date: todayInSaoPaulo(), time: null as string | null };
+  const dateKey = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(date);
+  return { date: dateKey, time };
+}
+
+function attendanceSignalId(source: AttendanceSignalSource, studentId: string, date: string) {
+  return `signal-${source}-${studentId}-${date}`.replace(/[^A-Za-z0-9_-]/gu, "-").slice(0, 140);
+}
+
+async function writeAttendanceSignal({
+  academyId,
+  studentId,
+  studentName,
+  source,
+  sourceRef,
+  occurredAt,
+  label,
+  note,
+}: {
+  academyId: string;
+  studentId: string;
+  studentName: string;
+  source: AttendanceSignalSource;
+  sourceRef: string;
+  occurredAt: unknown;
+  label: string;
+  note?: string | null;
+}) {
+  const when = attendanceDateTime(occurredAt);
+  const ref = firestore.doc(`academies/${academyId}/attendance/${attendanceSignalId(source, studentId, when.date)}`);
+  await ref.set({
+    studentId,
+    studentName: studentName.slice(0, 160),
+    classId: null,
+    className: label,
+    date: when.date,
+    time: when.time,
+    status: "present",
+    source,
+    sourceRef: sourceRef.slice(0, 180),
+    sourceLabel: label,
+    note: note ? note.slice(0, 300) : null,
+    updatedAt: FieldValue.serverTimestamp(),
+    ...(source === "controlid" ? { controlIdConfirmedAt: FieldValue.serverTimestamp() } : {}),
+  }, { merge: true });
+  return when.date;
+}
+
 async function respondToControlIdIdentification(gateway: { academyId: string; gatewayId: string }, body: Record<string, unknown>) {
   const userId = Number(body.user_id);
   const studentSnapshot = Number.isInteger(userId) ? await firestore.collection(`academies/${gateway.academyId}/students`).where("controlIdUserId", "==", userId).limit(1).get() : null;
@@ -966,6 +1021,21 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
       transaction.set(dailyRef, { dateKey: date.dateKey, entries: dailyCount + 1, lastAccessAt: FieldValue.serverTimestamp(), gatewayId: gateway.gatewayId }, { merge: true });
       transaction.set(weeklyRef, { weekKey: date.weekKey, entries: weeklyCount + 1, lastAccessAt: FieldValue.serverTimestamp(), gatewayId: gateway.gatewayId }, { merge: true });
       transaction.set(student.ref, { lastAccessAt: FieldValue.serverTimestamp(), lastAccessSource: "controlid-online", lastAccessEvent: "granted", lastAccessDateKey: date.dateKey, lastAccessWeekKey: date.weekKey }, { merge: true });
+      transaction.set(firestore.doc(`academies/${gateway.academyId}/attendance/${attendanceSignalId("controlid", student.id, date.dateKey)}`), {
+        studentId: student.id,
+        studentName,
+        classId: null,
+        className: "Entrada confirmada pela catraca",
+        date: date.dateKey,
+        time: now.toISOString().slice(11, 19),
+        status: "present",
+        source: "controlid",
+        sourceRef: eventId,
+        sourceLabel: "Catraca Control iD",
+        gatewayId: gateway.gatewayId,
+        updatedAt: FieldValue.serverTimestamp(),
+        controlIdConfirmedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
     }
     return result;
   });
@@ -1116,7 +1186,10 @@ export const controlIdGatewayReport = onRequest({ region }, async (request, resp
         receivedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
       if (studentId && Number(event.event) === 7) {
-        await firestore.doc(`academies/${gateway.academyId}/students/${studentId}`).set({ lastAccessAt: occurredAt || FieldValue.serverTimestamp(), lastAccessSource: "controlid", lastAccessEvent: "granted" }, { merge: true });
+        await Promise.all([
+          firestore.doc(`academies/${gateway.academyId}/students/${studentId}`).set({ lastAccessAt: occurredAt || FieldValue.serverTimestamp(), lastAccessSource: "controlid", lastAccessEvent: "granted" }, { merge: true }),
+          writeAttendanceSignal({ academyId: gateway.academyId, studentId, studentName: studentName || "Aluno", source: "controlid", sourceRef: eventId, occurredAt: occurredAt || new Date(), label: "Entrada confirmada pela catraca" }),
+        ]);
       }
       storedEvents += 1;
     }
@@ -1124,6 +1197,79 @@ export const controlIdGatewayReport = onRequest({ region }, async (request, resp
   } catch (error) {
     response.status(error instanceof Error && error.message === "gateway_disabled" ? 403 : 401).json({ error: "Gateway não autorizado ou pareado novamente necessário." });
   }
+});
+
+/** Um treino concluído no aplicativo também confirma a presença daquele dia. */
+export const recordWorkoutExecutionAttendance = onDocumentCreated({ document: "academies/{academyId}/workoutExecutions/{executionId}", region }, async (event) => {
+  const data = event.data?.data();
+  const studentId = commandText(data?.studentId);
+  if (!studentId) return;
+  const studentSnapshot = await firestore.doc(`academies/${event.params.academyId}/students/${studentId}`).get();
+  if (!studentSnapshot.exists || studentSnapshot.data()?.active === false) return;
+  const studentName = commandText(data?.studentName) || commandText(studentSnapshot.data()?.name) || "Aluno";
+  await writeAttendanceSignal({
+    academyId: event.params.academyId,
+    studentId,
+    studentName,
+    source: "app",
+    sourceRef: event.params.executionId,
+    occurredAt: data?.completedAt ?? new Date(),
+    label: "Treino concluído no aplicativo",
+  });
+});
+
+type StaffAttendancePayload = { academyId?: unknown; studentId?: unknown; workoutId?: unknown; date?: unknown; note?: unknown };
+
+/** Permite à recepção/professor registrar a impressão da ficha como presença. */
+export const recordPrintedWorkoutAttendance = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para registrar a presença.");
+  const payload = (request.data ?? {}) as StaffAttendancePayload;
+  const academyId = readString(payload.academyId, "a academia");
+  const studentId = readString(payload.studentId, "o aluno");
+  const workoutId = optionalText(payload.workoutId, 160) || "ficha";
+  const membership = await activeMembership(academyId, request.auth.uid);
+  if (!membership.data()?.active || !["admin", "teacher"].includes(String(membership.data()?.role))) {
+    throw new HttpsError("permission-denied", "Somente a gestão ou um professor pode registrar a impressão.");
+  }
+  const studentSnapshot = await firestore.doc(`academies/${academyId}/students/${studentId}`).get();
+  if (!studentSnapshot.exists || studentSnapshot.data()?.active === false) throw new HttpsError("not-found", "Aluno não encontrado ou inativo.");
+  const student = studentSnapshot.data() ?? {};
+  const requestedDate = commandDate(payload.date);
+  const occurredAt = requestedDate ? `${requestedDate}T12:00:00-03:00` : new Date();
+  const date = await writeAttendanceSignal({
+    academyId,
+    studentId,
+    studentName: commandText(student.name) || "Aluno",
+    source: "printed",
+    sourceRef: `${workoutId}-${requestedDate || todayInSaoPaulo()}`,
+    occurredAt,
+    label: "Ficha impressa pela academia",
+    note: optionalText(payload.note, 300),
+  });
+  await audit(academyId, request.auth.uid, "attendance_printed", studentId);
+  return { ok: true, date };
+});
+
+/** Permite corrigir uma ausência quando houve uma situação excepcional. */
+export const recordManualAttendance = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para registrar a presença.");
+  const payload = (request.data ?? {}) as StaffAttendancePayload & { present?: unknown };
+  const academyId = readString(payload.academyId, "a academia");
+  const studentId = readString(payload.studentId, "o aluno");
+  const date = commandDate(payload.date);
+  if (!date) throw new HttpsError("invalid-argument", "Informe uma data válida.");
+  const membership = await activeMembership(academyId, request.auth.uid);
+  if (!membership.data()?.active || !["admin", "teacher"].includes(String(membership.data()?.role))) {
+    throw new HttpsError("permission-denied", "Somente a gestão ou um professor pode corrigir a frequência.");
+  }
+  const studentSnapshot = await firestore.doc(`academies/${academyId}/students/${studentId}`).get();
+  if (!studentSnapshot.exists) throw new HttpsError("not-found", "Aluno não encontrado.");
+  const student = studentSnapshot.data() ?? {};
+  const ref = firestore.doc(`academies/${academyId}/attendance/${attendanceSignalId("manual", studentId, date)}`);
+  const present = payload.present !== false;
+  await ref.set({ studentId, studentName: commandText(student.name) || "Aluno", classId: null, className: present ? "Presença corrigida pela equipe" : "Falta confirmada pela equipe", date, time: "12:00:00", status: present ? "present" : "absent", source: "manual", sourceRef: request.auth.uid, sourceLabel: "Registro manual", note: optionalText(payload.note, 300), updatedAt: FieldValue.serverTimestamp(), updatedBy: request.auth.uid }, { merge: true });
+  await audit(academyId, request.auth.uid, present ? "attendance_manual_present" : "attendance_manual_absent", studentId);
+  return { ok: true, date, present };
 });
 
 export const queueControlIdStudentSync = onCall({ region }, async (request) => {
@@ -2564,7 +2710,7 @@ export const resetMemberPassword = onCall({ region }, async (request) => {
   }
   const targetMembership = await activeMembership(academyId, targetUserId);
   if (!["student", "teacher"].includes(targetMembership.data()?.role)) {
-    throw new HttpsError("failed-precondition", "Esse perfil não pode receber senha temporária por esta tela.");
+    throw new HttpsError("failed-precondition", "Esse perfil não pode receber senha de acesso por esta tela.");
   }
   await auth.updateUser(targetUserId, { password: temporaryPassword });
   await setPasswordChangeRequired(targetUserId, true);

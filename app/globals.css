@@ -222,6 +222,11 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .student-frequency-legend i { width: 7px; height: 7px; display: inline-block; border-radius: 50%; background: #879196; }
 .student-frequency-legend .is-visited { background: #8fcf85; box-shadow: 0 0 7px rgba(143,207,133,.6); }
 .student-frequency-legend .is-absent { background: #d47a70; }
+.student-frequency-actions { display: grid; gap: 8px; margin: 0 13px 13px; padding-top: 10px; border-top: 1px solid var(--line); }
+.student-frequency-actions small { color: var(--steel-500); font-size: 9px; line-height: 1.4; }
+.student-frequency-actions > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.student-frequency-actions button { min-height: 34px; padding: 0 10px; border: 1px solid rgba(143,207,133,.45); border-radius: 8px; background: rgba(78,119,70,.16); color: #d9f5d0; font-size: 10px; font-weight: 800; cursor: pointer; }
+.student-frequency-actions button:last-child { border-color: rgba(206,111,102,.5); background: rgba(125,63,60,.16); color: #f0c1ba; }
 .student-profile-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 14px 22px 0; border: 1px solid var(--line); background: var(--line); }
 .student-profile-sections section { min-width: 0; padding: 12px; background: #111415; }
 .student-profile-sections section:first-child { max-height: 246px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--bronze-500) transparent; }
@@ -4373,6 +4378,14 @@ input, select, textarea { border-radius: 10px; }
   font-weight: 700;
 }
 .auth-first-access button:hover { color: #76f0cd; }
+.auth-first-access-guide { display: grid; gap: 6px; margin: 22px 0 -2px; padding: 14px 15px; border: 1px solid rgba(47, 225, 170, .4); border-radius: 13px; background: rgba(11, 53, 49, .62); color: #e4f8f2; }
+.auth-first-access-guide strong { color: #59e8bc; font-size: 13px; letter-spacing: .02em; }
+.auth-first-access-guide p, .auth-first-access-guide small { margin: 0; color: rgba(220, 239, 236, .82); font-size: 11px; line-height: 1.45; }
+.auth-first-access-guide small { color: rgba(194, 220, 215, .7); }
+.auth-first-access.is-highlighted { margin-top: 24px; padding: 15px; border: 1px solid rgba(47, 225, 170, .35); border-radius: 14px; background: rgba(10, 47, 44, .42); }
+.auth-first-access.is-highlighted > span { color: #e8f7f3; font-size: 14px; font-weight: 800; }
+.auth-first-access.is-highlighted > small { max-width: 33ch; color: rgba(211, 231, 227, .76); font-size: 11px; line-height: 1.45; text-align: center; }
+.auth-first-access.is-highlighted button { min-height: 40px; padding: 0 14px; border: 1px solid rgba(47, 225, 170, .58); border-radius: 9px; background: rgba(22, 115, 91, .35); }
 .auth-status { margin: -3px 0 0; border-color: rgba(255, 145, 137, .42); border-radius: 11px; background: rgba(100, 28, 40, .5); color: #ffc4bd; }
 .sr-only { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
 
@@ -4458,6 +4471,8 @@ input, select, textarea { border-radius: 10px; }
 .student-whatsapp-open { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 15px; border: 1px solid rgba(70, 210, 151, .5); border-radius: 11px; background: rgba(24, 100, 70, .25); color: #a6f5ce; font-weight: 800; text-decoration: none; }
 .whatsapp-invite-action:hover,
 .student-whatsapp-open:hover { border-color: #63e9ab; background: rgba(33, 133, 88, .42); }
+.whatsapp-invite-actions { display: grid; gap: 8px; }
+.whatsapp-invite-actions > small { color: var(--steel-500); font-size: 10px; line-height: 1.4; }
 .student-whatsapp-panel { display: grid; gap: 13px; margin-top: 16px; padding: 17px; border: 1px solid rgba(70, 210, 151, .22); border-radius: 14px; background: rgba(11, 31, 25, .32); }
 .student-whatsapp-panel > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .student-whatsapp-panel > header > div { display: grid; gap: 4px; }

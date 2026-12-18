@@ -172,23 +172,8 @@ function whatsappMessageHref(phone: string | null | undefined, message: string) 
   return `https://wa.me/${destination}?text=${encodeURIComponent(message)}`;
 }
 
-function welcomeStudentMessage({ name, academyName, code, appUrl, loginInstruction }: { name: string; academyName: string; code: string; appUrl: string; loginInstruction: string }) {
-  const firstName = name.trim().split(/\s+/)[0] || "";
-  return [
-    `Olá${firstName ? `, ${firstName}` : ""}! Boas-vindas à ${academyName}!`,
-    "",
-    "Parabéns por começar seu ciclo com a gente! Estamos muito felizes em ter você conosco e agradecemos pela confiança.",
-    "",
-    "Baixe o aplicativo da academia para acompanhar seus treinos, avaliações e mensalidades na área do aluno:",
-    appUrl,
-    "",
-    "1. Abra o link no celular e toque em “Instalar” ou “Adicionar à tela inicial”.",
-    `2. ${loginInstruction} Depois, toque em “Ativar minha conta” e informe o código:`,
-    code,
-    "",
-    "Qualquer dúvida, é só responder esta mensagem. Bons treinos!",
-    `Equipe ${academyName}`,
-  ].join("\n");
+function accessWhatsappMessage(academyName: string, appUrl: string, loginInstruction: string, activationCode: string) {
+  return `ORQUESTRA FIT — ${academyName}\n\nAcesse: ${appUrl}\n${loginInstruction}\n\nCÓDIGO DE ATIVAÇÃO\n${activationCode}\n\nNo primeiro acesso, crie uma senha exclusiva do Orquestra Fit. Ela não é a senha do seu e-mail e nunca é enviada pelo WhatsApp. O código acima é de uso único.`;
 }
 
 function useAcademyDisplayName(academyId: string) {
@@ -1343,9 +1328,10 @@ function shortPrintLabel(label: string) {
   return ({ "Séries": "Sér.", "Blocos": "Blocos", "Repetições": "Rep.", "Tempo": "Tempo", "Carga": "Carga", "Intensidade": "Int.", "Velocidade": "Veloc.", "Descanso": "Desc.", "Recuperação": "Recup." } as Record<string, string>)[label] ?? label;
 }
 
-function printWorkoutSheet(workout: WorkoutRecord, audienceLabel = "ALUNO") {
+function printWorkoutSheet(workout: WorkoutRecord, audienceLabel = "ALUNO", onPrintRequested?: (workout: WorkoutRecord) => void) {
   const printWindow = window.open("", "_blank", "width=900,height=720");
   if (!printWindow) return;
+  onPrintRequested?.(workout);
   const exercises = workout.exerciseDetails ?? [];
   const exerciseRows = exercises.length > 0
     ? exercises.map((exercise, index) => { const metrics = exerciseMetricLabels(exercise); const reps = exercise.reps ? `${exercise.reps} ${metrics.repsUnit}` : "—"; const load = exercise.load ? `${exercise.load}${metrics.loadUnit ? ` ${metrics.loadUnit}` : ""}` : "—"; return `<tr><td><b>${index + 1}. ${escapePrintText(exercise.name)}</b>${exercise.muscleGroup ? `<small>${escapePrintText(exercise.muscleGroup)}</small>` : ""}</td><td>${escapePrintText(exercise.sets)}</td><td>${escapePrintText(reps)}</td><td>${escapePrintText(load)}</td><td>${escapePrintText(exercise.rest)}s</td></tr>`; }).join("")
@@ -1360,6 +1346,39 @@ function printWorkoutSheet(workout: WorkoutRecord, audienceLabel = "ALUNO") {
   const logo = printWindow.document.querySelector("img");
   const print = () => window.setTimeout(() => printWindow.print(), 150);
   if (!logo || logo.complete) print(); else { logo.addEventListener("load", print, { once: true }); logo.addEventListener("error", print, { once: true }); }
+}
+
+function usePrintedWorkoutAttendance(onFeedback?: (message: string) => void) {
+  const access = useAccess();
+  return useCallback((workout: WorkoutRecord) => {
+    if (access.role === "student") return;
+    const studentId = workout.studentRecordId ?? workout.studentId ?? workout.studentUserId;
+    if (!studentId) { onFeedback?.("A ficha foi aberta, mas não está vinculada a um aluno."); return; }
+    const date = todayIso();
+    const record: AttendanceRecord = {
+      id: `signal-printed-${studentId}-${date}`,
+      studentId,
+      studentName: workout.studentName || "Aluno",
+      classId: null,
+      className: "Ficha impressa pela academia",
+      date,
+      time: new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date()),
+      status: "present",
+      source: "printed",
+      sourceRef: `${workout.id}-${date}`,
+      sourceLabel: "Ficha impressa pela academia",
+    };
+    if (!db) {
+      const current = readLocalCollection<AttendanceRecord>(access.academyId, "attendance").filter((item) => item.id !== record.id);
+      writeLocalCollection(access.academyId, "attendance", [record, ...current]);
+      onFeedback?.("A impressão foi registrada como presença.");
+      return;
+    }
+    if (!functions) { onFeedback?.("A ficha foi aberta, mas o registro de presença está indisponível."); return; }
+    void httpsCallable(functions, "recordPrintedWorkoutAttendance")({ academyId: access.academyId, studentId, workoutId: workout.id, date })
+      .then(() => onFeedback?.("A impressão foi registrada como presença."))
+      .catch(() => onFeedback?.("A ficha foi aberta, mas não foi possível registrar a presença."));
+  }, [access, onFeedback]);
 }
 
 function StudentHome({ onStart, onEvolution, onViewWorkouts }: { onStart: (workout?: WorkoutRecord) => void; onEvolution: () => void; onViewWorkouts: () => void }) {
@@ -2900,7 +2919,7 @@ type WorkoutTemplateRecord = { id: string; name: string; level?: WorkoutLevel; a
 type ClassRecord = { id: string; name: string; instructor: string; instructorId?: string | null; date: string; time: string; capacity: number; reservedCount?: number; active: boolean; status?: "scheduled" | "cancelled"; visibility?: "open" | "selected"; selectedStudentIds?: string[] };
 type ClassReservation = { id: string; classId: string; className?: string; studentId: string; studentName?: string; status: "active" | "canceled"; source?: "staff" | "student" };
 type ClassWaitlistRecord = { id: string; classId: string; className?: string; studentId: string; studentName?: string; status: "active" | "canceled" | "promoted"; position?: number; joinedAt?: unknown };
-type AttendanceRecord = { id: string; classId: string; className: string; studentId: string; studentName: string; date: string; time: string; status?: "present" | "absent" };
+type AttendanceRecord = { id: string; classId?: string | null; className?: string | null; studentId: string; studentName: string; date: string; time?: string | null; status?: "present" | "absent"; source?: string | null; sourceLabel?: string | null; sourceRef?: string | null; note?: string | null };
 type ExtraMeasureKey = "shoulder" | "bicepsLeft" | "abdomen" | "glute" | "thighLeft" | "calfRight" | "calfLeft";
 const emptyExtraMeasures: Record<ExtraMeasureKey, string> = { shoulder: "", bicepsLeft: "", abdomen: "", glute: "", thighLeft: "", calfRight: "", calfLeft: "" };
 type AssessmentRecord = { id: string; studentId: string; studentName: string; date: string; weight: string; height: string; bodyFat: string; biceps?: string; waist?: string; chest?: string; thigh?: string; shoulder?: string; bicepsLeft?: string; abdomen?: string; glute?: string; thighLeft?: string; calfRight?: string; calfLeft?: string; notes: string; photos?: AssessmentPhotoPaths; photoConsentConfirmed?: boolean; photoConsentAt?: unknown; photoConsentBy?: string };
@@ -3841,10 +3860,10 @@ function GifCatalogPicker({ open, initialQuery, initialEquipment, initialMuscle,
   return <div className="gif-catalog-modal" role="dialog" aria-modal="true" aria-label="Catálogo de GIFs"><div className="gif-catalog-panel"><header><div><span>CATÁLOGO DA BIBLIOTECA · TODOS OS PERFIS</span><h3>Escolher demonstração</h3><p>Navegue pelas pastas de perfil, equipamento, grupo muscular e exercício.</p></div><button type="button" aria-label="Fechar catálogo" onClick={onClose}><X /></button></header>{loading ? <p className="panel-helper">Carregando os catálogos masculino, feminino e geral…</p> : <><div className="gif-catalog-summary" aria-label="Resumo da biblioteca"><div><small>CATÁLOGO TOTAL</small><strong>{items.length.toLocaleString("pt-BR")}</strong><span>GIFs disponíveis</span></div><div><small>EM USO NESTA ACADEMIA</small><strong>{usedCount.toLocaleString("pt-BR")}</strong><span>já vinculados a exercícios</span></div><div><small>DISPONÍVEIS</small><strong>{Math.max(0, items.length - usedCount).toLocaleString("pt-BR")}</strong><span>prontos para usar</span></div></div><p className="panel-helper">Escolha Masculino, Feminino ou Geral / neutro para separar as demonstrações sem misturar perfis.</p><div className="gif-folder-browser"><div><small>1 · PERFIL DA DEMONSTRAÇÃO</small><div className="gif-folder-list"><button type="button" className={!profileFilter ? "active" : ""} onClick={() => { setProfileFilter(""); setEquipment(""); setMuscle(""); setQuery(""); }}>TODOS OS GIFS</button><button type="button" className={profileFilter === "masculino" ? "active" : ""} onClick={() => { setProfileFilter("masculino"); setEquipment(""); setMuscle(""); setQuery(""); }}>MASCULINO</button><button type="button" className={profileFilter === "feminino" ? "active" : ""} onClick={() => { setProfileFilter("feminino"); setEquipment(""); setMuscle(""); setQuery(""); }}>FEMININO</button><button type="button" className={profileFilter === "geral" ? "active" : ""} onClick={() => { setProfileFilter("geral"); setEquipment(""); setMuscle(""); setQuery(""); }}>GERAL / NEUTRO</button></div></div><div><small>2 · EQUIPAMENTO</small><div className="gif-folder-list">{equipmentFolders.map((folder) => <button type="button" className={equipment === folder ? "active" : ""} key={folder} onClick={() => { setEquipment(folder); setMuscle(""); setQuery(""); }}>{folder.replace("EXERCÍCIOS ", "")}</button>)}</div></div><div><small>3 · GRUPO MUSCULAR</small><div className="gif-folder-list">{muscleFolders.map((folder) => <button type="button" className={muscle === folder ? "active" : ""} key={folder} onClick={() => { setMuscle(folder); setQuery(""); }}>{folder}</button>)}</div></div></div><input value={query} onChange={(event) => setQuery(event.target.value)} type="search" aria-label="Buscar GIF por nome, equipamento ou músculo" placeholder="Buscar GIF, equipamento ou músculo…" />{!equipment && <p className="panel-helper">Escolha uma pasta de equipamento para refinar os movimentos.</p>}<div className="gif-catalog-grid">{filtered.slice(0, limit).map((item) => { const rows = linked(item); const inUse = rows.length > 0; return <div key={item.file + item.id}><button type="button" className={inUse ? "is-in-use" : ""} key={`${item.file}-${item.id}`} disabled={selectingId === item.id} onClick={async () => { const others = rows.filter(row => row.id !== editingId); if (others.length && !window.confirm("GIF já vinculado a " + others.map(row => row.name).join(", ") + ". Usar também neste exercício?")) return; setSelectingId(item.id); await onSelect(item); setSelectingId(null); }}><CatalogGifPreview item={item} /><span><strong>{item.name.replace(/[-_]+/g, " ")}</strong><small>{gifAudienceLabel(item.audience)} · {item.equipment} · {item.muscle}</small><em className={inUse ? "gif-use-badge used" : "gif-use-badge"}>{inUse ? "Já vinculado" : "Disponível"}</em></span></button>{inUse && <details><summary>Ver vínculos ({rows.length})</summary>{rows.map(row => <p key={row.id}>{row.name}</p>)}</details>}</div>; })}</div>{filtered.length > limit && <button type="button" className="detail-secondary" onClick={() => setLimit(limit + 48)}>Mostrar mais GIFs</button>}{!filtered.length && equipment && <p className="panel-helper">Não há GIF nessa combinação de pastas.</p>}</>}</div></div>;
 }
 
-function PublishedWorkouts({ workouts, onEditWorkout, onRemoveWorkout, onPreviewWorkout, onReorderWorkouts, targetStudentId }: {
+function PublishedWorkouts({ workouts, onEditWorkout, onRemoveWorkout, onPreviewWorkout, onReorderWorkouts, targetStudentId, onPrintWorkout }: {
   workouts: WorkoutRecord[]; targetStudentId: string;
   onEditWorkout: (item: WorkoutRecord) => void; onRemoveWorkout: (item: WorkoutRecord) => void; onPreviewWorkout: (item: WorkoutRecord) => void;
-  onReorderWorkouts: (orderedIds: string[]) => void | Promise<void>;
+  onReorderWorkouts: (orderedIds: string[]) => void | Promise<void>; onPrintWorkout?: (item: WorkoutRecord) => void;
 }) {
   const [search, setSearch] = useState("");
   const [selectedStudentId, setSelectedStudentId] = useState(targetStudentId);
@@ -3921,7 +3940,7 @@ function PublishedWorkouts({ workouts, onEditWorkout, onRemoveWorkout, onPreview
     const audience = workout.audience ?? "Personalizado";
     const duration = estimatedWorkoutDurationLabel(workout.exerciseDetails ?? [], workout.exerciseIds.length);
     return <div className={`published-template-row${dragOverId === workout.id ? " is-drag-over" : ""}${draggedId === workout.id ? " is-dragging" : ""}`} data-workout-id={workout.id} key={workout.id} draggable={canReorder} onDragStart={(event) => { if (!canReorder) { event.preventDefault(); return; } event.dataTransfer.effectAllowed = "move"; setDraggedId(workout.id); setDragOverId(workout.id); }} onDragOver={(event) => { if (!canReorder) return; event.preventDefault(); setDragOverId(workout.id); }} onDrop={(event) => { event.preventDefault(); finishDrag(workout.id); }} onDragEnd={() => finishDrag()}>
-      <div className="published-template-main"><button className="published-drag-handle" type="button" disabled={!canReorder} aria-label={canReorder ? `Arrastar Treino ${code}` : "Selecione um aluno para ordenar"} title={canReorder ? "Arraste para mudar a ordem" : "Selecione um aluno para ordenar"} onTouchStart={(event) => handleTouchStart(event, workout.id)} onTouchMove={handleTouchMove} onTouchEnd={() => finishDrag()}><GripVertical size={16} /><span>Arraste</span></button><div className="published-template-copy"><strong>Treino {code}</strong><small className="published-template-name">{displayWorkoutCardName(workout.name)}</small><div className="published-template-meta"><span className={`template-chip template-chip-level level-${machineCode(level)}`}><Trophy size={12} /> {level}</span><span className="template-chip template-chip-day"><Dumbbell size={12} /> Treino {code}</span><span className="template-chip template-chip-audience personalized"><Users size={12} /> {audience}</span><span className="template-chip template-chip-count"><ClipboardList size={12} /> {workout.exerciseIds.length} exercícios</span><span className="template-chip template-chip-duration"><Clock3 size={12} /> {duration}</span></div><small className="published-template-student"><Users size={12} /> Publicado para {workout.studentName || "aluno não informado"}</small></div></div><div className="published-item-actions has-status"><em>Publicado</em><button type="button" onClick={() => onPreviewWorkout(workout)}><Eye size={13} /> Visualizar</button>{actionMenu(`Ações do Treino ${code}`, () => printWorkoutSheet(workout), () => onEditWorkout(workout), () => onRemoveWorkout(workout))}</div>
+      <div className="published-template-main"><button className="published-drag-handle" type="button" disabled={!canReorder} aria-label={canReorder ? `Arrastar Treino ${code}` : "Selecione um aluno para ordenar"} title={canReorder ? "Arraste para mudar a ordem" : "Selecione um aluno para ordenar"} onTouchStart={(event) => handleTouchStart(event, workout.id)} onTouchMove={handleTouchMove} onTouchEnd={() => finishDrag()}><GripVertical size={16} /><span>Arraste</span></button><div className="published-template-copy"><strong>Treino {code}</strong><small className="published-template-name">{displayWorkoutCardName(workout.name)}</small><div className="published-template-meta"><span className={`template-chip template-chip-level level-${machineCode(level)}`}><Trophy size={12} /> {level}</span><span className="template-chip template-chip-day"><Dumbbell size={12} /> Treino {code}</span><span className="template-chip template-chip-audience personalized"><Users size={12} /> {audience}</span><span className="template-chip template-chip-count"><ClipboardList size={12} /> {workout.exerciseIds.length} exercícios</span><span className="template-chip template-chip-duration"><Clock3 size={12} /> {duration}</span></div><small className="published-template-student"><Users size={12} /> Publicado para {workout.studentName || "aluno não informado"}</small></div></div><div className="published-item-actions has-status"><em>Publicado</em><button type="button" onClick={() => onPreviewWorkout(workout)}><Eye size={13} /> Visualizar</button>{actionMenu(`Ações do Treino ${code}`, () => printWorkoutSheet(workout, "ALUNO", onPrintWorkout), () => onEditWorkout(workout), () => onRemoveWorkout(workout))}</div>
     </div>;
   };
   return <details className="workspace-panel published-workouts training-collapsible-card">
@@ -4066,6 +4085,7 @@ function GifLibraryImporter({ onFeedback }: { onFeedback: (message: string) => v
 /** Recepção/professor: escolhe o aluno, vê as fichas publicadas dele e imprime na térmica. */
 function PrintWorkoutsModule() {
   const access = useAccess();
+  const recordPrintedAttendance = usePrintedWorkoutAttendance();
   const [students, setStudents] = useState<BillingStudent[]>([]);
   const [workouts, setWorkouts] = useState<WorkoutRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -4113,7 +4133,7 @@ function PrintWorkoutsModule() {
         {!selected ? <div className="directory-empty detail-empty"><Printer /><h3>Selecione um aluno</h3><p>As fichas vinculadas a ele aparecem aqui para imprimir.</p></div> : <>
           <header><div><span>FICHAS DE</span><h3>{selected.name}</h3></div></header>
           {studentWorkouts.length === 0 ? <div className="directory-empty"><Dumbbell /><p>Nenhuma ficha publicada para este aluno.</p></div>
-            : <ul className="print-workouts-list">{studentWorkouts.map((workout) => <li key={workout.id}><div><strong>{displayWorkoutName(workout.name)}</strong><small>{(() => { const total = workout.exerciseDetails?.length || workout.exerciseIds.length; return `${total} ${total === 1 ? "exercício" : "exercícios"}`; })()}{workout.level ? ` · ${workout.level}` : ""}</small></div><button type="button" className="directory-empty-cta" onClick={() => printWorkoutSheet(workout)}><Printer /> Imprimir</button></li>)}</ul>}
+            : <ul className="print-workouts-list">{studentWorkouts.map((workout) => <li key={workout.id}><div><strong>{displayWorkoutName(workout.name)}</strong><small>{(() => { const total = workout.exerciseDetails?.length || workout.exerciseIds.length; return `${total} ${total === 1 ? "exercício" : "exercícios"}`; })()}{workout.level ? ` · ${workout.level}` : ""}</small></div><button type="button" className="directory-empty-cta" onClick={() => printWorkoutSheet(workout, "ALUNO", recordPrintedAttendance)}><Printer /> Imprimir</button></li>)}</ul>}
         </>}
       </aside>
     </section>
@@ -4122,6 +4142,7 @@ function PrintWorkoutsModule() {
 
 function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedback: (message: string) => void; initialStudentId?: string; onBack?: () => void }) {
   const access = useAccess();
+  const recordPrintedAttendance = usePrintedWorkoutAttendance(onFeedback);
   const [students, setStudents] = useState<BillingStudent[]>([]);
   const [exercises, setExercises] = useState<ExerciseRecord[]>([]);
   const [stockMachines, setStockMachines] = useState<Array<{ id: string; name: string; machineCode?: string }>>([]);
@@ -4847,7 +4868,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     {trainingSection === "history" && <div className="training-history-section"><div className="training-section-back"><button type="button" aria-label="Voltar para montagem" title="Voltar para montagem" onClick={() => openTrainingSection("builder")}><ArrowLeft size={18} /></button><span>Treinos publicados</span></div><PublishedWorkouts workouts={workouts} targetStudentId={studentId} onReorderWorkouts={reorderPublishedWorkouts} onEditWorkout={(row) => {
       if (drafts.length && studentId !== (row.studentRecordId ?? row.studentId)) { onFeedback("Envie ou descarte a semana atual primeiro."); return; }
       if (!selectedExercises.length || window.confirm("Descartar as alterações deste dia?")) beginWorkoutEdit(drafts.find((draft) => draft.id === row.id) ?? row);
-    }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} /><PublishedWorkoutGallery gallery={gallery} onEdit={editSavedWorkout} /></div>}
+    }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} onPrintWorkout={recordPrintedAttendance} /><PublishedWorkoutGallery gallery={gallery} onEdit={editSavedWorkout} /></div>}
     {editingExerciseId && <button className="gif-catalog-launcher" type="button" onClick={() => setGifCatalogOpen(true)}>Escolher GIF do catálogo</button>}
     <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} links={links} editingId={editingExerciseId} onClose={() => { setGifCatalogOpen(false); }} onSelect={chooseGifFromCatalog} />
     {pickerOpen && <MovementPicker exercises={exercises} workoutCode={workoutCode} selected={selectedExercises} replacing={replacing} onClose={() => { setReplacing(undefined); setPickerOpen(false); }} onAdd={(exercise, params) => {
@@ -5572,7 +5593,7 @@ function StudentWorkoutFeedbackPanel({ feedbacks }: { feedbacks: WorkoutFeedback
   return <section className="student-feedback-history"><header><div><span>RETORNO DO ALUNO</span><h3>Como foram os treinos</h3></div><strong>{feedbacks.length} {feedbacks.length === 1 ? "avaliação" : "avaliações"}</strong></header>{feedbacks.length === 0 ? <p className="student-profile-empty">O aluno ainda não avaliou um treino concluído.</p> : <div>{feedbacks.slice(0, 4).map((item) => <article key={item.id}><div><strong>{displayWorkoutName(item.workoutName)}</strong>{item.comment && <p>{item.comment}</p>}</div><span aria-label={item.rating + " de 5 estrelas"}>{"★".repeat(item.rating)}{"☆".repeat(5 - item.rating)}</span><small>{formatNotificationDate(item.createdAt) || "Data não informada"}</small></article>)}</div>}</section>;
 }
 
-function StudentFrequency({ attendance, executions }: { attendance: AttendanceRecord[]; executions: WorkoutExecution[] }) {
+function StudentFrequency({ attendance, executions, canEdit, onManualAttendance }: { attendance: AttendanceRecord[]; executions: WorkoutExecution[]; canEdit?: boolean; onManualAttendance?: (present: boolean) => void }) {
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
@@ -5581,7 +5602,7 @@ function StudentFrequency({ attendance, executions }: { attendance: AttendanceRe
     ...attendance.filter((item) => item.status !== "absent").map((item) => item.date).filter(Boolean),
     ...executions.map((item) => dateKeyFromValue(item.completedAt)).filter((item): item is string => Boolean(item)),
   ]), [attendance, executions]);
-  const absenceDates = useMemo(() => new Set(attendance.filter((item) => item.status === "absent").map((item) => item.date).filter(Boolean)), [attendance]);
+  const absenceDates = useMemo(() => new Set(attendance.filter((item) => item.status === "absent" && !visitDates.has(item.date)).map((item) => item.date).filter(Boolean)), [attendance, visitDates]);
   const year = calendarMonth.getFullYear();
   const month = calendarMonth.getMonth();
   const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7;
@@ -5603,7 +5624,8 @@ function StudentFrequency({ attendance, executions }: { attendance: AttendanceRe
       const today = key === todayIso();
       return <span className={`${visited ? "visited " : ""}${absent ? "absent " : ""}${today ? "today" : ""}`} key={key} title={visited ? "Visita registrada" : absent ? "Falta registrada" : "Sem registro"}><b>{day.getDate()}</b>{(visited || absent) && <i />}</span>;
     })}</div>
-    <div className="student-frequency-legend"><span><i className="is-visited" /> Visita registrada</span><span><i className="is-absent" /> Falta registrada</span><span><i className="is-empty" /> Sem registro</span></div>
+    <div className="student-frequency-legend"><span><i className="is-visited" /> Presença confirmada</span><span><i className="is-absent" /> Falta calculada</span><span><i className="is-empty" /> Sem registro</span></div>
+    {canEdit && onManualAttendance && <div className="student-frequency-actions"><small>Se a catraca estiver em manutenção, use um registro manual para corrigir a presença de hoje.</small><div><button type="button" onClick={() => onManualAttendance(true)}>Registrar presença hoje</button><button type="button" onClick={() => onManualAttendance(false)}>Registrar falta hoje</button></div></div>}
   </section>;
 }
 
@@ -5804,12 +5826,12 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
   }
 
   async function resetPendingPasswordFor(item: PendingStudent) {
-    if (!functions || !pendingPassword || pendingPassword.id !== item.id) { onFeedback("Gere a senha temporária antes de confirmar."); return; }
-    if (pendingPassword.value.length < 10 || !/[A-Za-z]/.test(pendingPassword.value) || !/\d/.test(pendingPassword.value)) { onFeedback("Use uma senha temporária com ao menos 10 caracteres, letras e números."); return; }
+    if (!functions || !pendingPassword || pendingPassword.id !== item.id) { onFeedback("Gere a senha de acesso antes de confirmar."); return; }
+    if (pendingPassword.value.length < 10 || !/[A-Za-z]/.test(pendingPassword.value) || !/\d/.test(pendingPassword.value)) { onFeedback("Use uma senha de acesso com ao menos 10 caracteres, letras e números."); return; }
     setResettingPendingId(item.id);
     try {
       await httpsCallable(functions, "resetPendingStudentPassword")({ academyId, codeId: item.id, newPassword: pendingPassword.value });
-      onFeedback("Senha temporária definida. Copie e entregue ao aluno por um canal seguro; ele precisará criar uma nova senha depois de ativar o convite.");
+      onFeedback("Senha de acesso redefinida. Copie e entregue ao aluno por um canal seguro; a senha não fica visível neste cadastro.");
       setPendingResetCompleteId(item.id);
     } catch (error) {
       const code = (error as { code?: string }).code;
@@ -5872,14 +5894,14 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
     <ul>{items.map((item) => {
       const missing = pendingMissing(item);
       const loginInstruction = item.loginMethod === "username" ? `Crie o acesso com o usuário ${item.username ?? "informado pela academia"} e escolha uma senha.` : item.loginMethod === "google" ? `Use Continuar com Google com o e-mail ${item.email ?? "informado pela academia"}.` : item.email ? `Crie o acesso com o e-mail ${item.email} e escolha uma senha.` : "Crie um usuário e uma senha.";
-      const whatsapp = whatsappMessageHref(item.phone, welcomeStudentMessage({ name: item.name, academyName, code: item.id, appUrl: origin, loginInstruction }));
+      const whatsappAccess = whatsappMessageHref(item.phone, accessWhatsappMessage(academyName, origin, loginInstruction, item.id));
       const open = openId === item.id;
       return <li key={item.id} className={open ? "open" : undefined}>
         <div className="pending-row">
           <i>{item.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</i>
           <span className="pending-main"><strong>{item.name}</strong><small>{item.plan || "Sem plano"}{item.phone ? ` · ${item.phone}` : ""}</small><small>Código <code>{item.id}</code>{missing.length ? ` · ${missing.length} ${missing.length === 1 ? "pendência" : "pendências"}` : " · cadastro completo"}</small></span>
           <div className="pending-actions">
-            {whatsapp ? <a className="pending-btn whatsapp" href={whatsapp} target="_blank" rel="noreferrer" aria-label={`Enviar mensagem para ${item.name}`}><MessageCircle size={16} /> Mensagem</a> : <button type="button" className="pending-btn" disabled title="Sem telefone cadastrado"><MessageCircle size={16} /> Mensagem</button>}
+            {whatsappAccess ? <a className="pending-btn whatsapp" href={whatsappAccess} target="_blank" rel="noreferrer" aria-label={`Enviar acesso para ${item.name}`}><MessageCircle size={16} /> Enviar acesso</a> : <button type="button" className="pending-btn" disabled title="Sem telefone cadastrado"><MessageCircle size={16} /> Enviar acesso</button>}
             <button type="button" className="pending-btn edit-plan" aria-expanded={open} disabled={saving} onClick={() => toggle(item)}><ChevronDown size={16} className={open ? "rotated" : undefined} /> {open ? "Fechar" : "Editar plano e pagamento"}</button>
             <button type="button" className="pending-btn" onClick={() => navigator.clipboard?.writeText(item.id).then(() => onFeedback("Código copiado."))}>Copiar código</button>
             <button type="button" className="pending-btn danger" onClick={() => onCancel(item)}>Cancelar convite</button>
@@ -5888,7 +5910,7 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
         {open && <div className="pending-detail">
           <p className="pending-complete"><strong>Login configurado:</strong> {item.loginMethod === "username" ? `Usuário ${item.username ?? "não informado"} + senha escolhida pelo aluno` : item.loginMethod === "google" ? `Google · ${item.email ?? "e-mail não informado"}` : item.email ? `E-mail e senha · ${item.email}` : "Convite antigo; login definido na ativação"}</p>
           {missing.length > 0 ? <div className="pending-missing"><strong>Pendente</strong><ul>{missing.map((label) => <li key={label}>{label}</li>)}</ul></div> : <p className="pending-complete">Nada pendente. Falta só o aluno ativar o acesso.</p>}
-          {item.loginMethod !== "google" && <div className="pending-password-reset"><strong>Recuperação de acesso</strong><small>Se o aluno já criou a conta e esqueceu a senha, defina uma senha temporária. Ela não fica salva neste cadastro e deverá ser trocada após a ativação.</small><button type="button" className="detail-secondary" onClick={() => { setPendingPassword((current) => current?.id === item.id ? null : { id: item.id, value: "" }); setPendingResetCompleteId(null); }}>{pendingPassword?.id === item.id ? "Cancelar redefinição" : "Redefinir senha temporária"}</button>{pendingPassword?.id === item.id && <div className="pending-password-controls"><label>Senha temporária<input type="text" value={pendingPassword.value} onChange={(event) => { setPendingPassword({ id: item.id, value: event.target.value }); setPendingResetCompleteId(null); }} autoComplete="off" /></label><button type="button" className="detail-secondary" onClick={() => { generatePendingPassword(item); setPendingResetCompleteId(null); }}>Gerar senha forte</button>{pendingResetCompleteId === item.id ? <button type="button" className="detail-save" onClick={() => void navigator.clipboard?.writeText(pendingPassword.value).then(() => onFeedback("Senha copiada. Entregue-a ao aluno por um canal seguro."))}>Copiar senha para entregar</button> : <button type="button" className="detail-save" disabled={resettingPendingId === item.id || !pendingPassword.value} onClick={() => void resetPendingPasswordFor(item)}>{resettingPendingId === item.id ? "Definindo..." : "Definir senha temporária"}</button>}</div>}</div>}
+          {item.loginMethod !== "google" && <div className="pending-password-reset"><strong>Recuperação de acesso</strong><small>Se o aluno esqueceu a senha, a gestão pode redefinir o acesso com segurança. A senha não fica visível neste cadastro.</small><button type="button" className="detail-secondary" onClick={() => { setPendingPassword((current) => current?.id === item.id ? null : { id: item.id, value: "" }); setPendingResetCompleteId(null); }}>{pendingPassword?.id === item.id ? "Cancelar redefinição" : "Redefinir acesso"}</button>{pendingPassword?.id === item.id && <div className="pending-password-controls"><label>Nova senha de acesso<input type="text" value={pendingPassword.value} onChange={(event) => { setPendingPassword({ id: item.id, value: event.target.value }); setPendingResetCompleteId(null); }} autoComplete="off" /></label><button type="button" className="detail-secondary" onClick={() => { generatePendingPassword(item); setPendingResetCompleteId(null); }}>Gerar senha forte</button>{pendingResetCompleteId === item.id ? <button type="button" className="detail-save" onClick={() => void navigator.clipboard?.writeText(pendingPassword.value).then(() => onFeedback("Senha copiada. Entregue-a ao aluno por um canal seguro."))}>Copiar senha para entregar</button> : <button type="button" className="detail-save" disabled={resettingPendingId === item.id || !pendingPassword.value} onClick={() => void resetPendingPasswordFor(item)}>{resettingPendingId === item.id ? "Definindo..." : "Definir nova senha"}</button>}</div>}</div>}
           <form className="pending-form" onSubmit={(event) => void save(event, item)}>
             <label className="wide">Plano do aluno
               <select value={form.planId} onChange={(event) => { const nextPlanId = event.target.value; const nextPlan = plans.find((plan) => plan.id === nextPlanId); setForm({ ...form, planId: nextPlanId, planEndsAt: form.planStartedAt ? addPlanMonthsIso(form.planStartedAt, planIntervalMonths(nextPlan?.interval)) : form.planEndsAt, planEndsAtManual: false }); }}>
@@ -6524,6 +6546,24 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     finally { setSendingMessage(false); }
   }
 
+  async function registerManualAttendance(present: boolean) {
+    if (!selectedStudent || !["admin", "teacher"].includes(access.role)) return;
+    const date = todayIso();
+    const record: AttendanceRecord = { id: `signal-manual-${selectedStudent.id}-${date}`, studentId: selectedStudent.id, studentName: selectedStudent.name, classId: null, className: present ? "Presença corrigida pela equipe" : "Falta confirmada pela equipe", date, time: new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date()), status: present ? "present" : "absent", source: "manual", sourceLabel: "Registro manual", sourceRef: access.userId, note: "Ajuste realizado na tela do aluno." };
+    try {
+      if (!db) {
+        const current = readLocalCollection<AttendanceRecord>(access.academyId, "attendance").filter((item) => item.id !== record.id);
+        writeLocalCollection(access.academyId, "attendance", [record, ...current]);
+      } else {
+        if (!functions) throw new Error("Funções indisponíveis");
+        await httpsCallable(functions, "recordManualAttendance")({ academyId: access.academyId, studentId: selectedStudent.id, date, present, note: record.note });
+      }
+      onFeedback(present ? "Presença de hoje registrada manualmente." : "Falta de hoje registrada manualmente.");
+    } catch (error) {
+      onFeedback(withErrorReference("Não foi possível registrar a frequência manual.", error));
+    }
+  }
+
   function generateTemporaryPassword() {
     const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
     const random = crypto.getRandomValues(new Uint32Array(12));
@@ -6538,13 +6578,13 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       return;
     }
     if (temporaryPassword.length < 10 || !/[A-Za-z]/.test(temporaryPassword) || !/\d/.test(temporaryPassword)) {
-      onFeedback("Use uma senha temporária com ao menos 10 caracteres, letras e números.");
+      onFeedback("Use uma senha de acesso com ao menos 10 caracteres, letras e números.");
       return;
     }
     setResettingPassword(true);
     try {
       await httpsCallable<{ academyId: string; targetUserId: string; newPassword: string }, { ok: boolean }>(functions, "resetMemberPassword")({ academyId: access.academyId, targetUserId: selectedStudent.id, newPassword: temporaryPassword });
-      onFeedback("Senha temporária definida. Copie e entregue ao aluno por um canal seguro; ele será obrigado a trocá-la ao entrar.");
+      onFeedback("Senha de acesso redefinida. Copie e entregue ao aluno por um canal seguro; a senha não fica visível neste cadastro.");
       setPasswordResetComplete(true);
     } catch (error) {
       const code = (error as { code?: string }).code;
@@ -6681,7 +6721,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
           {selectedStudent ? <>
             <header className="student-detail-header"><div><span>PERFIL DO ALUNO</span><h3>{selectedStudent.name}</h3><p className="student-profile-subtitle">{selectedStudent.email || "E-mail ainda não informado"}</p></div><div className="student-detail-header-actions"><button type="button" className="detail-secondary student-edit-trigger" onClick={openStudentEditor}><Pencil size={14} /> Editar cadastro</button><span className={studentLifecycleStatus(selectedStudent) !== "active" || selectedStudent.accessBlocked ? "detail-status inactive" : "detail-status"}>{selectedStudent.accessBlocked && studentLifecycleStatus(selectedStudent) === "active" ? "Financeiro bloqueado" : studentLifecycleLabel(studentLifecycleStatus(selectedStudent))}</span></div></header>
             <div className="student-profile-overview"><div><small>STATUS DO CADASTRO</small><strong>{selectedStudent.accessBlocked && studentLifecycleStatus(selectedStudent) === "active" ? "Financeiro bloqueado" : studentLifecycleLabel(studentLifecycleStatus(selectedStudent))}</strong></div><div><small>PLANO ATUAL</small><strong>{selectedStudent.plan}</strong></div><div><small>TREINOS ATIVOS</small><strong>{studentWorkouts.length}</strong></div><div><small>AVALIAÇÕES</small><strong>{studentAssessments.length}</strong></div><div><small>ÚLTIMO TREINO</small><strong>{studentExecutions[0] ? displayWorkoutName(studentExecutions[0].workoutName) : "Sem registro"}</strong></div></div>
-             <StudentFrequency attendance={studentAttendance} executions={studentExecutions} />
+             <StudentFrequency attendance={studentAttendance} executions={studentExecutions} canEdit={access.role === "admin" || access.role === "teacher"} onManualAttendance={(present) => void registerManualAttendance(present)} />
              <StudentRankReviewPanel student={selectedStudent} workouts={studentWorkouts} executions={studentExecutions} canPromote={access.role === "admin" || access.role === "teacher"} saving={approvingRank} onPromote={() => void approveNextStudentRank()} />
             <div className="student-profile-sections"><section><span>PROGRAMA ATUAL</span>{studentWorkouts.length > 0 ? studentWorkouts.slice(0, 3).map((workout) => <div className="student-profile-row" key={workout.id}><div><strong>{displayWorkoutName(workout.name)}</strong><small>{workout.exerciseIds.length} exercícios · publicado para o aluno</small></div><em>Ativo</em></div>) : <p className="student-profile-empty">Nenhum treino publicado ainda.</p>}</section><section><span>EVOLUÇÃO FÍSICA</span>{studentAssessments.length > 0 ? <div className="student-profile-metrics"><div><small>Peso atual</small><strong>{studentAssessments[0].weight} kg</strong></div><div><small>Altura</small><strong>{studentAssessments[0].height} cm</strong></div><div><small>Bíceps</small><strong>{studentAssessments[0].biceps ? `${studentAssessments[0].biceps} cm` : "Não informado"}</strong></div><div><small>Gordura</small><strong>{studentAssessments[0].bodyFat ? `${studentAssessments[0].bodyFat}%` : "Não informado"}</strong></div></div> : <p className="student-profile-empty">Nenhuma avaliação física registrada.</p>}</section><section><span>FINANCEIRO</span>{studentCharges.length > 0 ? <div className="student-profile-row"><div><strong>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Há cobrança pendente" : "Pagamentos em dia"}</strong><small>{studentCharges.length} cobrança(s) · próxima: {formatDate(studentCharges[0].dueDate)}</small></div><em>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Acompanhar" : "Regular"}</em></div> : <p className="student-profile-empty">Nenhuma cobrança registrada.</p>}</section></div>
             <div className="student-profile-actions"><button type="button" onClick={() => onNavigate("Treinos", selectedStudent.id)}><Dumbbell size={15} /> Montar treino</button><button type="button" onClick={() => onNavigate("Avaliações", selectedStudent.id)}><Activity size={15} /> Nova avaliação</button>{access.role === "admin" && <><button type="button" className={financialOpen ? "is-open" : ""} onClick={() => setFinancialOpen((current) => !current)}><WalletCards size={15} /> {financialOpen ? "Ocultar financeiro" : "Ver financeiro"}</button><details className="student-more-options"><summary><MoreHorizontal size={15} /> Mais opções</summary><div className="published-actions-popover"><button type="button" onClick={() => void syncStudentWithControlId()} disabled={syncingControlId}><ShieldCheck size={15} /> {syncingControlId ? "Enfileirando…" : "Sincronizar catraca"}</button>{!selectedStudent.controlIdUserId && <button type="button" onClick={() => void linkExistingControlIdStudent()} disabled={syncingControlId}><ShieldCheck size={15} /> Vincular ID existente</button>}</div></details></>}</div>
@@ -6732,7 +6772,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
                 </div>}
                 <button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : "Salvar alterações"}</button>
               </form> : <p className="student-profile-empty student-profile-readonly">A edição de dados pessoais e permissões é exclusiva da gestão.</p>}
-            {access.role === "admin" && editingStudent && studentEditTab === "security" && <section className="member-password-reset"><div><span>SEGURANÇA DE ACESSO</span><strong>Senha temporária</strong><p>A senha não é salva no sistema. Ao entrar, o aluno será obrigado a criar a própria senha.</p></div><button className="detail-secondary" type="button" onClick={() => { setShowPasswordReset((current) => !current); setTemporaryPassword(""); setPasswordResetComplete(false); }}>{showPasswordReset ? "Cancelar" : "Redefinir senha"}</button>{showPasswordReset && <form onSubmit={resetStudentPassword}><label>Senha temporária<input type="text" value={temporaryPassword} onChange={(event) => { setTemporaryPassword(event.target.value); setPasswordResetComplete(false); }} autoComplete="off" minLength={10} required /></label><div><button className="detail-secondary" type="button" onClick={generateTemporaryPassword}>Gerar senha forte</button>{passwordResetComplete ? <button className="detail-save" type="button" onClick={() => void navigator.clipboard?.writeText(temporaryPassword).then(() => onFeedback("Senha copiada. Entregue-a ao aluno por um canal seguro."))}>Copiar senha para entregar</button> : <button className="detail-save" type="submit" disabled={resettingPassword || !temporaryPassword}>{resettingPassword ? "Definindo..." : "Definir senha temporária"}</button>}</div></form>}</section>}
+            {access.role === "admin" && editingStudent && studentEditTab === "security" && <section className="member-password-reset"><div><span>SEGURANÇA DE ACESSO</span><strong>Redefinir senha do aplicativo</strong><p>A senha não fica visível para a academia. Use esta opção somente quando o aluno perder o acesso.</p></div><button className="detail-secondary" type="button" onClick={() => { setShowPasswordReset((current) => !current); setTemporaryPassword(""); setPasswordResetComplete(false); }}>{showPasswordReset ? "Cancelar" : "Redefinir acesso"}</button>{showPasswordReset && <form onSubmit={resetStudentPassword}><label>Nova senha de acesso<input type="text" value={temporaryPassword} onChange={(event) => { setTemporaryPassword(event.target.value); setPasswordResetComplete(false); }} autoComplete="off" minLength={10} required /></label><div><button className="detail-secondary" type="button" onClick={generateTemporaryPassword}>Gerar senha forte</button>{passwordResetComplete ? <button className="detail-save" type="button" onClick={() => void navigator.clipboard?.writeText(temporaryPassword).then(() => onFeedback("Senha copiada. Entregue-a ao aluno por um canal seguro."))}>Copiar senha para entregar</button> : <button className="detail-save" type="submit" disabled={resettingPassword || !temporaryPassword}>{resettingPassword ? "Definindo..." : "Definir nova senha"}</button>}</div></form>}</section>}
              {access.role === "admin" && editingStudent && studentEditTab === "security" && <div className="student-account-actions"><button className="detail-toggle" type="button" onClick={toggleStudent}>{selectedStudent.archived || selectedStudent.active === false ? "Reativar cadastro" : "Suspender acesso"}</button>{!selectedStudent.archived && <button className="detail-danger" type="button" onClick={() => void archiveStudent()}>Remover da lista</button>}</div>}
             </div></details>
           </> : <div className="directory-empty detail-empty"><UserRoundCheck /><h3>Selecione um aluno</h3><p>Escolha um cadastro para visualizar e editar os dados.</p></div>}
@@ -7633,15 +7673,12 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
     }
   }
   const appUrl = typeof window !== "undefined" ? window.location.origin : "https://fit.orquestracs.com";
-  const firstName = name.trim().split(" ")[0] || "";
   const accessHint = role === "student"
     ? loginMethod === "username" ? `use o usuário ${normalizeUsername(studentUsername)} e crie uma senha` : loginMethod === "google" ? `use Continuar com Google com ${email.trim()}` : `use o e-mail ${email.trim()} e crie uma senha`
     : email.trim() ? `entre com o e-mail ${email.trim()} (Google ou senha)` : "crie um usuário e uma senha";
-  const inviteWhatsappHref = phone ? whatsappMessageHref(phone, role === "teacher"
-    ? `Olá, ${firstName}! Seu acesso de professor à ${academyName} foi criado. Abra ${appUrl}, ${accessHint} e informe o código ${code ?? ""}.`
-    : sendWelcome
-      ? welcomeStudentMessage({ name, academyName, code: code ?? "", appUrl, loginInstruction: loginMethod === "username" ? `Crie seu acesso com o usuário ${normalizeUsername(studentUsername)} e uma senha.` : loginMethod === "google" ? `Use Continuar com Google com ${email.trim()}.` : `Crie seu acesso com o e-mail ${email.trim()} e uma senha.` })
-      : `Olá, ${firstName}! Seu acesso à ${academyName} foi criado. Abra ${appUrl}, ${accessHint} e informe o código ${code ?? ""}.`) : "";
+  const inviteWhatsappHref = phone && (role === "teacher" || sendWelcome) ? whatsappMessageHref(phone, accessWhatsappMessage(academyName, appUrl, role === "teacher"
+    ? `Entre com ${accessHint}.`
+    : loginMethod === "username" ? `Use o usuário ${normalizeUsername(studentUsername)} e crie sua senha.` : loginMethod === "google" ? `Toque em “Continuar com Google” usando ${email.trim()}.` : `Use o e-mail ${email.trim()} e crie sua senha.`, code ?? "")) : "";
   const steps = role === "student" ? ["Quem é", "Plano", "Dados", "Enviar"] : ["Quem é", "Acesso", "Perfil"];
   const lastStep = steps.length - 1;
   const phoneReady = phone.replace(/\D/g, "").length >= 10;
@@ -7710,7 +7747,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             </div>}
             {role === "student" && step === 3 && <div className="wizard-panel wizard-review" key="s3">
               <dl><div><dt>Aluno</dt><dd>{name}</dd></div><div><dt>WhatsApp</dt><dd>{phone || "não informado"}</dd></div><div><dt>Plano</dt><dd>{selectedPlanName}{selectedPlan ? ` · ${money(discountedPrice)}` : ""}{selectedPlan && signupDiscount ? ` (desconto de ${signupDiscount.type === "percent" ? `${signupDiscount.value}%` : money(signupDiscount.value)})` : ""}</dd></div>{selectedPlan && <><div><dt>Início do plano</dt><dd>{formatDate(planStartDate)}</dd></div><div><dt>Fim / vencimento</dt><dd>{formatDate(firstDueDate)}</dd></div></>}{signupCharges("preview").map((row) => <div key={row.id}><dt>{row.planName}</dt><dd>{money(row.amount)} · {row.status === "paid" ? "Pago · " + chargePaymentLabel(row) : "A receber · " + formatDate(row.dueDate)}</dd></div>)}<div><dt>Login do aluno</dt><dd>{loginMethod === "username" ? `Usuário: ${normalizeUsername(studentUsername)}` : loginMethod === "google" ? `Google: ${email.trim()}` : `E-mail e senha: ${email.trim()}`}</dd></div><div><dt>Como ativar</dt><dd>Entrar com o login indicado, tocar em “Ativar minha conta” e informar o código. A senha é criada pelo aluno e não fica salva no cadastro.</dd></div></dl>
-              {phoneReady && <label className="welcome-toggle"><input type="checkbox" checked={sendWelcome} onChange={(event) => setSendWelcome(event.target.checked)} /><span>Mensagem de boas-vindas<small>Agradece em nome da academia e envia o link do app com o código.</small></span></label>}
+              {phoneReady && <label className="welcome-toggle"><input type="checkbox" checked={sendWelcome} onChange={(event) => setSendWelcome(event.target.checked)} /><span>Mensagem de acesso<small>Envia o link do app, o login e o código em uma mensagem organizada.</small></span></label>}
             </div>}
             {role === "teacher" && step === 1 && <div className="wizard-panel" key="t1">
               <label>E-mail <small>opcional</small><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" placeholder="Deixe em branco se não tiver" autoFocus /><small>{email.trim() ? "O professor entra com este e-mail (Google ou senha)." : "Sem e-mail, ele cria um usuário e uma senha no primeiro acesso."}</small></label>
@@ -7727,7 +7764,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             <div className="student-modal-actions">{step > 0 ? <button type="button" className="modal-secondary" onClick={() => { setError(null); setStep(step - 1); }}>Voltar</button> : <button type="button" className="modal-secondary" onClick={onClose}>Cancelar</button>}<button type="submit" disabled={saving}>{step < lastStep ? "Continuar" : saving ? "Salvando..." : "Cadastrar e gerar código"}</button></div>
           </form>
         ) : (
-          <div className="student-invite-result wizard-done"><h3>{name}</h3><div className="generated-code"><code>{code}</code><button onClick={() => navigator.clipboard?.writeText(code).then(() => onFeedback("Código copiado."))}>Copiar</button></div><section className="activation-destination"><strong>Login configurado</strong><p>{role === "student" ? loginMethod === "username" ? `Usuário: ${normalizeUsername(studentUsername)}. O aluno cria uma senha na ativação.` : loginMethod === "google" ? `Conta Google: ${email.trim()}. O aluno deve tocar em “Continuar com Google” com esta conta.` : `E-mail: ${email.trim()}. O aluno cria uma senha para o app.` : email.trim() ? `E-mail: ${email.trim()}` : "O aluno cria um usuário e uma senha na ativação."}</p><p>Na primeira vez, toque em “Ativar minha conta” e informe o código. Depois, o código não será mais necessário.</p><small>Senha não é armazenada no cadastro. Para usuário sem e-mail, a gestão pode redefini-la com senha temporária pelo perfil do aluno.</small></section>{inviteWhatsappHref ? <a className="whatsapp-invite-action" href={inviteWhatsappHref} target="_blank" rel="noreferrer"><MessageCircle size={17} /> {role === "student" && sendWelcome ? "Enviar instruções pelo WhatsApp" : "Enviar código pelo WhatsApp"}</a> : <p>Sem WhatsApp informado: copie o código e entregue à pessoa.</p>}<button className="student-modal-close" onClick={onClose}>Concluir</button></div>
+          <div className="student-invite-result wizard-done"><h3>{name}</h3><div className="generated-code"><code>{code}</code><button onClick={() => navigator.clipboard?.writeText(code).then(() => onFeedback("Código copiado."))}>Copiar</button></div><section className="activation-destination"><strong>Login configurado</strong><p>{role === "student" ? loginMethod === "username" ? `Usuário: ${normalizeUsername(studentUsername)}. O aluno cria uma senha na primeira entrada.` : loginMethod === "google" ? `Conta Google: ${email.trim()}. O aluno deve tocar em “Continuar com Google” com esta conta.` : `E-mail: ${email.trim()}. O aluno cria uma senha do aplicativo na primeira entrada.` : email.trim() ? `E-mail: ${email.trim()}` : "O aluno cria um usuário e uma senha na primeira entrada."}</p><p>Na primeira vez, toque em “Começar primeira entrada”, informe seu login, crie a senha do aplicativo e depois confirme o código. A senha não é visível para a academia; a gestão pode redefinir o acesso se necessário.</p></section>{phone ? <div className="whatsapp-invite-actions"><a className="whatsapp-invite-action" href={inviteWhatsappHref} target="_blank" rel="noreferrer"><MessageCircle size={17} /> Enviar acesso pelo WhatsApp</a><small>Uma única mensagem reúne o link, o login e o código. A senha nunca é enviada.</small></div> : <p>Sem WhatsApp informado: copie o código e entregue à pessoa.</p>}<button className="student-modal-close" onClick={onClose}>Concluir</button></div>
         )}
       </section>
     </div>
