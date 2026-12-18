@@ -323,7 +323,19 @@ export const claimInvitation = onCall({ region }, async (request) => {
     }
 
     const invitedEmail = commandText(invitation.invitedEmail).toLowerCase();
-    if (invitedEmail && invitedEmail !== authEmail) {
+    const invitedUsername = commandText(invitation.invitedUsername).toLowerCase();
+    const loginMethod = commandText(invitation.loginMethod);
+    const provider = typeof authContext.token.firebase === "object" && authContext.token.firebase !== null
+      ? commandText((authContext.token.firebase as Record<string, unknown>).sign_in_provider)
+      : "";
+    const identityMatches = loginMethod === "username"
+      ? Boolean(invitedUsername) && authEmail === `${invitedUsername}@accounts.orquestra-fit.local` && provider === "password"
+      : loginMethod === "google"
+        ? Boolean(invitedEmail) && invitedEmail === authEmail && provider === "google.com"
+        : loginMethod === "email_password"
+          ? Boolean(invitedEmail) && invitedEmail === authEmail && provider === "password"
+          : !invitedEmail || invitedEmail === authEmail;
+    if (!identityMatches) {
       throw new HttpsError("permission-denied", "Entre com o mesmo e-mail informado pela academia.");
     }
 
