@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { CollectionReference, FieldValue, getFirestore, type Transaction } from "firebase-admin/firestore";
+import { CollectionReference, FieldValue, Timestamp, getFirestore, type Transaction } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { defineSecret } from "firebase-functions/params";
@@ -50,6 +50,15 @@ type ControlIdPairingPayload = { academyId?: unknown; expiresInMinutes?: unknown
 type ControlIdStudentSyncPayload = { academyId?: unknown; studentId?: unknown };
 type ControlIdStudentLinkPayload = { academyId?: unknown; studentId?: unknown; controlIdUserId?: unknown };
 type PendingStudentInvitesPayload = { academyId?: unknown };
+type AcademyBackupRecord = { path: string; data: Record<string, unknown>; subcollections?: AcademyBackupRecord[] };
+type AcademyBackupPayload = {
+  format?: unknown;
+  version?: unknown;
+  academyId?: unknown;
+  exportedAt?: unknown;
+  academyName?: unknown;
+  records?: unknown;
+};
 
 type PortalSyncResponse = {
   ok: boolean;
@@ -2108,6 +2117,145 @@ async function exportBackupCollection(collectionRef: CollectionReference, output
     output.push(node);
   }
 }
+
+const ACADEMY_BACKUP_FORMAT = "orquestra-fit-academy-backup";
+const ACADEMY_BACKUP_VERSION = 1;
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function safeBackupReference(path: string, academyId: string) {
+  return path === `academies/${academyId}` || path.startsWith(`academies/${academyId}/`) ||
+    /^accessCodes\/[^/]+$/.test(path) || /^auditLogs\/[^/]+$/.test(path) || /^users\/[^/]+$/.test(path);
+}
+
+function restoreBackupValue(value: unknown, academyId: string): unknown {
+  if (Array.isArray(value)) return value.map((item) => restoreBackupValue(item, academyId));
+  if (!isObjectRecord(value)) return value;
+  const marker = value.__type;
+  if (marker === "timestamp") {
+    const date = new Date(String(value.value ?? ""));
+    if (Number.isNaN(date.getTime())) throw new HttpsError("invalid-argument", "O backup contém uma data inválida.");
+    return Timestamp.fromDate(date);
+  }
+  if (marker === "reference") {
+    const path = String(value.path ?? "");
+    if (!safeBackupReference(path, academyId) || path.split("/").length % 2 !== 0) {
+      throw new HttpsError("invalid-argument", "O backup contém uma referência inválida.");
+    }
+    return firestore.doc(path);
+  }
+  if (marker === "bytes") {
+    const encoded = String(value.value ?? "");
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) throw new HttpsError("invalid-argument", "O backup contém um arquivo inválido.");
+    return Buffer.from(encoded, "base64");
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, restoreBackupValue(item, academyId)]));
+}
+
+function flattenAcademyBackupRecords(value: unknown, output: AcademyBackupRecord[] = []) {
+  if (!Array.isArray(value)) throw new HttpsError("invalid-argument", "O backup não contém registros válidos.");
+  for (const item of value) {
+    if (!isObjectRecord(item) || typeof item.path !== "string" || !isObjectRecord(item.data)) {
+      throw new HttpsError("invalid-argument", "O backup contém um registro inválido.");
+    }
+    const record: AcademyBackupRecord = { path: item.path, data: item.data };
+    output.push(record);
+    if (item.subcollections !== undefined) flattenAcademyBackupRecords(item.subcollections, output);
+    if (output.length > 25_000) throw new HttpsError("resource-exhausted", "O backup excede o limite de registros para importação.");
+  }
+  return output;
+}
+
+function validateAcademyBackup(payload: AcademyBackupPayload, academyId: string) {
+  if (payload.format !== ACADEMY_BACKUP_FORMAT || payload.version !== ACADEMY_BACKUP_VERSION) {
+    throw new HttpsError("invalid-argument", "Formato de backup não reconhecido ou desatualizado.");
+  }
+  if (payload.academyId !== academyId) {
+    throw new HttpsError("failed-precondition", "Este backup pertence a outra academia.");
+  }
+  const records = flattenAcademyBackupRecords(payload.records);
+  const seen = new Set<string>();
+  for (const record of records) {
+    if (seen.has(record.path)) throw new HttpsError("invalid-argument", "O backup contém registros duplicados.");
+    seen.add(record.path);
+    const academyPath = `academies/${academyId}`;
+    const isAcademyRecord = record.path === academyPath || record.path.startsWith(`${academyPath}/`);
+    const isRootScopedRecord = /^accessCodes\/[^/]+$/.test(record.path) || /^auditLogs\/[^/]+$/.test(record.path);
+    if (!isAcademyRecord && !isRootScopedRecord) throw new HttpsError("invalid-argument", "O backup contém dados fora da academia selecionada.");
+    if (record.path.startsWith("accessCodes/") && record.data.academyId !== academyId) throw new HttpsError("invalid-argument", "O convite do backup não pertence a esta academia.");
+    if (record.path.startsWith("auditLogs/") && record.data.academyId !== academyId) throw new HttpsError("invalid-argument", "O histórico do backup não pertence a esta academia.");
+  }
+  return records;
+}
+
+async function buildAcademyBackup(academyId: string) {
+  const academyRef = firestore.doc(`academies/${academyId}`);
+  const academySnapshot = await academyRef.get();
+  if (!academySnapshot.exists) throw new HttpsError("not-found", "Academia não encontrada.");
+  const records: AcademyBackupRecord[] = [{ path: academyRef.path, data: backupValue(academySnapshot.data() ?? {}) as Record<string, unknown> }];
+  for (const collectionRef of await academyRef.listCollections()) await exportBackupCollection(collectionRef, records);
+  const [accessCodes, auditLogs] = await Promise.all([
+    firestore.collection("accessCodes").where("academyId", "==", academyId).get(),
+    firestore.collection("auditLogs").where("academyId", "==", academyId).get(),
+  ]);
+  for (const item of accessCodes.docs) records.push({ path: item.ref.path, data: backupValue(item.data()) as Record<string, unknown> });
+  for (const item of auditLogs.docs) records.push({ path: item.ref.path, data: backupValue(item.data()) as Record<string, unknown> });
+  const payload = {
+    format: ACADEMY_BACKUP_FORMAT,
+    version: ACADEMY_BACKUP_VERSION,
+    project: "orquestra-fit",
+    academyId,
+    academyName: String(academySnapshot.data()?.name ?? "Academia"),
+    exportedAt: new Date().toISOString(),
+    passwordsExcluded: true,
+    records,
+  };
+  const bytes = Buffer.byteLength(JSON.stringify(payload), "utf8");
+  if (bytes > 8_000_000) throw new HttpsError("resource-exhausted", "O backup ficou maior que o limite de download. Solicite um backup técnico pelo suporte.");
+  return payload;
+}
+
+export const exportAcademyBackup = onCall({ region, timeoutSeconds: 120, memory: "512MiB" }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para exportar o backup.");
+  const payload = (request.data ?? {}) as AcademyBackupPayload;
+  const academyId = readString(payload.academyId, "a academia");
+  await requireAdmin(academyId, request.auth.uid, "Somente a gestão pode exportar o backup da academia.");
+  const backup = await buildAcademyBackup(academyId);
+  await audit(academyId, request.auth.uid, "backup_exported", request.auth.uid);
+  return { ok: true, backup, recordCount: backup.records.length };
+});
+
+export const importAcademyBackup = onCall({ region, timeoutSeconds: 120, memory: "512MiB" }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para importar o backup.");
+  const data = (request.data ?? {}) as { academyId?: unknown; backup?: unknown; dryRun?: unknown };
+  const academyId = readString(data.academyId, "a academia");
+  await requireAdmin(academyId, request.auth.uid, "Somente a gestão pode importar um backup.");
+  if (!isObjectRecord(data.backup)) throw new HttpsError("invalid-argument", "Selecione um arquivo de backup válido.");
+  const payload = data.backup as AcademyBackupPayload;
+  const records = validateAcademyBackup(payload, academyId);
+  if (data.dryRun === true) return { ok: true, dryRun: true, recordCount: records.length, exportedAt: payload.exportedAt ?? null };
+  let batch = firestore.batch();
+  let writes = 0;
+  let written = 0;
+  const flush = async () => {
+    if (!writes) return;
+    await batch.commit();
+    batch = firestore.batch();
+    writes = 0;
+  };
+  for (const record of records) {
+    const restored = restoreBackupValue(record.data, academyId);
+    batch.set(firestore.doc(record.path), restored as Record<string, unknown>, { merge: true });
+    writes += 1;
+    written += 1;
+    if (writes >= 400) await flush();
+  }
+  await flush();
+  await audit(academyId, request.auth.uid, "backup_imported", request.auth.uid);
+  return { ok: true, dryRun: false, written, exportedAt: payload.exportedAt ?? null };
+});
 
 /** Backup JSON privado diário no Storage do projeto. Mantém uma cópia recuperável sem expor dados no frontend. */
 export const backupFirestoreProduction = onSchedule({ schedule: "45 3 * * *", timeZone: "America/Sao_Paulo", region }, async () => {

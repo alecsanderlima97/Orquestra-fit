@@ -48,6 +48,22 @@ body { margin: 0; background: #050606; color: var(--paper); font-family: var(--f
 .pwa-install-card-hint { display: inline-flex; align-items: center; gap: 5px; color: var(--bronze-300); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .manager-profile-panel .pwa-install-card { margin: 22px 0 0; }
 @media (max-width: 640px) { .pwa-install-card { grid-template-columns: auto minmax(0, 1fr); } .pwa-install-card-action, .pwa-install-card-hint { grid-column: 1 / -1; width: 100%; } }
+.backup-settings-description { margin: 0 0 14px; color: var(--steel-500); font-size: 12px; line-height: 1.55; }
+.backup-settings-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.backup-settings-actions button, .backup-selected-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.backup-selected-file { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; margin-top: 14px; border: 1px solid #4f432f; background: #16130f; padding: 13px; color: var(--bronze-300); }
+.backup-selected-file > div { display: grid; gap: 4px; min-width: 0; }
+.backup-selected-file strong { color: var(--paper); font-size: 13px; }
+.backup-selected-file span, .backup-selected-file small { color: var(--steel-500); font-size: 11px; line-height: 1.4; }
+.backup-selected-file small { display: inline-flex; align-items: center; gap: 5px; color: #b9edcf; }
+.backup-selected-actions { grid-column: 1 / -1; display: flex !important; flex-wrap: wrap; align-items: center; gap: 9px; }
+.backup-selected-actions .text-button, .close-system-card .text-button { border: 0; background: transparent; color: var(--steel-300); padding: 9px 10px; font-size: 12px; font-weight: 700; text-decoration: underline; }
+.backup-settings-status { margin: 12px 0 0; border: 1px solid #9a4e55; background: #351b20; color: #ffccd0; padding: 10px 12px; font-size: 12px; line-height: 1.45; }
+.backup-settings-note { display: block; margin-top: 13px; color: var(--steel-500); font-size: 11px; line-height: 1.45; }
+.close-system-card { margin-top: 18px; border: 1px solid #6d5232; background: #1a1510; padding: 16px; }
+.close-system-card strong { display: block; color: var(--paper); font-size: 14px; }
+.close-system-card p { margin: 5px 0 13px; color: var(--steel-500); font-size: 12px; line-height: 1.45; }
+.close-system-card > div { display: flex; flex-wrap: wrap; gap: 9px; }
 @media (max-width: 640px) { .pwa-install-prompt { right: 12px; bottom: calc(82px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); } }
 .student-scroll { scrollbar-width: none; }
 button, input { font: inherit; }

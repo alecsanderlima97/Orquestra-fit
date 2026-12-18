@@ -27,6 +27,7 @@ import { verifiedFemaleGifUrls } from "@/lib/workouts/verified-female-gifs";
 import { assistantFocuses, assistantGoals, assistantSizes, buildWorkoutPlan, describeCatalogGif, type AssistantFocus, type AssistantGoal, type AssistantSize } from "@/lib/workouts/assistant";
 import { AssessmentPhotoComparison, AssessmentPhotoInputs, deleteAssessmentPhotoFiles, uploadAssessmentPhotoFiles, type AssessmentPhotoFiles, type AssessmentPhotoPaths } from "@/components/assessments/assessment-photos";
 import { ControlIdConnectionSettings } from "@/components/settings/controlid-connection-settings";
+import { BackupRestoreSettings, downloadAcademyBackup } from "@/components/settings/backup-restore-settings";
 import { InstallAppCard } from "@/components/pwa/install-app-card";
 
 import type { BodyMeasurements } from "@/lib/anatomy-3d/proportions";
@@ -2649,7 +2650,7 @@ function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent 
         <AcademyFooter />
       </div>
       <WorkspaceMobileNav profile={profile} activeModule={activeModule} onNavigate={navigateToModule} onMore={() => setMobileMenuOpen(true)} />
-      {mobileMenuOpen && <WorkspaceMobileDrawer profile={profile} visibleNav={visibleNav} activeModule={activeModule} onNavigate={navigateToModule} onClose={() => setMobileMenuOpen(false)} operatorName={operatorName} operatorInitials={operatorInitials} onSettings={() => { setMobileMenuOpen(false); if (profile === "Gestão") setPermissionsOpen(true); else setAppearanceOpen(true); }} />}
+      {mobileMenuOpen && <WorkspaceMobileDrawer profile={profile} visibleNav={visibleNav} activeModule={activeModule} onNavigate={navigateToModule} onClose={() => setMobileMenuOpen(false)} operatorName={operatorName} operatorInitials={operatorInitials} onSettings={() => { setMobileMenuOpen(false); if (profile === "Gestão") setPermissionsOpen(true); else setAppearanceOpen(true); }} onCloseSystem={() => { setMobileMenuOpen(false); setProfileOpen(true); }} />}
       {appearanceOpen && theme && onThemeChange && <AppearancePanel theme={theme} onThemeChange={onThemeChange} onClose={() => setAppearanceOpen(false)} />}
       {permissionsOpen && theme && onThemeChange && <PermissionsPanel theme={theme} onThemeChange={onThemeChange} onClose={() => setPermissionsOpen(false)} onFeedback={feedback} />}
       {profileOpen && <ManagerProfilePanel profile={registeredProfile} workspaceProfile={profile} onClose={() => setProfileOpen(false)} onFeedback={feedback} />}
@@ -2723,7 +2724,7 @@ function WorkspaceMobileNav({ profile, activeModule, onNavigate, onMore }: { pro
   return <nav className="workspace-mobile-nav" aria-label="Acessos rápidos">{items.map(([label, Icon]) => <button key={label} className={activeModule === label ? "active" : ""} onClick={() => onNavigate(label)}><Icon /><span>{label === "Visão geral" ? "Início" : label}</span></button>)}<button onClick={onMore}><MoreHorizontal /><span>Mais</span></button></nav>;
 }
 
-function WorkspaceMobileDrawer({ profile, visibleNav, activeModule, onNavigate, onClose, operatorName, operatorInitials, onSettings }: { profile: "Gestão" | "Professor"; visibleNav: ReadonlyArray<readonly [string, React.ElementType]>; activeModule: string; onNavigate: (module: string) => void; onClose: () => void; operatorName: string; operatorInitials: string; onSettings: () => void }) {
+function WorkspaceMobileDrawer({ profile, visibleNav, activeModule, onNavigate, onClose, operatorName, operatorInitials, onSettings, onCloseSystem }: { profile: "Gestão" | "Professor"; visibleNav: ReadonlyArray<readonly [string, React.ElementType]>; activeModule: string; onNavigate: (module: string) => void; onClose: () => void; operatorName: string; operatorInitials: string; onSettings: () => void; onCloseSystem: () => void }) {
   return (
     <div className="workspace-drawer-backdrop" role="presentation" onClick={onClose}>
       <aside className="workspace-mobile-drawer" role="dialog" aria-modal="true" aria-label="Menu principal" onClick={(event) => event.stopPropagation()}>
@@ -2731,7 +2732,7 @@ function WorkspaceMobileDrawer({ profile, visibleNav, activeModule, onNavigate, 
         <div className="workspace-drawer-profile"><span>{operatorInitials}</span><div><strong>{operatorName}</strong><small>{profile}</small></div></div>
         <nav>{visibleNav.map(([label, Icon]) => <button key={label} className={activeModule === label ? "active" : ""} onClick={() => { onNavigate(label); onClose(); }}><Icon /><span>{label}</span><ChevronRight /></button>)}</nav>
         <button className="workspace-drawer-settings" onClick={onSettings}><Settings /><span>Configurações</span><ChevronRight /></button>
-        <button className="workspace-drawer-logout" onClick={() => void logout()}><User /><span>Sair da conta</span></button>
+        <button className="workspace-drawer-logout" onClick={onCloseSystem}><User /><span>Fechar sistema</span></button>
         <div className="drawer-footer"><small>PLATAFORMA</small><strong>Orquestra Fit</strong></div>
       </aside>
     </div>
@@ -6671,6 +6672,8 @@ function ManagerProfilePanel({ profile, workspaceProfile, onClose, onFeedback }:
   const [form, setForm] = useState<AccountProfile>(profile ?? {});
   const [saving, setSaving] = useState(false);
   const [photoSaving, setPhotoSaving] = useState(false);
+  const [closePromptOpen, setClosePromptOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
   useEffect(() => setForm(profile ?? {}), [profile]);
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -6727,6 +6730,22 @@ function ManagerProfilePanel({ profile, workspaceProfile, onClose, onFeedback }:
     catch { onFeedback("Não foi possível importar essa foto. Use JPG, PNG ou WebP de até 6 MB."); }
     finally { setPhotoSaving(false); }
   }
+  async function closeSystem(withBackup: boolean) {
+    setClosing(true);
+    try {
+      if (withBackup) {
+        await downloadAcademyBackup(access.academyId);
+        onFeedback("Backup baixado. Encerrando o sistema com segurança.");
+      }
+      await logout();
+    } catch (error) {
+      const message = withErrorReference("Não foi possível baixar o backup. O sistema não foi encerrado.", error);
+      onFeedback(message);
+    } finally {
+      setClosing(false);
+      setClosePromptOpen(false);
+    }
+  }
   return <div className="permissions-backdrop" role="dialog" aria-modal="true" aria-labelledby="profile-title">
     <section className="permissions-panel manager-profile-panel">
       <header><div><span>{isManager ? "PERFIL E DADOS DA ACADEMIA" : "PERFIL PROFISSIONAL"}</span><h2 id="profile-title">{isManager ? "Perfil do gestor" : "Perfil do professor"}</h2><p>{isManager ? "Atualize seus dados, os contatos e o funcionamento da academia." : "Atualize seus dados profissionais e a forma como a equipe identifica você."}</p></div><button aria-label="Fechar perfil" onClick={onClose}><X /></button></header>
@@ -6735,9 +6754,10 @@ function ManagerProfilePanel({ profile, workspaceProfile, onClose, onFeedback }:
         <label>Foto do perfil<input type="file" accept="image/jpeg,image/png,image/webp" onChange={importPhoto} disabled={photoSaving} /><small>{photoSaving ? "Importando..." : "Importe uma imagem do dispositivo."}</small></label>
         {(["name", "phone", ...(!isManager ? ["cnpj" as const] : []), "cpf", "instagramUrl", "siteUrl", ...(isManager ? ["whatsappUrl" as const, "whatsappGroupUrl" as const] : [])] as const).map((key) => <label key={key}>{({ name: "Nome completo", phone: "Telefone", cnpj: "CNPJ", cpf: "CPF", instagramUrl: "Link do Instagram", siteUrl: "Link do site", whatsappUrl: "WhatsApp da academia", whatsappGroupUrl: "Grupo da academia" } as Record<string, string>)[key]}<input type={key === "whatsappUrl" || key === "whatsappGroupUrl" ? "url" : undefined} value={form[key] ?? ""} onChange={(event) => update(key, event.target.value)} placeholder={key === "whatsappGroupUrl" ? "https://chat.whatsapp.com/..." : key === "whatsappUrl" ? "https://wa.me/5511999999999" : undefined} inputMode={key === "phone" || key === "cpf" || key === "cnpj" ? "numeric" : undefined} /></label>)}
         {isManager && <CompanyFields value={form} onChange={update} onFill={(patch, key, expected) => setForm((current) => { if ((current[key] ?? "") !== expected) return current; const next = { ...current }; for (const [field, value] of Object.entries(patch)) { const name = field as keyof CompanyFieldsValue; if (!next[name]?.trim() && value) next[name] = value; } return next; })} />}
-        <div className="form-actions"><button className="detail-save" type="submit" disabled={saving || photoSaving}>{saving ? "Salvando..." : "Salvar perfil"}</button><button className="secondary-action" type="button" onClick={() => void logout()}>Sair da conta</button></div>
+        <div className="form-actions"><button className="detail-save" type="submit" disabled={saving || photoSaving}>{saving ? "Salvando..." : "Salvar perfil"}</button><button className="secondary-action" type="button" onClick={() => setClosePromptOpen(true)}>Fechar sistema</button></div>
       </form>
       <InstallAppCard />
+      {closePromptOpen && <section className="close-system-card" aria-live="polite"><strong>Deseja fazer um backup antes de fechar?</strong><p>O arquivo preserva os registros desta academia e pode ser importado depois.</p><div><button className="detail-save" type="button" onClick={() => void closeSystem(true)} disabled={closing}>{closing ? "Baixando..." : "Baixar backup e fechar"}</button><button className="secondary-action" type="button" onClick={() => void closeSystem(false)} disabled={closing}>Fechar sem backup</button><button className="text-button" type="button" onClick={() => setClosePromptOpen(false)} disabled={closing}>Cancelar</button></div></section>}
       {isManager && <div className="manager-profile-hours"><AcademyHoursSettings onFeedback={onFeedback} /></div>}
     </section>
   </div>;
@@ -6954,6 +6974,7 @@ function PermissionsPanel({ theme, onThemeChange, onClose, onFeedback }: { theme
         {access.accountType !== "developer" && <AcademyHoursSettings onFeedback={onFeedback} />}
         {access.accountType !== "developer" && access.role === "admin" && <AcademySubscriptionSettings onFeedback={onFeedback} />}
         {access.role === "admin" && <ControlIdConnectionSettings onFeedback={onFeedback} />}
+        {access.role === "admin" && <BackupRestoreSettings onFeedback={onFeedback} />}
          <section className="settings-section settings-card appearance-section">
           <div className="settings-section-heading"><div><span>IDENTIDADE VISUAL</span><h3>Aparência</h3></div><small>Preferência deste ambiente</small></div>
           <ThemeSwitcher theme={theme} onChange={onThemeChange} />
