@@ -3,10 +3,9 @@
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { signOut, type User } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
-import { collection, doc, getDoc, getDocFromServer, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
+import { collection, doc, getDocFromServer, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import { Building2, CheckCircle2, ShieldCheck } from "lucide-react";
 import { auth, db, functions } from "@/lib/firebase/client";
-import { invitationIdentityMatches, type InvitationLoginMethod } from "@/lib/auth/invitation-identity";
 import { errorReference, withErrorReference } from "@/lib/errors/presentation";
 import { AccessProvider, AccessRole } from "./access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
@@ -102,7 +101,7 @@ export function AcademyGate({ user, children }: AcademyGateProps) {
   if (!profile?.activeAcademyId) {
     return profile?.accountType === "developer"
       ? <CreateAcademy user={user} onCreated={(nextProfile) => { setProfile(nextProfile); setMember({ role: "admin", active: true }); }} />
-      : <ActivateAccess user={user} onActivated={(nextProfile, nextMember) => { setProfile(nextProfile); setMember(nextMember); }} />;
+      : <ActivateAccess onActivated={(nextProfile, nextMember) => { setProfile(nextProfile); setMember(nextMember); }} />;
   }
   if (!member?.active || !member.role) return <main className="auth-loading">Seu acesso ainda não foi liberado pela academia.</main>;
   if (passwordChangeRequired) return <RequiredPasswordChange user={user} academyId={profile.activeAcademyId} />;
@@ -215,30 +214,15 @@ function RequiredPasswordChange({ user, academyId }: { user: User; academyId: st
   );
 }
 
-function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profile: UserProfile, member: MemberProfile) => void }) {
+function ActivateAccess({ onActivated }: { onActivated: (profile: UserProfile, member: MemberProfile) => void }) {
   const [code, setCode] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  async function readActivationCode(codeRef: ReturnType<typeof doc>) {
-    let lastError: unknown = null;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        return await getDoc(codeRef);
-      } catch (error) {
-        lastError = error;
-        const code = String((error as { code?: unknown })?.code ?? "");
-        if (!code.includes("unavailable") && !code.includes("deadline-exceeded")) throw error;
-        if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 500 * (attempt + 1)));
-      }
-    }
-    throw lastError;
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!db || !code.trim()) return;
+    if (!code.trim()) return;
     if (!functions) {
       setStatus("O serviço seguro de ativação ainda não está disponível. Atualize a página e tente novamente.");
       return;
@@ -247,80 +231,10 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
     setSubmitting(true);
     setStatus(null);
     setErrorCode(null);
-    const firestore = db;
     const normalizedCode = code.trim().toUpperCase();
-    let failureStage = "consultar o código";
+    const failureStage = "salvar a ativação";
 
     try {
-      const codeRef = doc(firestore, "accessCodes", normalizedCode);
-      const codeSnapshot = await readActivationCode(codeRef);
-      if (!codeSnapshot.exists() || codeSnapshot.data().active !== true) {
-        setStatus("Esse código é inválido, expirou ou já foi utilizado.");
-        setErrorCode("INVITATION_INVALID_OR_USED");
-        return;
-      }
-
-      const invitation = codeSnapshot.data() as {
-        academyId: string;
-        role: "admin" | "teacher" | "student";
-        invitedName?: string;
-        invitedEmail?: string;
-        invitedUsername?: string | null;
-        contactEmail?: string | null;
-        loginMethod?: InvitationLoginMethod | null;
-        plan?: string;
-        planId?: string | null;
-        planInterval?: string | null;
-        planPrice?: number | null;
-        weeklyVisitLimit?: number | null;
-        dailyEntryLimit?: number | null;
-        allowedWeekdays?: number[] | null;
-        registrationFee?: number | null;
-        discountType?: string | null;
-        discountValue?: number | null;
-        initialDueDate?: string | null;
-        planStartedAt?: string | null;
-        planEndsAt?: string | null;
-        anatomyProfile?: "masculino" | "feminino";
-        birthDate?: string | null;
-        phone?: string | null;
-          cpf?: string | null;
-          address?: string | null;
-        cref?: string | null;
-        specialty?: string | null;
-      };
-      const invitedEmail = invitation.invitedEmail?.trim().toLowerCase();
-      const signedInEmail = user.email?.trim().toLowerCase();
-      if (invitedEmail && !signedInEmail && user.providerData.some((provider) => provider.providerId === "facebook.com")) {
-        setStatus("O Facebook não compartilhou um e-mail para confirmar este convite. Autorize o compartilhamento de e-mail ou entre por outra conta com o mesmo endereço autorizado.");
-        setErrorCode("INVITED_EMAIL_MISSING");
-        return;
-      }
-      const tokenResult = await user.getIdTokenResult();
-      const signInProvider = typeof tokenResult.claims.firebase === "object" && tokenResult.claims.firebase !== null && "sign_in_provider" in tokenResult.claims.firebase
-        ? String(tokenResult.claims.firebase.sign_in_provider)
-        : null;
-      if (!invitationIdentityMatches(invitation, { email: user.email, displayName: user.displayName, providers: user.providerData.map((provider) => provider.providerId), signInProvider })) {
-        const usernameInvite = invitation.loginMethod === "username";
-        setStatus(usernameInvite
-          ? `Este convite exige o usuário ${invitation.invitedUsername}. Entre com esse usuário antes de informar o código.`
-          : invitation.loginMethod === "google"
-            ? `Entre com a conta Google ${invitation.invitedEmail} antes de informar o código.`
-            : `Este convite foi reservado para ${invitation.invitedEmail}. Entre com esse mesmo e-mail.`);
-        setErrorCode(usernameInvite ? "INVITED_USERNAME_MISMATCH" : invitation.loginMethod === "google" ? "GOOGLE_ACCOUNT_REQUIRED" : "INVITED_EMAIL_MISMATCH");
-        return;
-      }
-      if (invitedEmail && invitedEmail !== signedInEmail) {
-        setStatus(`Este convite foi reservado para ${invitation.invitedEmail}. Entre com esse mesmo e-mail pelo Google ou pelo login e senha cadastrados.`);
-        setErrorCode("INVITED_EMAIL_MISMATCH");
-        return;
-      }
-      if (invitation.role === "student" && invitation.cpf) {
-        failureStage = "validar o CPF do aluno";
-        if (!functions) throw new Error("Serviço de validação do CPF indisponível.");
-        await httpsCallable<{ codeId: string }, { ok: boolean }>(callableFunctions, "reserveActivationCpf")({ codeId: normalizedCode });
-      }
-      failureStage = "salvar a ativação";
       const claim = httpsCallable<{ code: string }, { ok: boolean; academyId: string; role: AccessRole }>(callableFunctions, "claimInvitation");
       const response = await claim({ code: normalizedCode });
       if (!response.data.ok || !response.data.academyId) throw new Error("activation_failed");
@@ -332,21 +246,16 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       const firebaseCode = (error as { code?: unknown })?.code;
       const readableCode = typeof firebaseCode === "string" && firebaseCode.trim() ? firebaseCode : errorReference(error);
       console.error("[ativação] Falha no fluxo", { stage: failureStage, code: readableCode });
-      const identityFailure = readableCode.includes("permission-denied") && failureStage === "consultar o código";
-      const connectionFailure = (readableCode.includes("unavailable") || readableCode.includes("deadline-exceeded")) && failureStage === "consultar o código";
       const serverMessage = error instanceof Error ? error.message.trim() : "";
-      const cpfFailure = failureStage === "validar o CPF do aluno";
-      setStatus(identityFailure
+      setStatus(readableCode.includes("permission-denied")
         ? "O login não corresponde ao convite. Confira o e-mail, a conta Google ou o usuário informado pela academia e tente novamente."
-        : connectionFailure
-          ? "Não foi possível conectar ao servidor para consultar o código. Confira a internet, aguarde alguns segundos e tente novamente."
-        : cpfFailure && readableCode.includes("already-exists")
+        : readableCode.includes("already-exists")
           ? "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro."
-        : cpfFailure && readableCode.includes("permission-denied")
-          ? "O login usado não corresponde ao cadastro deste convite. Entre com o usuário, e-mail ou Google definido pela academia."
-        : cpfFailure && serverMessage && !/internal/i.test(serverMessage)
-          ? serverMessage
-        : `Não foi possível concluir a ativação ao ${failureStage}.`);
+          : readableCode.includes("unavailable") || readableCode.includes("deadline-exceeded")
+            ? "O servidor está temporariamente indisponível. Aguarde alguns segundos e tente novamente."
+            : readableCode.includes("failed-precondition") || readableCode.includes("invalid-argument")
+              ? serverMessage || "O código é inválido, expirou ou precisa ser corrigido pela academia."
+              : "Não foi possível concluir a ativação agora. Tente novamente em alguns segundos.");
       setErrorCode(readableCode);
     } finally {
       setSubmitting(false);

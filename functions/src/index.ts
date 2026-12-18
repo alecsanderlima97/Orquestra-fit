@@ -339,6 +339,32 @@ export const claimInvitation = onCall({ region }, async (request) => {
       throw new HttpsError("permission-denied", "Entre com o mesmo e-mail informado pela academia.");
     }
 
+    let invitationCpf: string | null = null;
+    if (role === "student" && typeof invitation.cpf === "string" && invitation.cpf.trim()) {
+      try {
+        invitationCpf = normalizeStudentCpf(invitation.cpf);
+      } catch (error) {
+        throw new HttpsError("invalid-argument", (error as Error).message);
+      }
+    }
+    const cpfClaim = invitationCpf ? cpfClaimRef(academyId, invitationCpf) : null;
+    const cpfClaimSnapshot = cpfClaim ? await transaction.get(cpfClaim) : null;
+    let previousCpfCodeSnapshot: { exists: boolean; data: () => Record<string, unknown> | undefined } | null = null;
+    let previousCpfPendingSnapshot: { exists: boolean; data: () => Record<string, unknown> | undefined } | null = null;
+    if (cpfClaimSnapshot?.exists && cpfClaimSnapshot.data()?.codeId !== codeId) {
+      const previousCodeId = cpfClaimSnapshot.data()?.codeId;
+      if (typeof previousCodeId !== "string" || previousCodeId.includes("/")) {
+        throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro.");
+      }
+      [previousCpfCodeSnapshot, previousCpfPendingSnapshot] = await Promise.all([
+        transaction.get(firestore.doc(`accessCodes/${previousCodeId}`)),
+        transaction.get(firestore.doc(`academies/${academyId}/pendingStudents/${previousCodeId}`)),
+      ]);
+      if ((previousCpfCodeSnapshot.exists && previousCpfCodeSnapshot.data()?.active === true) || previousCpfPendingSnapshot.exists) {
+        throw new HttpsError("already-exists", "Este CPF já pertence a outro aluno cadastrado ou aguardando acesso.");
+      }
+    }
+
     const memberRef = firestore.doc(`academies/${academyId}/members/${userId}`);
     const studentRef = firestore.doc(`academies/${academyId}/students/${userId}`);
     const teacherRef = firestore.doc(`academies/${academyId}/teachers/${userId}`);
@@ -375,15 +401,31 @@ export const claimInvitation = onCall({ region }, async (request) => {
       ...(memberSnapshot.exists && existingMember.createdAt ? { createdAt: existingMember.createdAt } : { createdAt: timestamp }),
     };
 
-    transaction.update(codeRef, { active: false, claimedBy: userId, claimedAt: timestamp });
+    if (cpfClaim && invitationCpf) {
+      if (cpfClaimSnapshot?.exists) {
+        if (cpfClaimSnapshot.data()?.codeId !== codeId) {
+          transaction.update(cpfClaim, { codeId, cpf: invitationCpf, reclaimedAt: timestamp });
+        }
+      } else {
+        transaction.create(cpfClaim, { codeId, cpf: invitationCpf, createdAt: timestamp });
+      }
+    }
+    transaction.update(codeRef, {
+      active: false,
+      claimedBy: userId,
+      claimedAt: timestamp,
+      ...(cpfClaim ? { cpfClaimId: cpfClaim.id } : {}),
+    });
     transaction.set(memberRef, baseMember, { merge: true });
 
     if (role === "student") {
       const studentData = {
         userId,
         name: displayName,
-        email: invitedEmail || accountEmail,
+        email: invitation.contactEmail ? commandText(invitation.contactEmail).toLowerCase() : invitedEmail || accountEmail,
         ...(syntheticEmail ? { username: tokenName || null } : {}),
+        ...(loginMethod ? { loginMethod } : {}),
+        loginIdentifier: loginMethod === "username" ? invitedUsername || null : invitedEmail || accountEmail,
         plan: invitation.plan ?? null,
         planId: invitation.planId ?? null,
         planInterval: invitation.planInterval ?? null,
@@ -394,12 +436,15 @@ export const claimInvitation = onCall({ region }, async (request) => {
         registrationFee: typeof invitation.registrationFee === "number" ? invitation.registrationFee : 0,
         initialDueDate: invitation.initialDueDate ?? null,
         nextBillingDate: invitation.initialDueDate ?? null,
-        planStartedAt: new Date().toISOString(),
+        discountType: invitation.discountType === "amount" || invitation.discountType === "percent" ? invitation.discountType : null,
+        discountValue: typeof invitation.discountValue === "number" ? invitation.discountValue : 0,
+        planStartedAt: typeof invitation.planStartedAt === "string" ? invitation.planStartedAt : new Date().toISOString().slice(0, 10),
+        planEndsAt: typeof invitation.planEndsAt === "string" ? invitation.planEndsAt : invitation.initialDueDate ?? null,
         joinedAt: new Date().toISOString(),
         anatomyProfile: invitation.anatomyProfile === "feminino" ? "feminino" : "masculino",
         birthDate: invitation.birthDate ?? null,
         phone: invitation.phone ?? null,
-        cpf: invitation.cpf ?? null,
+        cpf: invitationCpf,
         address: invitation.address ?? null,
         active: true,
         accessBlocked: false,
