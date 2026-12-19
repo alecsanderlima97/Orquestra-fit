@@ -1,21 +1,34 @@
 // Trilha da tela de login e som de anilha ao entrar.
-// Origem do áudio: sintetizado em tempo real com a Web Audio API por este arquivo
-// (Orquestra.cs, 2026-12). Nenhum arquivo de música ou amostra externa é usado.
+// Música: "Vastness", de Andrew Ev, baixada do Mixkit sob a licença
+// Stock Music Free License (uso em projetos web comerciais e não comerciais).
+// A anilha continua sendo sintetizada localmente para não adicionar outro asset.
 
 const PREFERENCE_KEY = "orquestra_fit_login_sound";
-const BPM = 128;
+const BPM = 112;
 const STEP = 60 / BPM / 4; // semicolcheia
-const MASTER_VOLUME = 0.38;
-// Lá menor: Am – F – C – G, um acorde por compasso (16 passos).
+const MASTER_VOLUME = 0.32;
+// Eletrônica melódica: Am7 – Fmaj7 – Cmaj7 – Gsus2, com arpejo e synth principal.
 const BASS_ROOTS = [55, 43.65, 65.41, 49];
-const LEAD_NOTES = [[440, 523.25, 659.25], [349.23, 440, 523.25], [392, 523.25, 659.25], [392, 493.88, 587.33]];
+const PAD_CHORDS = [
+  [220, 261.63, 329.63, 392, 440],
+  [174.61, 220, 261.63, 329.63],
+  [261.63, 329.63, 392, 493.88],
+  [196, 246.94, 293.66, 392],
+];
+const ARP_NOTES = [
+  [440, 523.25, 659.25, 783.99],
+  [349.23, 440, 523.25, 659.25],
+  [523.25, 659.25, 783.99, 987.77],
+  [392, 493.88, 587.33, 783.99],
+];
+const LEAD_NOTES = [[659.25, 783.99, 880], [523.25, 659.25, 783.99], [783.99, 880, 987.77], [587.33, 783.99, 880]];
 
 let context: AudioContext | null = null;
 let master: GainNode | null = null;
 let noiseBuffer: AudioBuffer | null = null;
 let scheduler: number | null = null;
-let nextStepTime = 0;
-let step = 0;
+let loginMusic: HTMLAudioElement | null = null;
+let loginMusicFadeTimer: number | null = null;
 
 export function loginSoundEnabled() {
   try { return window.localStorage.getItem(PREFERENCE_KEY) !== "off"; } catch { return true; }
@@ -64,67 +77,139 @@ function noise(ctx: BaseAudioContext, time: number, duration: number, filter: Bi
 
 function kick(ctx: BaseAudioContext, out: AudioNode, time: number) {
   const osc = ctx.createOscillator();
-  osc.frequency.setValueAtTime(150, time);
-  osc.frequency.exponentialRampToValueAtTime(42, time + 0.14);
-  osc.connect(envelope(ctx, out, time, 1, 0.32));
-  osc.start(time); osc.stop(time + 0.34);
+  osc.frequency.setValueAtTime(110, time);
+  osc.frequency.exponentialRampToValueAtTime(38, time + 0.18);
+  osc.connect(envelope(ctx, out, time, 0.5, 0.38));
+  osc.start(time); osc.stop(time + 0.4);
 }
 
-function hat(ctx: BaseAudioContext, out: AudioNode, time: number, open: boolean) {
-  const filter = ctx.createBiquadFilter(); filter.type = "highpass"; filter.frequency.value = 7000;
-  noise(ctx, time, open ? 0.18 : 0.05, filter, envelope(ctx, out, time, open ? 0.22 : 0.16, open ? 0.16 : 0.045));
+function hat(ctx: BaseAudioContext, out: AudioNode, time: number, open = false) {
+  const filter = ctx.createBiquadFilter(); filter.type = "highpass"; filter.frequency.value = 8200;
+  noise(ctx, time, open ? 0.14 : 0.035, filter, envelope(ctx, out, time, open ? 0.1 : 0.06, open ? 0.13 : 0.032));
 }
 
-function clap(ctx: BaseAudioContext, out: AudioNode, time: number) {
-  const filter = ctx.createBiquadFilter(); filter.type = "bandpass"; filter.frequency.value = 1800; filter.Q.value = 0.9;
-  noise(ctx, time, 0.2, filter, envelope(ctx, out, time, 0.5, 0.18));
+function snap(ctx: BaseAudioContext, out: AudioNode, time: number) {
+  const filter = ctx.createBiquadFilter(); filter.type = "bandpass"; filter.frequency.value = 2400; filter.Q.value = 1.2;
+  noise(ctx, time, 0.1, filter, envelope(ctx, out, time, 0.22, 0.1));
 }
 
 function bass(ctx: BaseAudioContext, out: AudioNode, time: number, frequency: number) {
-  const osc = ctx.createOscillator(); osc.type = "sawtooth"; osc.frequency.value = frequency;
+  const osc = ctx.createOscillator(); osc.type = "triangle"; osc.frequency.value = frequency;
   const filter = ctx.createBiquadFilter(); filter.type = "lowpass";
-  filter.frequency.setValueAtTime(900, time); filter.frequency.exponentialRampToValueAtTime(180, time + STEP * 1.6);
-  osc.connect(filter).connect(envelope(ctx, out, time, 0.42, STEP * 1.8));
-  osc.start(time); osc.stop(time + STEP * 2);
+  filter.frequency.setValueAtTime(500, time); filter.frequency.exponentialRampToValueAtTime(140, time + STEP * 2.2);
+  osc.connect(filter).connect(envelope(ctx, out, time, 0.4, STEP * 2.4));
+  osc.start(time); osc.stop(time + STEP * 2.6);
+}
+
+function pad(ctx: BaseAudioContext, out: AudioNode, time: number, frequencies: number[]) {
+  const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 1050; filter.Q.value = 0.45;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, time);
+  gain.gain.exponentialRampToValueAtTime(0.095, time + 0.34);
+  gain.gain.exponentialRampToValueAtTime(0.0001, time + STEP * 15.6);
+  gain.connect(filter); filter.connect(out);
+  frequencies.forEach((frequency, index) => {
+    const osc = ctx.createOscillator(); osc.type = index % 2 === 0 ? "sine" : "triangle";
+    osc.frequency.value = frequency; osc.detune.value = index % 2 === 0 ? -3 : 3;
+    osc.connect(gain); osc.start(time); osc.stop(time + STEP * 16.1);
+  });
+}
+
+function pulse(ctx: BaseAudioContext, out: AudioNode, time: number, frequency: number) {
+  const osc = ctx.createOscillator(); osc.type = "sine";
+  osc.frequency.setValueAtTime(frequency, time); osc.frequency.exponentialRampToValueAtTime(frequency * 0.72, time + 0.12);
+  osc.connect(envelope(ctx, out, time, 0.24, 0.26));
+  osc.start(time); osc.stop(time + 0.26);
+}
+
+function synthNote(ctx: BaseAudioContext, out: AudioNode, time: number, frequency: number, peak = 0.07, decay = 0.22) {
+  const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.setValueAtTime(2200, time); filter.frequency.exponentialRampToValueAtTime(700, time + decay);
+  const gain = envelope(ctx, out, time, peak, decay); gain.disconnect(); gain.connect(filter); filter.connect(out);
+  const osc = ctx.createOscillator(); osc.type = "triangle"; osc.frequency.value = frequency;
+  const shimmer = ctx.createOscillator(); shimmer.type = "sine"; shimmer.frequency.value = frequency * 2;
+  osc.connect(gain); shimmer.connect(gain); osc.start(time); shimmer.start(time); osc.stop(time + decay + 0.06); shimmer.stop(time + decay + 0.06);
 }
 
 function pluck(ctx: BaseAudioContext, out: AudioNode, time: number, frequency: number) {
-  const osc = ctx.createOscillator(); osc.type = "square"; osc.frequency.value = frequency;
-  const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 2600;
-  osc.connect(filter).connect(envelope(ctx, out, time, 0.07, 0.16));
-  osc.start(time); osc.stop(time + 0.2);
+  const osc = ctx.createOscillator(); osc.type = "sine"; osc.frequency.value = frequency;
+  const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = 1800;
+  osc.connect(filter).connect(envelope(ctx, out, time, 0.055, 0.34));
+  osc.start(time); osc.stop(time + 0.4);
 }
 
 function scheduleStep(ctx: BaseAudioContext, out: AudioNode, time: number, index: number) {
   const bar = Math.floor(index / 16) % 4;
   const beatStep = index % 16;
-  if (beatStep % 4 === 0) kick(ctx, out, time);
-  if (beatStep === 4 || beatStep === 12) clap(ctx, out, time);
-  if (beatStep % 4 === 2) hat(ctx, out, time, true);
-  else if (beatStep % 2 === 1) hat(ctx, out, time, false);
-  if (beatStep % 4 !== 0) bass(ctx, out, time, BASS_ROOTS[bar] * (beatStep % 8 === 6 ? 2 : 1));
-  if (index % 32 >= 16 && beatStep % 3 === 0) pluck(ctx, out, time, LEAD_NOTES[bar][(beatStep / 3) % 3]);
+  if (beatStep === 0) {
+    pad(ctx, out, time, PAD_CHORDS[bar]);
+    kick(ctx, out, time);
+    pulse(ctx, out, time + 0.018, BASS_ROOTS[bar] * 1.5);
+  }
+  if (beatStep === 8) { kick(ctx, out, time); pulse(ctx, out, time + 0.018, BASS_ROOTS[bar] * 1.5); }
+  if (beatStep === 6 || beatStep === 14) snap(ctx, out, time);
+  if (beatStep === 4 || beatStep === 12) hat(ctx, out, time, true);
+  else if (beatStep % 2 === 1) hat(ctx, out, time);
+  if (beatStep === 0 || beatStep === 3 || beatStep === 6 || beatStep === 8 || beatStep === 11 || beatStep === 14) bass(ctx, out, time, BASS_ROOTS[bar] * (beatStep === 3 || beatStep === 11 ? 1.5 : 1));
+  if (beatStep % 2 === 0) synthNote(ctx, out, time + STEP * 0.04, ARP_NOTES[bar][(beatStep / 2) % 4], 0.052, 0.18);
+  if (beatStep === 3 || beatStep === 7 || beatStep === 11 || beatStep === 15) synthNote(ctx, out, time, LEAD_NOTES[bar][(beatStep / 4) % 3], 0.085, 0.3);
 }
 
 /** Começa a trilha em loop. Precisa vir de um gesto do usuário (toque ou tecla), por regra dos navegadores. */
 export function startLoginMusic() {
-  if (scheduler !== null || !loginSoundEnabled()) return;
+  if (loginMusic || scheduler !== null || !loginSoundEnabled() || typeof window === "undefined") return;
   const ctx = audio(); if (!ctx) return;
-  master = ctx.createGain();
-  master.gain.setValueAtTime(0.0001, ctx.currentTime);
-  master.gain.exponentialRampToValueAtTime(MASTER_VOLUME, ctx.currentTime + 1.2);
-  master.connect(ctx.destination);
-  const out = master;
-  nextStepTime = ctx.currentTime + 0.08; step = 0;
-  scheduler = window.setInterval(() => {
-    while (nextStepTime < ctx.currentTime + 0.12) {
-      scheduleStep(ctx, out, nextStepTime, step);
-      nextStepTime += STEP; step += 1;
+  const music = new Audio("/audio/login-vastness.mp3");
+  music.loop = true;
+  music.preload = "auto";
+  music.volume = 0.0001;
+  loginMusic = music;
+  if (loginMusicFadeTimer !== null) window.clearInterval(loginMusicFadeTimer);
+  const startedAt = performance.now();
+  loginMusicFadeTimer = window.setInterval(() => {
+    if (!loginMusic) return;
+    const progress = Math.min(1, (performance.now() - startedAt) / 1200);
+    loginMusic.volume = 0.24 * progress;
+    if (progress >= 1 && loginMusicFadeTimer !== null) {
+      window.clearInterval(loginMusicFadeTimer);
+      loginMusicFadeTimer = null;
     }
-  }, 25);
+  }, 40);
+  void music.play().catch(() => {
+    // O evento de toque/tecla normalmente libera o áudio. Se o navegador
+    // ainda bloquear, remova o elemento para permitir uma nova tentativa.
+    if (loginMusic === music) loginMusic = null;
+    if (loginMusicFadeTimer !== null) {
+      window.clearInterval(loginMusicFadeTimer);
+      loginMusicFadeTimer = null;
+    }
+    music.pause();
+    music.removeAttribute("src");
+    music.load();
+  });
 }
 
 export function stopLoginMusic(fadeSeconds = 0.6) {
+  const music = loginMusic;
+  loginMusic = null;
+  if (loginMusicFadeTimer !== null && typeof window !== "undefined") {
+    window.clearInterval(loginMusicFadeTimer);
+    loginMusicFadeTimer = null;
+  }
+  if (music && typeof window !== "undefined") {
+    const startedVolume = music.volume;
+    const startedAt = performance.now();
+    const fadeTimer = window.setInterval(() => {
+      const progress = Math.min(1, (performance.now() - startedAt) / Math.max(80, fadeSeconds * 1000));
+      music.volume = startedVolume * (1 - progress);
+      if (progress >= 1) {
+        window.clearInterval(fadeTimer);
+        music.pause();
+        music.currentTime = 0;
+        music.removeAttribute("src");
+        music.load();
+      }
+    }, 30);
+  }
   if (scheduler !== null) { window.clearInterval(scheduler); scheduler = null; }
   const ctx = context; const out = master; master = null;
   if (!ctx || !out) return;
