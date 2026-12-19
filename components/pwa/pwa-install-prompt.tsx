@@ -22,6 +22,7 @@ export function PwaInstallPrompt() {
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [ios] = useState(() => typeof window !== "undefined" && isIosDevice());
   const [visible, setVisible] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
 
   useEffect(() => {
     if ("serviceWorker" in navigator) {
@@ -30,7 +31,10 @@ export function PwaInstallPrompt() {
 
     if (isStandalone()) return;
 
-    const dismissed = window.localStorage.getItem("orquestra-fit-pwa-dismissed") === "1";
+    // A versão anterior escondia o aviso antes de o navegador entregar o
+    // evento de instalação. Isso fazia o botão desaparecer em vários Androids
+    // e em todos os iPhones, mesmo com o PWA pronto para ser instalado.
+    const dismissed = window.localStorage.getItem("orquestra-fit-pwa-dismissed-v2") === "1";
     if (dismissed) return;
 
     const handleInstall = (event: Event) => {
@@ -40,10 +44,10 @@ export function PwaInstallPrompt() {
     };
 
     window.addEventListener("beforeinstallprompt", handleInstall);
-    const revealTimer = ios ? window.setTimeout(() => setVisible(true), 0) : undefined;
+    const revealTimer = window.setTimeout(() => setVisible(true), 0);
 
     return () => {
-      if (revealTimer) window.clearTimeout(revealTimer);
+      window.clearTimeout(revealTimer);
       window.removeEventListener("beforeinstallprompt", handleInstall);
     };
   }, [ios]);
@@ -51,12 +55,15 @@ export function PwaInstallPrompt() {
   if (!visible) return null;
 
   const dismiss = () => {
-    window.localStorage.setItem("orquestra-fit-pwa-dismissed", "1");
+    window.localStorage.setItem("orquestra-fit-pwa-dismissed-v2", "1");
     setVisible(false);
   };
 
   const install = async () => {
-    if (!installEvent) return;
+    if (!installEvent) {
+      setShowHelp(true);
+      return;
+    }
     await installEvent.prompt();
     await installEvent.userChoice;
     setInstallEvent(null);
@@ -76,14 +83,11 @@ export function PwaInstallPrompt() {
         {ios ? (
           <span><Share2 size={13} /> Toque em Compartilhar e depois em “Adicionar à Tela de Início”.</span>
         ) : (
-          <span>Instale no celular para abrir mais rápido, como um aplicativo.</span>
+          <span>Instale no celular para abrir mais rápido, como um aplicativo. O botão fica disponível mesmo quando o navegador ainda não abriu o prompt automático.</span>
         )}
       </div>
-      {!ios && installEvent && (
-        <button className="pwa-install-action" type="button" onClick={() => void install()}>
-          Instalar
-        </button>
-      )}
+      <button className="pwa-install-action" type="button" onClick={() => void install()}>{ios ? "Como instalar" : "Baixar aplicativo"}</button>
+      {showHelp && <p className="pwa-install-help">{ios ? "No Safari, toque em Compartilhar → Adicionar à Tela de Início → Adicionar." : "No Chrome, abra o menu ⋮ e escolha Instalar aplicativo ou Adicionar à tela inicial. Se a opção não aparecer, mantenha esta página aberta por alguns segundos e tente novamente."}</p>}
     </aside>
   );
 }
