@@ -6872,3 +6872,25 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
 .app-error-screen { min-height: 100dvh; display: grid; align-content: center; justify-items: center; gap: 12px; padding: 24px; background: #08090a; color: #f5f1e9; text-align: center; }
 .app-error-screen h1, .app-error-screen p { margin: 0; }
 @media (max-width: 540px) { .global-error-notice { inset: auto 10px 86px; align-items: flex-start; font-size: 13px; } }
+
+/* Celular: montagem de treino em coluna única, botões sem cortar texto. */
+@media (max-width: 760px) {
+  .workout-wizard .wizard-panel { grid-template-columns: minmax(0, 1fr); }
+  .workout-wizard .wizard-panel > * { grid-column: 1 / -1; min-width: 0; }
+  .workout-wizard .movement-toolbar { position: static; grid-template-columns: minmax(0, 1fr); }
+  .workout-wizard :is(.workout-start-actions, .gallery-actions, .training-section-links) { grid-template-columns: minmax(0, 1fr); }
+  .workout-wizard select { width: 100%; max-width: 100%; min-width: 0; }
+  .workout-wizard .workout-composition > header { flex-direction: row; align-items: center; }
+  .workout-wizard .workout-composition-header-actions { display: flex !important; width: auto; flex: 0 0 auto; }
+  .workout-wizard .workout-composition-header-actions .detail-secondary { width: auto; white-space: nowrap; overflow-wrap: normal; padding: 8px 12px; }
+  .workout-wizard .builder-nav { grid-template-columns: 48px minmax(0, 1fr); }
+  .workout-wizard .builder-nav button { min-width: 0; white-space: normal; }
+  .workout-wizard .week-review > .saved-workouts { grid-template-columns: minmax(0, 1fr); }
+  .workout-wizard .workout-composition .workout-composition-row { grid-template-columns: 50px minmax(0, 1fr) 46px 32px; gap: 6px; }
+  .workout-wizard .workout-composition .workout-composition-actions { grid-column: auto; flex-wrap: nowrap; justify-content: flex-end; }
+  .workout-wizard .workout-composition-order > span { font-size: 14px; }
+  .workout-wizard .workout-composition-gif { width: 46px; height: 38px; }
+  .workout-wizard .workout-exercise-actions-menu > summary { width: 32px; }
+  .workspace-intro > button { width: 44px !important; min-width: 44px; height: 44px; padding: 0 !important; font-size: 0 !important; gap: 0; justify-content: center; flex: 0 0 44px; white-space: nowrap; }
+  .workspace-intro > button svg { width: 18px; margin: 0; }
+}
