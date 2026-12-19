@@ -319,6 +319,10 @@ export const claimInvitation = onCall({ region }, async (request) => {
     }
 
     const invitation = codeSnapshot.data() as Record<string, unknown>;
+    const invitationExpiresAt = expiresAtDate(invitation.expiresAt);
+    if (invitationExpiresAt && !Number.isNaN(invitationExpiresAt.getTime()) && invitationExpiresAt.getTime() <= Date.now()) {
+      throw new HttpsError("failed-precondition", "Esse código expirou. Peça à academia um novo código de ativação.");
+    }
     const academyId = commandText(invitation.academyId);
     const role = commandText(invitation.role);
     if (!academyId || !["admin", "teacher", "student"].includes(role)) {
@@ -457,6 +461,7 @@ export const claimInvitation = onCall({ region }, async (request) => {
         registrationStatus: "active",
         activationConfirmedAt: timestamp,
         activationCodeId: codeId,
+        activationExpiresAt: invitation.expiresAt ?? null,
         ...(studentSnapshot?.exists && studentSnapshot.data()?.createdAt ? { createdAt: studentSnapshot.data()?.createdAt } : { createdAt: timestamp }),
       };
       transaction.set(studentRef, studentData, { merge: true });
@@ -1378,6 +1383,8 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
         pendingActivation: true,
         registrationStatus: typeof data.registrationStatus === "string" ? data.registrationStatus : "activation_pending",
         activationCodeId: item.id,
+        activationExpiresAt: (() => { const value = expiresAtDate(data.expiresAt); return value && !Number.isNaN(value.getTime()) ? value.toISOString() : null; })(),
+        activationExpired: (() => { const value = expiresAtDate(data.expiresAt); return Boolean(value && !Number.isNaN(value.getTime()) && value.getTime() <= Date.now()); })(),
         createdAt: data.createdAt ?? null,
       };
     });
@@ -1584,6 +1591,7 @@ export const createMemberInvitation = onCall({ region }, async (request) => {
   const anatomyProfile = payload.anatomyProfile === "feminino" ? "feminino" : "masculino";
   const address = optionalText(payload.address, 200);
   const now = FieldValue.serverTimestamp();
+  const activationExpiresAt = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
   const codeId = `DF-${randomBytes(4).toString("hex").toUpperCase()}`;
   const codeRef = firestore.doc(`accessCodes/${codeId}`);
   if ((await codeRef.get()).exists) throw new HttpsError("aborted", "Não foi possível gerar o código. Tente novamente.");
@@ -1680,7 +1688,7 @@ export const createMemberInvitation = onCall({ region }, async (request) => {
         registrationStatus,
         ...(cpfClaim ? { cpfClaimId: cpfClaim.id } : {}),
       } : { phone, cpf: optionalText(payload.cpf, 20), birthDate, cref: optionalText(payload.cref, 40), specialty: optionalText(payload.specialty, 120) }),
-      active: true, createdBy: actorUid, createdAt: now,
+      active: true, expiresAt: activationExpiresAt, createdBy: actorUid, createdAt: now,
     };
     transaction.create(codeRef, codeData);
     if (role === "student") {
@@ -1688,7 +1696,7 @@ export const createMemberInvitation = onCall({ region }, async (request) => {
         name, email: contactEmail, loginMethod, loginEmail: invitedEmail, username: invitedUsername, phone, cpf: normalizedCpf, birthDate, address,
         plan: plan?.name ?? "Sem plano", planId: plan?.id ?? null, planPrice: plan?.price ?? null, planInterval: plan?.interval ?? null,
         firstDueDate, planStartedAt, planEndsAt, registrationFee, discountType: discount?.type ?? null, discountValue: discount?.value ?? 0,
-        registrationStatus, controlIdUserId: null, faceEnrolled: false, createdBy: actorUid, createdAt: now,
+        registrationStatus, activationExpiresAt, controlIdUserId: null, faceEnrolled: false, createdBy: actorUid, createdAt: now,
       });
     }
     for (const op of chargeOps) {
@@ -1698,6 +1706,74 @@ export const createMemberInvitation = onCall({ region }, async (request) => {
     transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), { type: "invite_created", actorId: actorUid, targetUserId: codeId, role, registrationStatus, createdAt: now });
     return { codeId, registrationStatus };
   });
+});
+
+/** Gera um novo código para um convite de aluno expirado sem recriar o cadastro. */
+export const regenerateStudentInvitation = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para gerar um novo código.");
+  const payload = (request.data ?? {}) as { academyId?: unknown; codeId?: unknown };
+  const academyId = readString(payload.academyId, "a academia");
+  const previousCodeId = readString(payload.codeId, "o código do convite");
+  if (academyId.includes("/") || previousCodeId.includes("/")) throw new HttpsError("invalid-argument", "Convite inválido.");
+  await requireAdmin(academyId, request.auth.uid, "Somente a gestão pode gerar um novo código.");
+
+  const previousCodeRef = firestore.doc(`accessCodes/${previousCodeId}`);
+  const previousPendingRef = firestore.doc(`academies/${academyId}/pendingStudents/${previousCodeId}`);
+  const newCodeId = `DF-${randomBytes(4).toString("hex").toUpperCase()}`;
+  const newCodeRef = firestore.doc(`accessCodes/${newCodeId}`);
+  const newExpiresAt = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+  const chargesQuery = firestore.collection(`academies/${academyId}/monthlyCharges`).where("accessCodeId", "==", previousCodeId);
+
+  await firestore.runTransaction(async (transaction) => {
+    const [previousSnapshot, pendingSnapshot, newSnapshot, chargesSnapshot] = await Promise.all([
+      transaction.get(previousCodeRef),
+      transaction.get(previousPendingRef),
+      transaction.get(newCodeRef),
+      transaction.get(chargesQuery),
+    ]);
+    if (!previousSnapshot.exists || previousSnapshot.data()?.academyId !== academyId || previousSnapshot.data()?.role !== "student" || previousSnapshot.data()?.active !== true) {
+      throw new HttpsError("failed-precondition", "Este convite não está aguardando ativação.");
+    }
+    const previous = previousSnapshot.data() ?? {};
+    const previousExpiresAt = expiresAtDate(previous.expiresAt);
+    if (previousExpiresAt && !Number.isNaN(previousExpiresAt.getTime()) && previousExpiresAt.getTime() > Date.now()) {
+      throw new HttpsError("failed-precondition", `O código ainda é válido até ${previousExpiresAt.toLocaleDateString("pt-BR")}.`);
+    }
+    if (newSnapshot.exists) throw new HttpsError("aborted", "Não foi possível gerar o novo código. Tente novamente.");
+
+    const nextCode: Record<string, unknown> = { ...previous, active: true, expiresAt: newExpiresAt, createdAt: FieldValue.serverTimestamp(), createdBy: request.auth!.uid };
+    delete nextCode.claimedBy;
+    delete nextCode.claimedAt;
+    delete nextCode.supersededBy;
+    delete nextCode.supersededAt;
+    transaction.create(newCodeRef, nextCode);
+    transaction.update(previousCodeRef, { active: false, supersededBy: newCodeId, supersededAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+
+    const pending = pendingSnapshot.data();
+    if (pendingSnapshot.exists) {
+      transaction.create(firestore.doc(`academies/${academyId}/pendingStudents/${newCodeId}`), {
+        ...(pending ?? {}), activationExpiresAt: newExpiresAt, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(), createdBy: request.auth!.uid,
+      });
+      transaction.delete(previousPendingRef);
+    } else {
+      transaction.create(firestore.doc(`academies/${academyId}/pendingStudents/${newCodeId}`), {
+        name: previous.invitedName ?? "Aluno sem nome", email: previous.contactEmail ?? previous.invitedEmail ?? null,
+        loginMethod: previous.loginMethod ?? null, loginEmail: previous.invitedEmail ?? null, username: previous.invitedUsername ?? null,
+        phone: previous.phone ?? null, cpf: previous.cpf ?? null, birthDate: previous.birthDate ?? null, address: previous.address ?? null,
+        plan: previous.plan ?? "Sem plano", planId: previous.planId ?? null, planPrice: previous.planPrice ?? null, planInterval: previous.planInterval ?? null,
+        firstDueDate: previous.initialDueDate ?? null, planStartedAt: previous.planStartedAt ?? null, planEndsAt: previous.planEndsAt ?? null,
+        registrationFee: previous.registrationFee ?? 0, discountType: previous.discountType ?? null, discountValue: previous.discountValue ?? 0,
+        registrationStatus: previous.registrationStatus ?? "activation_pending", activationExpiresAt: newExpiresAt,
+        controlIdUserId: null, faceEnrolled: false, createdBy: request.auth!.uid, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    for (const charge of chargesSnapshot.docs) transaction.update(charge.ref, { studentId: newCodeId, accessCodeId: newCodeId, updatedAt: FieldValue.serverTimestamp() });
+    if (typeof previous.cpfClaimId === "string" && previous.cpfClaimId) {
+      transaction.set(firestore.doc(`academies/${academyId}/studentCpfClaims/${previous.cpfClaimId}`), { codeId: newCodeId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+    transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), { type: "invite_code_regenerated", actorId: request.auth!.uid, targetUserId: newCodeId, previousCodeId, createdAt: FieldValue.serverTimestamp() });
+  });
+  return { ok: true, codeId: newCodeId, expiresAt: newExpiresAt.toISOString(), previousCodeId };
 });
 
 /** Aplica a mesma reserva aos convites antigos antes da primeira ativação. */
