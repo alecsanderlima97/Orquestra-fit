@@ -404,6 +404,18 @@ service cloud.firestore {
       allow delete: if belongsToAcademy(academyId) && resource.data.userId == request.auth.uid;
     }
 
+    match /academies/{academyId}/errorVault/{errorId} {
+      allow read: if isAdmin(academyId);
+      allow create: if belongsToAcademy(academyId) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.keys().hasOnly(['code', 'summary', 'category', 'role', 'userId', 'screen', 'createdAt']) &&
+        request.resource.data.code is string && request.resource.data.code.size() <= 100 &&
+        request.resource.data.summary is string && request.resource.data.summary.size() <= 240 &&
+        request.resource.data.category is string && request.resource.data.role is string &&
+        request.resource.data.screen is string;
+      allow update, delete: if isAdmin(academyId);
+    }
+
     match /academies/{academyId}/accessDevices/{deviceId} {
       allow read: if isDeveloper() || isAdmin(academyId);
       // Pareamentos e atualizações de presença passam por Cloud Functions.

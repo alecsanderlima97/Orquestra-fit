@@ -13,7 +13,11 @@ export function errorReference(error?: unknown) {
 }
 
 export function withErrorReference(message: string, error?: unknown) {
-  return `${message} Código do erro: ${errorReference(error)}.`;
+  const normalized = message.trim();
+  const isTechnicalMessage = /^(?:firebase(?:error)?|error|functions\/|firestore\/|auth\/|storage\/|permission-denied|unavailable|internal|invalid-argument|failed-precondition|already-exists)\b/i.test(normalized) ||
+    /(?:permission-denied|unavailable|deadline-exceeded|internal-error|invalid-argument|failed-precondition)\b/i.test(normalized) && !/[À-ÿ]/.test(normalized);
+  const friendly = isTechnicalMessage ? "Não foi possível concluir esta ação agora." : (normalized || "Não foi possível concluir esta ação agora.");
+  return `${friendly} Código do erro: ${errorReference(error)}.`;
 }
 
 export function isSystemFailureMessage(message: string) {

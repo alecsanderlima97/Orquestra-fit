@@ -13,7 +13,7 @@ import {
   Activity, ArrowLeft, ArrowRight, ArrowUp, Banknote, BarChart3, Bell, CalendarDays, Camera, Check, Footprints,
   ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardList, Clock3, Dumbbell, Flame, Gauge,
   House, LayoutDashboard, LockKeyhole, Menu, MoreHorizontal, Palette, Play, Plus, Printer, Search, Settings,
-  Eye, EyeOff, Pencil, PersonStanding, QrCode, Share2, ShieldCheck, Shuffle, Sparkles, Trophy, Dices, Images, User, UserRoundCheck, Users, WalletCards, MessageCircle, Package, GripVertical, X,
+  Eye, EyeOff, Pencil, PersonStanding, QrCode, Share2, ShieldCheck, Shuffle, Sparkles, Trophy, Images, User, UserRoundCheck, Users, WalletCards, MessageCircle, Package, GripVertical, X, Bug,
 } from "lucide-react";
 import { useAccess } from "@/components/auth/access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
@@ -24,7 +24,7 @@ import { createSessionClock } from "@/lib/workouts/session-clock";
 import { nextPendingExercise } from "@/lib/workouts/session-navigation";
 import { exerciseMetricLabels, type ExerciseMetricSource } from "@/lib/workouts/exercise-metrics";
 import { verifiedFemaleGifUrls } from "@/lib/workouts/verified-female-gifs";
-import { assistantFocuses, assistantGoals, assistantSizes, buildWorkoutPlan, describeCatalogGif, type AssistantFocus, type AssistantGoal, type AssistantSize } from "@/lib/workouts/assistant";
+import { describeCatalogGif } from "@/lib/workouts/assistant";
 import { AssessmentPhotoComparison, AssessmentPhotoInputs, deleteAssessmentPhotoFiles, uploadAssessmentPhotoFiles, type AssessmentPhotoFiles, type AssessmentPhotoPaths } from "@/components/assessments/assessment-photos";
 import { ControlIdConnectionSettings } from "@/components/settings/controlid-connection-settings";
 
@@ -40,8 +40,7 @@ import { applyDiscount, normalizeDiscount } from "@/lib/billing/discount";
 import { planInstallments, planPartialPayment, suggestInstallments } from "@/lib/billing/charge-payments";
 import { chargeBelongsToStudent, isRegistrationCharge } from "@/lib/billing/student-charges";
 import { normalizeUsername } from "@/lib/auth/username";
-import { isSystemFailureMessage, withErrorReference } from "@/lib/errors/presentation";
-const AppGuide = dynamic(() => import("@/components/assistant/app-guide").then((module) => module.AppGuide), { ssr: false });
+import { errorReference, isSystemFailureMessage, withErrorReference } from "@/lib/errors/presentation";
 
 function ModuleLoading({ label }: { label: string }) {
   return <div className="workspace-content module-view module-loading"><OrquestraLoader label={label} /></div>;
@@ -216,6 +215,61 @@ async function recordAuditEvent(event: AuditEventInput) {
   } catch (error) {
     console.warn("Não foi possível registrar a auditoria.", error);
   }
+}
+
+type ErrorVaultIncident = {
+  id: string;
+  code: string;
+  summary: string;
+  category: "acesso" | "cadastro" | "conexão" | "permissão" | "sistema";
+  role: string;
+  userId: string;
+  screen: string;
+  createdAt?: unknown;
+};
+
+function errorVaultCategory(message: string): ErrorVaultIncident["category"] {
+  if (/permission|permissão|acesso negado|não tem permissão/i.test(message)) return "permissão";
+  if (/senha|login|autentica|credencial|convite/i.test(message)) return "acesso";
+  if (/cadastro|cpf|aluno|formulário|campo/i.test(message)) return "cadastro";
+  if (/conexão|conectar|indisponível|rede|timeout/i.test(message)) return "conexão";
+  return "sistema";
+}
+
+function safeErrorSummary(message: string) {
+  return message
+    .replace(/Código do erro:.*$/i, "")
+    .replace(/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi, "[e-mail]")
+    .replace(/\b\d{3}[.\s]?\d{3}[.\s]?\d{3}-?\d{2}\b/g, "[documento]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240) || "Falha não especificada";
+}
+
+function errorVaultCode(message: string) {
+  return message.match(/Código do erro:\s*([A-Z0-9/_-]+)/i)?.[1] ?? errorReference(message);
+}
+
+function recordErrorVault(input: { academyId: string; userId: string; role: string; screen: string; message: string }) {
+  const code = errorVaultCode(input.message);
+  const summary = safeErrorSummary(input.message);
+  const dedupeKey = `orquestra-fit:error-vault:${input.academyId}:${code}:${summary}`;
+  try {
+    const last = Number(window.sessionStorage.getItem(dedupeKey) ?? 0);
+    if (last && Date.now() - last < 60_000) return;
+    window.sessionStorage.setItem(dedupeKey, String(Date.now()));
+  } catch {
+    // O registro continua mesmo sem sessionStorage.
+  }
+  const incident: Omit<ErrorVaultIncident, "id" | "createdAt"> = {
+    code, summary, category: errorVaultCategory(input.message), role: input.role, userId: input.userId, screen: input.screen,
+  };
+  if (!db) {
+    const current = readLocalCollection<ErrorVaultIncident>(input.academyId, "errorVault");
+    writeLocalCollection(input.academyId, "errorVault", [{ id: `local-error-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...incident, createdAt: new Date().toISOString() }, ...current].slice(0, 200));
+    return;
+  }
+  void addDoc(collection(db, "academies", input.academyId, "errorVault"), { ...incident, createdAt: serverTimestamp() }).catch(() => undefined);
 }
 
 function navigateWorkspace(module: string, studentId?: string, search?: string) {
@@ -929,6 +983,7 @@ export default function Home() {
     if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
     const failure = isSystemFailureMessage(message);
     const visibleMessage = failure && !/Código(?: do erro)?:/i.test(message) ? withErrorReference(message, message) : message;
+    if (failure) void recordErrorVault({ academyId: access.academyId, userId: access.userId, role, screen: role === "aluno" ? activeTab : "workspace", message: visibleMessage });
     setFeedback(visibleMessage);
     feedbackTimer.current = failure ? null : setTimeout(() => setFeedback(null), 2600);
   }
@@ -998,7 +1053,6 @@ export default function Home() {
       )}
         {role === "professor" && <ProfessorWorkspace theme={theme} onThemeChange={setTheme} />}
         {role === "gestao" && <AdminWorkspace theme={theme} onThemeChange={setTheme} />}
-        <AppGuide role={role} />
         {feedback && <div className="action-feedback" role={isSystemFailureMessage(feedback) ? "alert" : "status"}>{feedback}{isSystemFailureMessage(feedback) && <button type="button" aria-label="Fechar mensagem de erro" onClick={() => setFeedback(null)}>Fechar</button>}</div>}
       </main>
     </FeedbackContext.Provider>
@@ -2528,6 +2582,7 @@ function WorkoutCompletionSummary({ workoutId, name, summary, onClose }: { worko
   ["Imprimir treino", Printer],
   ["Aulas e reservas", CalendarDays],
   ["Avaliações", BarChart3],
+  ["Cofre de erros", Bug],
 ] as const;
 
 type RegisteredStudent = {
@@ -2651,6 +2706,10 @@ function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent 
       feedback("O módulo financeiro é exclusivo da gestão.");
       return;
     }
+    if (profile === "Professor" && module === "Cofre de erros") {
+      feedback("O cofre de erros é exclusivo da gestão.");
+      return;
+    }
     setFocusStudentId(studentId ?? null);
     setFocusSearch("");
     startWorkspaceNavigation(() => setActiveModule(module));
@@ -2665,6 +2724,10 @@ function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent 
         feedback("O módulo financeiro é exclusivo da gestão.");
         return;
       }
+      if (profile === "Professor" && targetModule === "Cofre de erros") {
+        feedback("O cofre de erros é exclusivo da gestão.");
+        return;
+      }
       setFocusStudentId(detail.studentId ?? null);
       setFocusSearch(detail.search ?? "");
       startWorkspaceNavigation(() => setActiveModule(targetModule));
@@ -2675,6 +2738,7 @@ function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent 
   }, [feedback, profile]);
   useEffect(() => {
     if (profile === "Professor" && activeModule === "Financeiro") setActiveModule("Visão geral");
+    if (profile === "Professor" && activeModule === "Cofre de erros") setActiveModule("Visão geral");
   }, [activeModule, profile]);
   useEffect(() => {
     try {
@@ -2711,7 +2775,7 @@ function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent 
             <button className="operator" type="button" onClick={() => setProfileOpen(true)} title="Abrir perfil"><span>{registeredProfile?.photoUrl ? <img src={registeredProfile.photoUrl} alt="" /> : operatorInitials}</span><div><strong>{operatorName}</strong><small>{profile}</small></div></button>
           </div>
         </header>
-        {activeModule === "Visão geral" ? children : activeModule === "Alunos" ? <StudentsModule onNewStudent={onNewStudent} onFeedback={feedback} onNavigate={navigateToModule} initialSearch={focusSearch} initialStudentId={focusStudentId ?? ""} /> : activeModule === "Professores" ? <TeachersModule onFeedback={feedback} /> : activeModule === "Financeiro" ? <FinanceModule onFeedback={feedback} billing={<BillingModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} />} /> : activeModule === "Estoque" ? <StockModule onFeedback={feedback} /> : activeModule === "Treinos" ? <TrainingModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} /> : activeModule === "Imprimir treino" ? <PrintWorkoutsModule /> : activeModule === "Aulas e reservas" ? <ClassesModule onFeedback={feedback} /> : activeModule === "Avaliações" ? <AssessmentsModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} /> : <WorkspaceModule title={activeModule} profile={profile} onFeedback={feedback} />}
+        {activeModule === "Visão geral" ? children : activeModule === "Alunos" ? <StudentsModule onNewStudent={onNewStudent} onFeedback={feedback} onNavigate={navigateToModule} initialSearch={focusSearch} initialStudentId={focusStudentId ?? ""} /> : activeModule === "Professores" ? <TeachersModule onFeedback={feedback} /> : activeModule === "Financeiro" ? <FinanceModule onFeedback={feedback} billing={<BillingModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} />} /> : activeModule === "Estoque" ? <StockModule onFeedback={feedback} /> : activeModule === "Treinos" ? <TrainingModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} /> : activeModule === "Imprimir treino" ? <PrintWorkoutsModule /> : activeModule === "Aulas e reservas" ? <ClassesModule onFeedback={feedback} /> : activeModule === "Avaliações" ? <AssessmentsModule onFeedback={feedback} initialStudentId={focusStudentId ?? ""} /> : activeModule === "Cofre de erros" ? <ErrorVaultModule /> : <WorkspaceModule title={activeModule} profile={profile} onFeedback={feedback} />}
         <AcademyFooter />
       </div>
       <WorkspaceMobileNav profile={profile} activeModule={activeModule} onNavigate={navigateToModule} onMore={() => setMobileMenuOpen(true)} />
@@ -3502,13 +3566,13 @@ type GalleryWorkout = {
   level: WorkoutLevel; exerciseIds: string[]; exerciseDetails: WorkoutExerciseDetail[];
 };
 
-function PublishedWorkoutGallery({ gallery, onEdit }: { gallery: GalleryWorkout[]; onEdit: (item: GalleryWorkout) => void }) {
+function PublishedWorkoutGallery({ gallery, onEdit, onRemove }: { gallery: GalleryWorkout[]; onEdit: (item: GalleryWorkout) => void; onRemove: (item: GalleryWorkout) => void }) {
   const [search, setSearch] = useState("");
   const shown = gallery.filter((item) => matchesSearch(search, item.name, item.category, item.workoutCode)).sort((first, second) => first.name.localeCompare(second.name, "pt-BR"));
   return <details className="workspace-panel published-workouts training-collapsible-card training-gallery-history">
     <summary className="training-card-summary"><span><small>MODELOS SALVOS</small><strong>Galeria de treinos ({gallery.length})</strong><em>Edite os modelos antes de reutilizá-los para outros alunos.</em></span><ChevronDown /></summary>
     <div className="training-card-content"><label className="workspace-search"><Search /><input type="search" placeholder="Buscar modelo ou categoria" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-      <div className="gallery-history-list">{shown.length ? shown.map((item) => <article key={item.id} className="gallery-history-row"><div><strong>{item.name}</strong><small>{item.category} · Treino {normalizeWorkoutCode(item.workoutCode, item.name)} · {item.exerciseIds.length} exercícios</small></div><button type="button" className="detail-secondary" onClick={() => onEdit(item)}>Editar modelo</button></article>) : <p className="published-list-empty">Nenhum modelo de treino encontrado.</p>}</div>
+      <div className="gallery-history-list">{shown.length ? shown.map((item) => <article key={item.id} className="gallery-history-row"><div><strong>{item.name}</strong><small>{item.category} · Treino {normalizeWorkoutCode(item.workoutCode, item.name)} · {item.exerciseIds.length} exercícios</small></div><div className="gallery-history-actions"><button type="button" className="detail-secondary" onClick={() => onEdit(item)}>Editar modelo</button><button type="button" className="gallery-delete-action" onClick={() => onRemove(item)}>Excluir</button></div></article>) : <p className="published-list-empty">Nenhum modelo de treino encontrado.</p>}</div>
     </div>
   </details>;
 }
@@ -4213,11 +4277,6 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   const [saving, setSaving] = useState(false);
   const [exercisePreview, setExercisePreview] = useState<{ exercise: ExerciseRecord; detail?: Omit<WorkoutExerciseDetail, "exerciseId" | "name"> } | null>(null);
   const [workoutPreview, setWorkoutPreview] = useState<{ workoutId?: string; snapshots?: ExerciseRecord[]; title: string; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">> } | null>(null);
-  const [assistGoal, setAssistGoal] = useState<AssistantGoal>("Hipertrofia");
-  const [assistFocus, setAssistFocus] = useState<AssistantFocus>("Corpo inteiro");
-  const [assistSize, setAssistSize] = useState<AssistantSize>("Padrão");
-  const [assistRound, setAssistRound] = useState(0);
-  const [lastAssistName, setLastAssistName] = useState("");
   const [builderStep, setBuilderStep] = useState(0);
   const [trainingSection, setTrainingSection] = useState<"builder" | "exercise" | "history">("builder");
   const [workoutCode, setWorkoutCode] = useState("A");
@@ -4275,6 +4334,36 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     onFeedback("Modelo da galeria carregado para edição.");
   }
 
+  async function removeGalleryWorkout(item: GalleryWorkout) {
+    const sameExercises = (first: string[], second: string[]) => first.length === second.length && first.every((exerciseId, index) => exerciseId === second[index]);
+    const linkedStudents = Array.from(new Set(workouts
+      .filter((workout) => workout.sourceTemplateId === item.id || (
+        workout.name.trim() === item.name.trim() &&
+        normalizeWorkoutCode(workout.workoutCode, workout.name) === normalizeWorkoutCode(item.workoutCode, item.name) &&
+        sameExercises(workout.exerciseIds, item.exerciseIds)
+      ))
+      .map((workout) => workout.studentName || "aluno sem nome")));
+    if (linkedStudents.length) {
+      onFeedback(`Este modelo já está vinculado a ${linkedStudents.join(", ")}. Edite ou exclua o treino publicado do aluno antes de remover o modelo da galeria.`);
+      return;
+    }
+    if (!window.confirm(`Excluir o modelo "${item.name}" da galeria? Nenhum treino publicado será alterado.`)) return;
+    try {
+      if (!db) {
+        const all = readLocalCollection<GalleryWorkout>(access.academyId, "workoutTemplates");
+        const nextGallery = all.filter((row) => row.id !== item.id);
+        writeLocalCollection(access.academyId, "workoutTemplates", nextGallery);
+        setGallery(galleryForTeacher(nextGallery, access.userId));
+      } else {
+        await deleteDoc(doc(db, "academies", access.academyId, "workoutTemplates", item.id));
+      }
+      if (editingGalleryId === item.id) resetDay();
+      onFeedback("Modelo excluído da galeria. Os treinos publicados dos alunos foram preservados.");
+    } catch {
+      onFeedback("Não foi possível excluir o modelo da galeria.");
+    }
+  }
+
   const studentWeek = workouts.filter((row) => {
     const belongsToStudent = row.studentRecordId === studentId || row.studentId === studentId || row.studentUserId === studentId;
     return belongsToStudent && row.status === "published";
@@ -4282,7 +4371,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   const codeWorkout = (value: string) => drafts.find((row) => normalizeWorkoutCode(row.workoutCode, row.name) === value) ?? studentWeek.find((row) => normalizeWorkoutCode(row.workoutCode, row.name) === value);
   function resetDay() {
     setCategory(""); setFromGallery(false); setGalleryOpen(false); setCustomExercises([]); setSelectedExercises([]); setExerciseDetails({}); setEditingWorkoutId(null); setEditingGalleryId(null);
-    setWorkoutName("Treino A"); setWorkoutLevel("Fundação"); setAssistRound(0); setLastAssistName(""); setWorkoutCode("A"); setBuilderStep(0);
+    setWorkoutName("Treino A"); setWorkoutLevel("Fundação"); setWorkoutCode("A"); setBuilderStep(0);
   }
   function selectWorkout(value: string) {
     const existing = codeWorkout(value);
@@ -4620,25 +4709,6 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     if (!selected) setExerciseDetails((current) => ({ ...current, [exercise.id]: defaultExerciseDetails(exercise) }));
   }
 
-  function assistedDetails(exercise: ExerciseRecord, planned?: { sets: string; reps: string; load: string; rest: string }) {
-    const mode = exerciseMetricLabels(exercise).mode;
-    return planned && mode !== "cardio" && mode !== "timed" ? planned : defaultExerciseDetails(exercise);
-  }
-
-  function generateAssistedWorkout() {
-    if (selectedExercises.length && !assistRound && !window.confirm("Substituir os exercícios já escolhidos por uma ficha montada pelo assistente?")) return;
-    const plan = buildWorkoutPlan(exercises, { goal: assistGoal, focus: assistFocus, size: assistSize, level: workoutLevel });
-    if (!plan.exerciseIds.length) { onFeedback("A biblioteca ainda não tem exercícios para esse foco. Carregue a biblioteca inicial."); return; }
-    const byId = new Map(exercises.map((exercise) => [exercise.id, exercise]));
-    setSelectedExercises(plan.exerciseIds);
-    setExerciseDetails(Object.fromEntries(plan.exerciseIds.map((id) => [id, assistedDetails(byId.get(id)!, plan.mainParameters[id])])));
-    if (!workoutName.trim() || workoutName === lastAssistName) setWorkoutName(plan.name);
-    setLastAssistName(plan.name);
-    setAssistRound((round) => round + 1);
-    setBuilderStep(1);
-    onFeedback(`Ficha pronta: ${plan.exerciseIds.length} exercícios, cerca de ${plan.minutes} min. Troque ou ajuste o que quiser.`);
-  }
-
   function swapExercise(exercise: ExerciseRecord) {
     setReplacing(exercise);
     setPickerOpen(true);
@@ -4686,7 +4756,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     const studentUserId = student.userId ?? student.id;
     const draft: WorkoutRecord = {
       id: destinationId ?? crypto.randomUUID(), name: workoutName.trim(), studentId: studentUserId, studentRecordId: student.id,
-      studentUserId, studentName: student.name, workoutCode, recommendedDay: "Flexível", level: workoutLevel, audience: "Personalizado",
+      studentUserId, studentName: student.name, workoutCode, recommendedDay: "Flexível", level: workoutLevel, audience: "Personalizado", sourceTemplateId: editingGalleryId ?? null,
       sequenceOrder: previousWorkout?.sequenceOrder ?? workoutCodeIndex({ workoutCode }), focusLabel, exerciseRevision, exerciseIds: selectedExercises,
       exerciseDetails: exerciseList, status: "published",
     };
@@ -4828,7 +4898,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
                 </select></label>
                 <div className="saved-workouts">{gallery.filter((item) => !filterCategory || item.category === filterCategory).map((item) =>
                   <article className="saved-workout-card" key={item.id}><button type="button" onClick={() => loadSavedWorkout(item)}><strong>{item.name}</strong>
-                    <small>{item.category} · Treino {normalizeWorkoutCode(item.workoutCode, item.name)} · {item.exerciseIds.length} exercícios</small></button><button type="button" className="saved-workout-edit" onClick={() => editSavedWorkout(item)}>Editar modelo</button></article>)}</div>
+                    <small>{item.category} · Treino {normalizeWorkoutCode(item.workoutCode, item.name)} · {item.exerciseIds.length} exercícios</small></button><div className="saved-workout-actions"><button type="button" className="saved-workout-edit" onClick={() => editSavedWorkout(item)}>Editar modelo</button><button type="button" className="saved-workout-delete" onClick={() => void removeGalleryWorkout(item)}>Excluir</button></div></article>)}</div>
               </>}
             </section>}
             {studentId && !galleryOpen && <>
@@ -4849,16 +4919,8 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
               <h3>Treino {workoutCode}</h3>
               {selectedExercises.length > 0 && <button type="button" className="detail-secondary" onClick={() => { if (window.confirm("Descartar as alterações deste treino?")) resetDay(); }}>Cancelar edição do treino</button>}
               {!!selectedExercises.length && <button type="button" className="detail-secondary" onClick={() => setBuilderStep(1)}>Continuar edição</button>}
-              {(!codeWorkout(workoutCode) || editingWorkoutId) && !saving && <>
-            <details><summary>Gerar uma sugestão</summary><section className="workout-assistant" aria-label="Assistente de montagem">
-              <header><Sparkles size={18} /><div><strong>Gerar treino</strong><small>Escolha três opções para gerar uma sugestão.</small></div></header>
-              <fieldset><legend>Objetivo</legend><div className="assist-chips">{assistantGoals.map((goal) => <button key={goal} type="button" aria-pressed={assistGoal === goal} onClick={() => setAssistGoal(goal)}>{goal}</button>)}</div></fieldset>
-              <fieldset><legend>Foco</legend><div className="assist-chips">{assistantFocuses.map((focus) => <button key={focus} type="button" aria-pressed={assistFocus === focus} onClick={() => setAssistFocus(focus)}>{focus}</button>)}</div></fieldset>
-              <fieldset><legend>Duração</legend><div className="assist-chips">{assistantSizes.map((size) => <button key={size.value} type="button" aria-pressed={assistSize === size.value} onClick={() => setAssistSize(size.value)}>{size.value} · ~{size.minutes} min</button>)}</div></fieldset>
-              <button className="detail-save assist-generate" type="button" onClick={generateAssistedWorkout}>{assistRound ? <><Dices size={16} /> Gerar outra opção</> : <><Sparkles size={16} /> Montar treino</>}</button>
-            </section></details>
-              </>}</>}
             {!studentId && !!selectedExercises.length && <button type="button" className="detail-secondary" onClick={() => setBuilderStep(1)}>Continuar edição</button>}
+            </>}
           </div>}
           {builderStep === 1 && <div className="wizard-panel">
             <div className="movement-toolbar">
@@ -4869,7 +4931,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
             </div>
             {studentId && <strong>{students.find((s) => s.id === studentId)?.name}</strong>}
             {fromGallery && <small>{editingGalleryId ? "Você está editando o modelo original da galeria." : "Você está editando uma cópia. O modelo da galeria permanece igual."}</small>}
-            <WorkoutComposition exercises={availableExercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={assistRound} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} onReorder={reorderSelectedExercises} />
+            <WorkoutComposition exercises={availableExercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={0} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} onReorder={reorderSelectedExercises} />
 
             <div className="training-actions builder-nav"><button className="modal-secondary icon-back-button" type="button" aria-label="Voltar para identificação" title="Voltar" onClick={() => setBuilderStep(0)}><ArrowLeft size={18} /></button><button className="detail-save" type="button" onClick={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício."); return; } setBuilderStep(2); }}>Continuar · {selectedExercises.length} {selectedExercises.length === 1 ? "exercício" : "exercícios"}</button></div>
           </div>}
@@ -4902,7 +4964,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     {trainingSection === "history" && <div className="training-history-section"><div className="training-section-back"><button type="button" aria-label="Voltar para montagem" title="Voltar para montagem" onClick={() => openTrainingSection("builder")}><ArrowLeft size={18} /></button><span>Treinos publicados</span></div><PublishedWorkouts workouts={workouts} targetStudentId={studentId} onReorderWorkouts={reorderPublishedWorkouts} onEditWorkout={(row) => {
       if (drafts.length && studentId !== (row.studentRecordId ?? row.studentId)) { onFeedback("Envie ou descarte a semana atual primeiro."); return; }
       if (!selectedExercises.length || window.confirm("Descartar as alterações deste dia?")) beginWorkoutEdit(drafts.find((draft) => draft.id === row.id) ?? row);
-    }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} onPrintWorkout={recordPrintedAttendance} /><PublishedWorkoutGallery gallery={gallery} onEdit={editSavedWorkout} /></div>}
+    }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} onPrintWorkout={recordPrintedAttendance} /><PublishedWorkoutGallery gallery={gallery} onEdit={editSavedWorkout} onRemove={removeGalleryWorkout} /></div>}
     {editingExerciseId && <button className="gif-catalog-launcher" type="button" onClick={() => setGifCatalogOpen(true)}>Escolher GIF do catálogo</button>}
     <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} links={links} editingId={editingExerciseId} onClose={() => { setGifCatalogOpen(false); }} onSelect={chooseGifFromCatalog} />
     {pickerOpen && <MovementPicker exercises={exercises} workoutCode={workoutCode} selected={selectedExercises} replacing={replacing} onClose={() => { setReplacing(undefined); setPickerOpen(false); }} onAdd={(exercise, params) => {
@@ -6882,6 +6944,45 @@ function WorkspaceModule({ title, profile, onFeedback }: { title: string; profil
       <div className="module-empty"><Sparkles /><h3>Área de {title.toLowerCase()}</h3><p>Esta tela já está separada no sistema. Vamos preencher suas ações específicas por etapas.</p></div>
     </div>
   );
+}
+
+function errorVaultDate(value: unknown) {
+  if (value && typeof value === "object" && "toDate" in value && typeof (value as { toDate?: unknown }).toDate === "function") {
+    return (value as { toDate: () => Date }).toDate();
+  }
+  if (typeof value === "string" || typeof value === "number") {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  return null;
+}
+
+function ErrorVaultModule() {
+  const access = useAccess();
+  const [items, setItems] = useState<ErrorVaultIncident[]>([]);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    setLoading(true);
+    if (!db) {
+      setItems(readLocalCollection<ErrorVaultIncident>(access.academyId, "errorVault"));
+      setLoading(false);
+      return;
+    }
+    return onSnapshot(collection(db, "academies", access.academyId, "errorVault"), (snapshot) => {
+      const next = snapshot.docs.map((row) => ({ ...row.data(), id: row.id } as ErrorVaultIncident));
+      next.sort((first, second) => (errorVaultDate(second.createdAt)?.getTime() ?? 0) - (errorVaultDate(first.createdAt)?.getTime() ?? 0));
+      setItems(next.slice(0, 200));
+      setLoading(false);
+    }, () => setLoading(false));
+  }, [access.academyId]);
+  const shown = items.filter((item) => matchesSearch(search, item.code, item.summary, item.category, item.role, item.screen));
+  return <div className="workspace-content module-view error-vault-module">
+    <section className="workspace-intro"><div><span>SUPORTE · GESTÃO</span><h2>Cofre de erros</h2><p>Registre falhas técnicas com um código seguro para identificar padrões e corrigir o sistema.</p></div><span className="error-vault-count">{items.length} registros</span></section>
+    <section className="workspace-panel error-vault-panel"><div className="error-vault-toolbar"><label className="workspace-search"><Search /><input type="search" placeholder="Buscar por código, módulo ou mensagem" value={search} onChange={(event) => setSearch(event.target.value)} /></label><small>Não armazenamos senha, token ou CPF neste cofre.</small></div>
+      {loading ? <p className="panel-helper">Carregando registros…</p> : !shown.length ? <div className="module-empty"><Bug /><h3>Nenhum erro catalogado</h3><p>Quando uma falha técnica ocorrer, ela aparecerá aqui com o código para suporte.</p></div> : <div className="error-vault-list">{shown.map((item) => { const date = errorVaultDate(item.createdAt); return <article key={item.id}><div><span className={`error-vault-category ${item.category}`}>{item.category}</span><strong>{item.summary}</strong><small>{item.role} · {item.screen} · {date ? date.toLocaleString("pt-BR") : "agora"}</small></div><code>{item.code}</code></article>; })}</div>}
+    </section>
+  </div>;
 }
 
 function ManagerProfilePanel({ profile, workspaceProfile, onClose, onFeedback }: { profile: AccountProfile | null; workspaceProfile: "Gestão" | "Professor"; onClose: () => void; onFeedback: (message: string) => void }) {
