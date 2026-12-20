@@ -56,7 +56,7 @@ export function PwaInstallPrompt() {
     };
   }, [ios]);
 
-  if (!visible) return null;
+  if (!visible && !showLauncher) return null;
 
   const dismiss = () => {
     window.localStorage.setItem("orquestra-fit-pwa-dismissed-v2", "1");
