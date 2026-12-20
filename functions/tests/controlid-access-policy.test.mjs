@@ -41,6 +41,18 @@ test("plano sem limite semanal permite mais de uma entrada no mesmo dia", () => 
   assert.equal(decision.dailyEntryLimit, 0);
 });
 
+test("exceção administrativa permite repetição sem alterar o plano", () => {
+  const date = controlIdAccessDate(new Date("2026-12-14T12:00:00.000Z"));
+  const decision = evaluateControlIdAccess(
+    { active: true, accessBlocked: false, controlIdAccessUnlimited: true, weeklyVisitLimit: 3, dailyEntryLimit: 1, allowedWeekdays: [1] },
+    { dailyCount: 9, weeklyCount: 9 },
+    date,
+  );
+  assert.equal(decision.allowed, true);
+  assert.equal(decision.dailyEntryLimit, 0);
+  assert.equal(decision.weeklyVisitLimit, null);
+});
+
 test("bloqueia aluno sem vínculo, inativo e dia não permitido", () => {
   const date = controlIdAccessDate(new Date("2026-12-15T12:00:00.000Z"));
   assert.equal(evaluateControlIdAccess(null, { dailyCount: 0, weeklyCount: 0 }, date).reason, "student_not_linked");

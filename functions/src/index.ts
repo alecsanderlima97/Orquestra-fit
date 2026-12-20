@@ -443,6 +443,7 @@ export const claimInvitation = onCall({ region }, async (request) => {
         weeklyVisitLimit: Number.isInteger(invitation.weeklyVisitLimit) ? invitation.weeklyVisitLimit : null,
         dailyEntryLimit: Number.isInteger(invitation.dailyEntryLimit) ? invitation.dailyEntryLimit : 1,
         allowedWeekdays: Array.isArray(invitation.allowedWeekdays) ? invitation.allowedWeekdays.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6) : [],
+        controlIdAccessUnlimited: invitation.controlIdAccessUnlimited === true,
         registrationFee: typeof invitation.registrationFee === "number" ? invitation.registrationFee : 0,
         initialDueDate: invitation.initialDueDate ?? null,
         nextBillingDate: invitation.initialDueDate ?? null,
@@ -2009,6 +2010,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
     throw new HttpsError("invalid-argument", "Tipo de desconto inválido.");
   }
   const discount = normalizeDiscount(payload.discountType, payload.discountValue);
+  const controlIdAccessUnlimited = typeof payload.controlIdAccessUnlimited === "boolean" ? payload.controlIdAccessUnlimited : null;
 
   const academy = firestore.collection("academies").doc(academyId);
   const codeRef = activeId ? academy.collection("students").doc(activeId) : firestore.collection("accessCodes").doc(recordId);
@@ -2072,6 +2074,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
     const updates: Record<string, unknown> = activeId
       ? { name, email, phone, cpf, birthDate, teacherId: optionalText(payload.teacherId, 128), anatomyProfile: payload.anatomyProfile === "feminino" ? "feminino" : "masculino" }
       : { invitedName: name, invitedEmail: loginMethod === "username" ? null : loginEmail, invitedUsername: loginMethod === "username" ? loginUsername : null, contactEmail: email?.toLowerCase() ?? null, phone, cpf, address, birthDate, loginMethod, registrationStatus: nextRegistrationStatus };
+    if (controlIdAccessUnlimited !== null) updates.controlIdAccessUnlimited = controlIdAccessUnlimited;
     updates.registrationStatus = nextRegistrationStatus;
     let chargesPreserved = false;
     const chargeOps: Array<{ kind: "set"; id: string; data: Record<string, unknown> } | { kind: "delete"; id: string }> = [];
@@ -2152,7 +2155,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
     }
     if (!activeId) updates.cpfClaimId = nextClaimRef?.id ?? null;
     transaction.update(codeRef, updates);
-    const pendingData = {
+    const pendingData: Record<string, unknown> = {
       name, email, loginMethod, username: loginMethod === "username" ? loginUsername : null, loginEmail: loginMethod === "username" ? null : loginEmail, phone, cpf, birthDate, address, plan: planName,
       planId: billingChanged ? planId : (code.planId ?? null),
       discountType: billingChanged ? (discount?.type ?? null) : (currentDiscount?.type ?? null),
@@ -2163,6 +2166,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       registrationStatus: nextRegistrationStatus,
       updatedAt: FieldValue.serverTimestamp(),
     };
+    if (controlIdAccessUnlimited !== null) pendingData.controlIdAccessUnlimited = controlIdAccessUnlimited;
     if (!activeId) {
       Object.assign(pendingData, { registrationFee: updates.registrationFee ?? code.registrationFee ?? 0 });
       if (pendingSnap.exists) transaction.update(pendingRef, pendingData);

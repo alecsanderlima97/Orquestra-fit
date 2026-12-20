@@ -1,6 +1,7 @@
 export type ControlIdAccessStudent = {
   active?: unknown;
   accessBlocked?: unknown;
+  controlIdAccessUnlimited?: unknown;
   dailyEntryLimit?: unknown;
   weeklyVisitLimit?: unknown;
   allowedWeekdays?: unknown;
@@ -71,6 +72,11 @@ export function evaluateControlIdAccess(student: ControlIdAccessStudent | null, 
   if (!student) return { allowed: false, reason: "student_not_linked", ...base };
   if (student.active === false) return { allowed: false, reason: "student_inactive", ...base };
   if (student.accessBlocked === true) return { allowed: false, reason: "access_blocked", ...base };
+  // Exceção individual para administração/testes. Ela não ignora cadastro
+  // inativo ou bloqueio financeiro, apenas os limites de frequência do plano.
+  if (student.controlIdAccessUnlimited === true) {
+    return { allowed: true, reason: "allowed", dailyEntryLimit: 0, weeklyVisitLimit: null, allowedWeekdays: [] };
+  }
   if (allowedWeekdays.length > 0 && !allowedWeekdays.includes(date.weekday)) return { allowed: false, reason: "weekday_not_allowed", ...base };
   if (dailyEntryLimit > 0 && counters.dailyCount >= dailyEntryLimit) return { allowed: false, reason: "daily_limit_reached", ...base };
   if (weeklyVisitLimit !== null && counters.weeklyCount >= weeklyVisitLimit) return { allowed: false, reason: "weekly_limit_reached", ...base };
