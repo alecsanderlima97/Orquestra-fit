@@ -28,10 +28,17 @@ test("permite a primeira entrada do dia dentro dos dias do plano", () => {
 
 test("bloqueia repetição no mesmo dia e respeita o limite semanal", () => {
   const date = controlIdAccessDate(new Date("2026-12-14T12:00:00.000Z"));
-  const daily = evaluateControlIdAccess({ active: true }, { dailyCount: 1, weeklyCount: 1 }, date);
+  const daily = evaluateControlIdAccess({ active: true, weeklyVisitLimit: 7 }, { dailyCount: 1, weeklyCount: 1 }, date);
   assert.equal(daily.reason, "daily_limit_reached");
   const weekly = evaluateControlIdAccess({ active: true, weeklyVisitLimit: 3 }, { dailyCount: 0, weeklyCount: 3 }, date);
   assert.equal(weekly.reason, "weekly_limit_reached");
+});
+
+test("plano sem limite semanal permite mais de uma entrada no mesmo dia", () => {
+  const date = controlIdAccessDate(new Date("2026-12-14T12:00:00.000Z"));
+  const decision = evaluateControlIdAccess({ active: true, dailyEntryLimit: 1 }, { dailyCount: 8, weeklyCount: 8 }, date);
+  assert.equal(decision.allowed, true);
+  assert.equal(decision.dailyEntryLimit, 0);
 });
 
 test("bloqueia aluno sem vínculo, inativo e dia não permitido", () => {

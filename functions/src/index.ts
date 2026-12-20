@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { CollectionReference, FieldValue, getFirestore, type Transaction } from "firebase-admin/firestore";
+import { CollectionReference, FieldValue, getFirestore, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { defineSecret } from "firebase-functions/params";
@@ -462,6 +462,10 @@ export const claimInvitation = onCall({ region }, async (request) => {
         activationConfirmedAt: timestamp,
         activationCodeId: codeId,
         activationExpiresAt: invitation.expiresAt ?? null,
+         controlIdUserId: Number.isInteger(Number(invitation.controlIdUserId)) ? Number(invitation.controlIdUserId) : null,
+         controlIdGatewayId: typeof invitation.controlIdGatewayId === "string" ? invitation.controlIdGatewayId : null,
+         controlIdSyncStatus: typeof invitation.controlIdSyncStatus === "string" ? invitation.controlIdSyncStatus : null,
+         faceEnrolled: invitation.faceEnrolled === true,
         ...(studentSnapshot?.exists && studentSnapshot.data()?.createdAt ? { createdAt: studentSnapshot.data()?.createdAt } : { createdAt: timestamp }),
       };
       transaction.set(studentRef, studentData, { merge: true });
@@ -755,6 +759,7 @@ type ControlIdStudentData = {
   name?: unknown;
   activationCodeId?: unknown;
   controlIdUserId?: unknown;
+  controlIdSyncStatus?: unknown;
   active?: unknown;
   accessBlocked?: unknown;
   dailyEntryLimit?: unknown;
@@ -768,7 +773,46 @@ function controlIdRegistration(studentId: string, student: ControlIdStudentData)
   return (fromInvitation || fallback || `FIT-${studentId.slice(0, 12)}`).slice(0, 64);
 }
 
-async function queueControlIdStudentSyncForDevices(academyId: string, studentId: string, student: ControlIdStudentData) {
+type ControlIdRecord = { ref: DocumentReference; data: ControlIdStudentData; kind: "student" | "pending" | "invite" };
+
+async function resolveControlIdRecord(academyId: string, recordId: string): Promise<ControlIdRecord | null> {
+  const studentRef = firestore.doc(`academies/${academyId}/students/${recordId}`);
+  const studentSnapshot = await studentRef.get();
+  if (studentSnapshot.exists) return { ref: studentRef, data: studentSnapshot.data() ?? {}, kind: "student" };
+  const pendingRef = firestore.doc(`academies/${academyId}/pendingStudents/${recordId}`);
+  const pendingSnapshot = await pendingRef.get();
+  if (pendingSnapshot.exists) return { ref: pendingRef, data: pendingSnapshot.data() ?? {}, kind: "pending" };
+  const inviteRef = firestore.doc(`accessCodes/${recordId}`);
+  const inviteSnapshot = await inviteRef.get();
+  if (inviteSnapshot.exists && inviteSnapshot.data()?.academyId === academyId && inviteSnapshot.data()?.role === "student" && inviteSnapshot.data()?.active === true) {
+    return { ref: inviteRef, data: inviteSnapshot.data() ?? {}, kind: "invite" };
+  }
+  return null;
+}
+
+function controlIdCommandId(registration: string) {
+  return `user-${createHash("sha256").update(registration).digest("hex").slice(0, 40)}`;
+}
+
+async function persistControlIdSyncResult(academyId: string, recordId: string, gatewayId: string, deviceUserId: number) {
+  const values = { controlIdUserId: deviceUserId, controlIdGatewayId: gatewayId, controlIdSyncStatus: "synced", controlIdSyncedAt: FieldValue.serverTimestamp() };
+  const record = await resolveControlIdRecord(academyId, recordId);
+  if (!record) return;
+  await record.ref.set(values, { merge: true });
+  // O convite continua sendo a fonte usada na ativação. Mantê-lo atualizado
+  // evita perder o ID quando um aluno entra na catraca antes de ativar o app.
+  if (record.kind === "pending") {
+    const inviteRef = firestore.doc(`accessCodes/${recordId}`);
+    const inviteSnapshot = await inviteRef.get();
+    if (inviteSnapshot.exists && inviteSnapshot.data()?.academyId === academyId) await inviteRef.set(values, { merge: true });
+  } else if (record.kind === "invite") {
+    const pendingRef = firestore.doc(`academies/${academyId}/pendingStudents/${recordId}`);
+    const pendingSnapshot = await pendingRef.get();
+    if (pendingSnapshot.exists) await pendingRef.set(values, { merge: true });
+  }
+}
+
+async function queueControlIdStudentSyncForDevices(academyId: string, studentId: string, student: ControlIdStudentData, recordRef?: DocumentReference) {
   const deviceSnapshot = await firestore.collection(`academies/${academyId}/accessDevices`).where("status", "==", "paired").get();
   const devices = deviceSnapshot.docs.filter((device) => {
     const data = device.data() ?? {};
@@ -791,28 +835,36 @@ async function queueControlIdStudentSyncForDevices(academyId: string, studentId:
     // nunca recebe e-mail, CPF, foto, PIN ou qualquer outro dado sensível.
     endTime: active ? 0 : Math.floor(Date.now() / 1000),
   };
-  const batch = firestore.batch();
+  const commandId = controlIdCommandId(registration);
+  let queued = 0;
   for (const device of devices) {
-    const commandRef = device.ref.collection("commands").doc(randomUUID());
-    batch.set(commandRef, {
-      type: "upsert_user",
-      status: "pending",
-      payload,
-      createdAt: FieldValue.serverTimestamp(),
-      attempts: 0,
-      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    const commandRef = device.ref.collection("commands").doc(commandId);
+    const created = await firestore.runTransaction(async (transaction) => {
+      const current = await transaction.get(commandRef);
+      const status = current.data()?.status;
+      if (status === "pending" || status === "claimed") return false;
+      transaction.set(commandRef, {
+        type: "upsert_user",
+        status: "pending",
+        payload,
+        createdAt: FieldValue.serverTimestamp(),
+        attempts: 0,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      });
+      transaction.set(device.ref, { accessSyncStatus: "queued", accessSyncQueuedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      return true;
     });
-    batch.set(device.ref, { accessSyncStatus: "queued", accessSyncQueuedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    queued += created ? 1 : 0;
   }
-  await batch.commit();
   // O comando só foi colocado na fila neste ponto. O vínculo não pode ser
   // tratado como confirmado até o gateway devolver o ID criado/atualizado no
   // equipamento (o retorno é processado nas rotas de resultado acima).
-  await firestore.doc(`academies/${academyId}/students/${studentId}`).set({
+  const targetRef = recordRef ?? (await resolveControlIdRecord(academyId, studentId))?.ref;
+  if (targetRef) await targetRef.set({
     controlIdSyncStatus: "queued",
     controlIdSyncQueuedAt: FieldValue.serverTimestamp(),
   }, { merge: true });
-  return { queued: devices.length, registration };
+  return { queued: queued || devices.length, registration };
 }
 
 async function authenticateControlIdGateway(request: { get(name: string): string | undefined }, body: Record<string, unknown>) {
@@ -975,7 +1027,15 @@ async function writeAttendanceSignal({
 async function respondToControlIdIdentification(gateway: { academyId: string; gatewayId: string }, body: Record<string, unknown>) {
   const userId = Number(body.user_id);
   const studentSnapshot = Number.isInteger(userId) ? await firestore.collection(`academies/${gateway.academyId}/students`).where("controlIdUserId", "==", userId).limit(1).get() : null;
-  const student = studentSnapshot?.docs[0] ?? null;
+  let student = studentSnapshot?.docs[0] ?? null;
+  if (!student && Number.isInteger(userId)) {
+    const pendingSnapshot = await firestore.collection(`academies/${gateway.academyId}/pendingStudents`).where("controlIdUserId", "==", userId).limit(1).get();
+    student = pendingSnapshot.docs[0] ?? null;
+  }
+  if (!student && Number.isInteger(userId)) {
+    const inviteSnapshot = await firestore.collection("accessCodes").where("academyId", "==", gateway.academyId).where("controlIdUserId", "==", userId).limit(1).get();
+    student = inviteSnapshot.docs[0] ?? null;
+  }
   const studentName = commandText(student?.data()?.name) || commandText(body.user_name) || "Aluno";
   const direction = commandText((await gatewayDeviceData(gateway.academyId, gateway.gatewayId)).controlIdTurnstileDirection) === "anticlockwise" ? "anticlockwise" : "clockwise";
   const uuid = commandText(body.uuid);
@@ -1087,7 +1147,7 @@ export const controlIdOnline = onRequest({ region }, async (request, response) =
         const payload = commandRecord(command.data()?.payload);
         const studentId = commandText(payload.studentId);
         const deviceUserId = resultDeviceUserId ?? Number(payload.deviceUserId);
-        if (!failed && studentId && Number.isInteger(deviceUserId) && deviceUserId > 0) await firestore.doc(`academies/${gateway.academyId}/students/${studentId}`).set({ controlIdUserId: deviceUserId, controlIdGatewayId: gateway.gatewayId, controlIdSyncStatus: "synced", controlIdSyncedAt: FieldValue.serverTimestamp() }, { merge: true });
+         if (!failed && studentId && Number.isInteger(deviceUserId) && deviceUserId > 0) await persistControlIdSyncResult(gateway.academyId, studentId, gateway.gatewayId, deviceUserId);
       }
       response.status(200).send("");
       return;
@@ -1151,12 +1211,11 @@ export const controlIdGatewayReport = onRequest({ region }, async (request, resp
       if (commandSnapshot.exists && commandSnapshot.data()?.claimedBy === gateway.gatewayId) {
         const success = body.success === true;
         const result = commandRecord(body.result);
-        await commandRef.set({ status: success ? "succeeded" : "failed", result: { ok: success, deviceUserId: Number.isInteger(result.deviceUserId) ? result.deviceUserId : null, error: commandText(result.error).slice(0, 240) || null }, completedAt: FieldValue.serverTimestamp() }, { merge: true });
+         const resultDeviceUserId = Number.isInteger(result.deviceUserId) ? Number(result.deviceUserId) : null;
+         await commandRef.set({ status: success ? "succeeded" : "failed", result: { ok: success, deviceUserId: resultDeviceUserId, error: commandText(result.error).slice(0, 240) || null }, completedAt: FieldValue.serverTimestamp() }, { merge: true });
         const payload = commandRecord(commandSnapshot.data()?.payload);
         const studentId = commandText(payload.studentId);
-        if (success && studentId && Number.isInteger(result.deviceUserId)) {
-          await firestore.doc(`academies/${gateway.academyId}/students/${studentId}`).set({ controlIdUserId: result.deviceUserId, controlIdGatewayId: gateway.gatewayId, controlIdSyncStatus: "synced", controlIdSyncedAt: FieldValue.serverTimestamp() }, { merge: true });
-        }
+         if (success && studentId && resultDeviceUserId !== null) await persistControlIdSyncResult(gateway.academyId, studentId, gateway.gatewayId, resultDeviceUserId);
       }
     }
     const events = Array.isArray(body.events) ? body.events.slice(0, 100) : [];
@@ -1284,9 +1343,9 @@ export const queueControlIdStudentSync = onCall({ region }, async (request) => {
   const studentId = readString(payload.studentId, "o aluno");
   const membership = await activeMembership(academyId, request.auth.uid);
   if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode sincronizar alunos com a catraca.");
-  const studentSnapshot = await firestore.doc(`academies/${academyId}/students/${studentId}`).get();
-  if (!studentSnapshot.exists) throw new HttpsError("not-found", "Aluno não encontrado nesta academia.");
-  const result = await queueControlIdStudentSyncForDevices(academyId, studentId, studentSnapshot.data() ?? {});
+  const record = await resolveControlIdRecord(academyId, studentId);
+  if (!record) throw new HttpsError("not-found", "Aluno não encontrado nesta academia.");
+  const result = await queueControlIdStudentSyncForDevices(academyId, studentId, record.data, record.ref);
   if (result.queued === 0) throw new HttpsError("failed-precondition", "Pareie primeiro o computador conectado à catraca.");
   return { ok: true, ...result };
 });
@@ -1305,9 +1364,19 @@ export const queueControlIdAllStudentsSync = onCall({ region }, async (request) 
   if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode sincronizar alunos com a catraca.");
   const deviceSnapshot = await firestore.collection(`academies/${academyId}/accessDevices`).where("status", "==", "paired").limit(1).get();
   if (deviceSnapshot.empty) throw new HttpsError("failed-precondition", "Pareie primeiro o computador conectado à catraca.");
-  const studentsSnapshot = await firestore.collection(`academies/${academyId}/students`).get();
-  const results = await Promise.all(studentsSnapshot.docs.map((student) => queueControlIdStudentSyncForDevices(academyId, student.id, student.data())));
-  return { ok: true, students: studentsSnapshot.size, queued: results.reduce((total, result) => total + result.queued, 0) };
+  const [studentsSnapshot, invitesSnapshot] = await Promise.all([
+    firestore.collection(`academies/${academyId}/students`).get(),
+    firestore.collection("accessCodes").where("academyId", "==", academyId).get(),
+  ]);
+  const records: Array<{ id: string; data: ControlIdStudentData; ref: DocumentReference }> = studentsSnapshot.docs.map((student) => ({ id: student.id, data: student.data(), ref: student.ref }));
+  const knownIds = new Set(records.map((record) => record.id));
+  invitesSnapshot.docs
+    .filter((invite) => invite.data()?.active === true && invite.data()?.role === "student")
+    .forEach((invite) => {
+      if (!knownIds.has(invite.id)) records.push({ id: invite.id, data: invite.data(), ref: invite.ref });
+    });
+  const results = await Promise.all(records.map((record) => queueControlIdStudentSyncForDevices(academyId, record.id, record.data, record.ref)));
+  return { ok: true, students: records.length, queued: results.reduce((total, result) => total + result.queued, 0) };
 });
 
 /**
@@ -1383,6 +1452,10 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
         pendingActivation: true,
         registrationStatus: typeof data.registrationStatus === "string" ? data.registrationStatus : "activation_pending",
         activationCodeId: item.id,
+         controlIdUserId: Number.isInteger(Number(data.controlIdUserId)) ? Number(data.controlIdUserId) : null,
+         controlIdGatewayId: typeof data.controlIdGatewayId === "string" ? data.controlIdGatewayId : null,
+         controlIdSyncStatus: typeof data.controlIdSyncStatus === "string" ? data.controlIdSyncStatus : null,
+         faceEnrolled: data.faceEnrolled === true,
         activationExpiresAt: (() => { const value = expiresAtDate(data.expiresAt); return value && !Number.isNaN(value.getTime()) ? value.toISOString() : null; })(),
         activationExpired: (() => { const value = expiresAtDate(data.expiresAt); return Boolean(value && !Number.isNaN(value.getTime()) && value.getTime() <= Date.now()); })(),
         createdAt: data.createdAt ?? null,
