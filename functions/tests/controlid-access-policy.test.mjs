@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   controlIdAccessDate,
+  controlIdTurnstileDirection,
   evaluateControlIdAccess,
   normalizeAllowedWeekdays,
 } from "../lib/controlid-access-policy.js";
@@ -13,6 +14,12 @@ test("normaliza dias permitidos sem duplicidade e fora do intervalo", () => {
 test("calcula a data no fuso da academia e inicia a semana na segunda", () => {
   const date = controlIdAccessDate(new Date("2026-12-14T12:00:00.000Z"));
   assert.deepEqual(date, { dateKey: "2026-12-14", weekKey: "2026-12-14", weekday: 1 });
+});
+
+test("classifica o giro anti-horário como entrada e horário como saída", () => {
+  assert.equal(controlIdTurnstileDirection("TURN LEFT", 7), "entry");
+  assert.equal(controlIdTurnstileDirection("TURN RIGHT", 8), "exit");
+  assert.equal(controlIdTurnstileDirection("GIVE UP", 13), "unknown");
 });
 
 test("permite a primeira entrada do dia dentro dos dias do plano", () => {

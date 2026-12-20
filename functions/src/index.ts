@@ -8,7 +8,7 @@ import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { buildFitPortalSnapshot } from "./portal-sync.js";
-import { controlIdAccessDate, evaluateControlIdAccess, normalizeAllowedWeekdays } from "./controlid-access-policy.js";
+import { controlIdAccessDate, controlIdTurnstileDirection, evaluateControlIdAccess, normalizeAllowedWeekdays } from "./controlid-access-policy.js";
 import { enrollmentWrites } from "./enrollment.js";
 import { chargeHasActivity, registrationCoversCycle, decidePendingPlanCharges } from "./pending-plan.js";
 import { isPaymentMethod, planInstallments, planPartialPayment } from "./charge-payments.js";
@@ -1287,11 +1287,10 @@ export const controlIdOnline = onRequest({ region }, async (request, response) =
       const turnstileEvent = commandRecord(body.event);
       const eventName = commandText(turnstileEvent.name).toUpperCase().replace(/[ _-]+/gu, " ");
       const eventType = Number(turnstileEvent.type);
-      const turnstileStatus = /TURN LEFT|TURN RIGHT/u.test(eventName) || eventType === 7 || eventType === 8
+      const direction = controlIdTurnstileDirection(eventName, eventType);
+      const turnstileStatus = direction !== "unknown"
         ? "passed"
-        : /GIVE UP|WITHDRAW|DESIST/u.test(eventName) || eventType === 13
-          ? "gave_up"
-          : "unrecognized";
+        : /GIVE UP|WITHDRAW|DESIST/u.test(eventName) || eventType === 13 ? "gave_up" : "unrecognized";
       const uuid = commandText(turnstileEvent.uuid);
       if (!uuid || turnstileStatus === "unrecognized") {
         response.status(200).json({ ok: true, matched: false });
@@ -1306,7 +1305,7 @@ export const controlIdOnline = onRequest({ region }, async (request, response) =
         const studentId = commandText(accessEvent.studentId);
         if (!eventSnapshot.exists || Number(accessEvent.event) !== 7 || !studentId) return { matched: false, studentId: "", studentName: "", status: turnstileStatus };
         const existingStatus = commandText(accessEvent.turnstileStatus);
-        if (existingStatus === "passed" || existingStatus === "gave_up") return { matched: true, studentId, studentName: commandText(accessEvent.studentName) || "Aluno", status: existingStatus };
+        if (existingStatus === "passed" || existingStatus === "gave_up") return { matched: true, studentId, studentName: commandText(accessEvent.studentName) || "Aluno", status: existingStatus, direction: commandText(accessEvent.turnstileDirection) || direction };
         if (turnstileStatus === "gave_up") {
           const dateKey = commandText(accessEvent.dateKey);
           const weekKey = commandText(accessEvent.weekKey);
@@ -1316,13 +1315,13 @@ export const controlIdOnline = onRequest({ region }, async (request, response) =
           transaction.set(dayRef, { entries: Math.max(0, Number(daySnapshot.data()?.entries ?? 0) - 1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
           transaction.set(weekRef, { entries: Math.max(0, Number(weekSnapshot.data()?.entries ?? 0) - 1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
         }
-        transaction.set(eventRef, { turnstileStatus, turnstileEventName: eventName.slice(0, 80), turnstileEventAt: occurredAt.toISOString(), turnstileEventReceivedAt: FieldValue.serverTimestamp(), controlIdAccessEventId: Number.isInteger(Number(body.access_event_id)) ? Number(body.access_event_id) : null }, { merge: true });
-        return { matched: true, studentId, studentName: commandText(accessEvent.studentName) || "Aluno", status: turnstileStatus };
+        transaction.set(eventRef, { turnstileStatus, turnstileDirection: direction, turnstileEventName: eventName.slice(0, 80), turnstileEventAt: occurredAt.toISOString(), turnstileEventReceivedAt: FieldValue.serverTimestamp(), controlIdAccessEventId: Number.isInteger(Number(body.access_event_id)) ? Number(body.access_event_id) : null }, { merge: true });
+        return { matched: true, studentId, studentName: commandText(accessEvent.studentName) || "Aluno", status: turnstileStatus, direction };
       });
-      if (confirmation.matched && confirmation.status === "passed") {
+      if (confirmation.matched && confirmation.status === "passed" && confirmation.direction === "entry") {
         await writeAttendanceSignal({ academyId: gateway.academyId, studentId: confirmation.studentId, studentName: confirmation.studentName, source: "controlid", sourceRef: eventRef.id, occurredAt, label: "Entrada confirmada pela catraca" });
       }
-      response.status(200).json({ ok: true, matched: confirmation.matched, turnstileStatus: confirmation.status });
+      response.status(200).json({ ok: true, matched: confirmation.matched, turnstileStatus: confirmation.status, direction: confirmation.direction ?? direction });
       return;
     }
     response.status(405).json({ error: "Operação não permitida." });

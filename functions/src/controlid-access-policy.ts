@@ -26,6 +26,17 @@ export type ControlIdAccessDecision = {
   allowedWeekdays: number[];
 };
 
+export type ControlIdTurnstileDirection = "entry" | "exit" | "unknown";
+
+/** Control iD reports physical left/right turns; this academy uses anti-clockwise for entry. */
+export function controlIdTurnstileDirection(eventName: unknown, eventType: unknown): ControlIdTurnstileDirection {
+  const name = typeof eventName === "string" ? eventName.toUpperCase().replace(/[ _-]+/gu, " ").trim() : "";
+  const type = Number(eventType);
+  if (name === "TURN LEFT" || type === 7) return "entry";
+  if (name === "TURN RIGHT" || type === 8) return "exit";
+  return "unknown";
+}
+
 const weekdayByIntlName: Record<string, number> = {
   Sun: 0,
   Mon: 1,

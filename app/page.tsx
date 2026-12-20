@@ -5716,16 +5716,16 @@ function StudentWorkoutFeedbackPanel({ feedbacks }: { feedbacks: WorkoutFeedback
   return <section className="student-feedback-history"><header><div><span>RETORNO DO ALUNO</span><h3>Como foram os treinos</h3></div><strong>{feedbacks.length} {feedbacks.length === 1 ? "avaliação" : "avaliações"}</strong></header>{feedbacks.length === 0 ? <p className="student-profile-empty">O aluno ainda não avaliou um treino concluído.</p> : <div>{feedbacks.slice(0, 4).map((item) => <article key={item.id}><div><strong>{displayWorkoutName(item.workoutName)}</strong>{item.comment && <p>{item.comment}</p>}</div><span aria-label={item.rating + " de 5 estrelas"}>{"★".repeat(item.rating)}{"☆".repeat(5 - item.rating)}</span><small>{formatNotificationDate(item.createdAt) || "Data não informada"}</small></article>)}</div>}</section>;
 }
 
-function StudentFrequency({ attendance, executions, canEdit, onManualAttendance }: { attendance: AttendanceRecord[]; executions: WorkoutExecution[]; canEdit?: boolean; onManualAttendance?: (present: boolean) => void }) {
+function StudentFrequency({ attendance, executions }: { attendance: AttendanceRecord[]; executions: WorkoutExecution[] }) {
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
   const visitDates = useMemo(() => new Set([
-    ...attendance.filter((item) => item.status !== "absent").map((item) => item.date).filter(Boolean),
+    ...attendance.filter((item) => item.source === "controlid" && item.status !== "absent").map((item) => item.date).filter(Boolean),
     ...executions.map((item) => dateKeyFromValue(item.completedAt)).filter((item): item is string => Boolean(item)),
   ]), [attendance, executions]);
-  const absenceDates = useMemo(() => new Set(attendance.filter((item) => item.status === "absent" && !visitDates.has(item.date)).map((item) => item.date).filter(Boolean)), [attendance, visitDates]);
+  const absenceDates = useMemo(() => new Set(attendance.filter((item) => item.source === "controlid" && item.status === "absent" && !visitDates.has(item.date)).map((item) => item.date).filter(Boolean)), [attendance, visitDates]);
   const year = calendarMonth.getFullYear();
   const month = calendarMonth.getMonth();
   const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7;
@@ -5736,7 +5736,7 @@ function StudentFrequency({ attendance, executions, canEdit, onManualAttendance 
   });
   const visitsThisMonth = [...visitDates].filter((date) => date.startsWith(`${year}-${String(month + 1).padStart(2, "0")}-`)).length;
   return <section className="student-frequency-panel">
-    <header><div><span>FREQUÊNCIA</span><h3>Presença do aluno</h3><p>Inclui giros confirmados pela catraca, treinos concluídos e presenças em aula.</p></div><strong>{visitDates.size} visitas</strong></header>
+    <header><div><span>FREQUÊNCIA</span><h3>Presença do aluno</h3><p>Conta a entrada confirmada pela catraca ou um treino concluído. A saída fica apenas no histórico.</p></div><strong>{visitDates.size} visitas</strong></header>
     <div className="student-frequency-toolbar"><button type="button" aria-label="Mês anterior" onClick={() => setCalendarMonth(new Date(year, month - 1, 1))}><ChevronLeft /></button><strong>{new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(calendarMonth)}</strong><button type="button" aria-label="Próximo mês" onClick={() => setCalendarMonth(new Date(year, month + 1, 1))}><ChevronRight /></button><span>{visitsThisMonth} no mês</span></div>
     <div className="student-frequency-weekdays" aria-hidden="true">{["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"].map((day) => <span key={day}>{day}</span>)}</div>
     <div className="student-frequency-grid">{cells.map((day, index) => {
@@ -5748,7 +5748,6 @@ function StudentFrequency({ attendance, executions, canEdit, onManualAttendance 
       return <span className={`${visited ? "visited " : ""}${absent ? "absent " : ""}${today ? "today" : ""}`} key={key} title={visited ? "Visita registrada" : absent ? "Falta registrada" : "Sem registro"}><b>{day.getDate()}</b>{(visited || absent) && <i />}</span>;
     })}</div>
     <div className="student-frequency-legend"><span><i className="is-visited" /> Presença confirmada</span><span><i className="is-absent" /> Falta calculada</span><span><i className="is-empty" /> Sem registro</span></div>
-    {canEdit && onManualAttendance && <div className="student-frequency-actions"><small>Se a catraca estiver em manutenção, use um registro manual para corrigir a presença de hoje.</small><div><button type="button" onClick={() => onManualAttendance(true)}>Registrar presença hoje</button><button type="button" onClick={() => onManualAttendance(false)}>Registrar falta hoje</button></div></div>}
   </section>;
 }
 
@@ -6735,24 +6734,6 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     finally { setSendingMessage(false); }
   }
 
-  async function registerManualAttendance(present: boolean) {
-    if (!selectedStudent || !["admin", "teacher"].includes(access.role)) return;
-    const date = todayIso();
-    const record: AttendanceRecord = { id: `signal-manual-${selectedStudent.id}-${date}`, studentId: selectedStudent.id, studentName: selectedStudent.name, classId: null, className: present ? "Presença corrigida pela equipe" : "Falta confirmada pela equipe", date, time: new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date()), status: present ? "present" : "absent", source: "manual", sourceLabel: "Registro manual", sourceRef: access.userId, note: "Ajuste realizado na tela do aluno." };
-    try {
-      if (!db) {
-        const current = readLocalCollection<AttendanceRecord>(access.academyId, "attendance").filter((item) => item.id !== record.id);
-        writeLocalCollection(access.academyId, "attendance", [record, ...current]);
-      } else {
-        if (!functions) throw new Error("Funções indisponíveis");
-        await httpsCallable(functions, "recordManualAttendance")({ academyId: access.academyId, studentId: selectedStudent.id, date, present, note: record.note });
-      }
-      onFeedback(present ? "Presença de hoje registrada manualmente." : "Falta de hoje registrada manualmente.");
-    } catch (error) {
-      onFeedback(withErrorReference("Não foi possível registrar a frequência manual.", error));
-    }
-  }
-
   function generateTemporaryPassword() {
     const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
     const random = crypto.getRandomValues(new Uint32Array(12));
@@ -6910,7 +6891,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
           {selectedStudent ? <>
             <header className="student-detail-header"><div><span>PERFIL DO ALUNO</span><h3>{selectedStudent.name}</h3><p className="student-profile-subtitle">{selectedStudent.email || "E-mail ainda não informado"}</p></div><div className="student-detail-header-actions"><button type="button" className="detail-secondary student-edit-trigger" onClick={openStudentEditor}><Pencil size={14} /> Editar cadastro</button><span className={studentLifecycleStatus(selectedStudent) !== "active" || selectedStudent.accessBlocked ? "detail-status inactive" : "detail-status"}>{selectedStudent.accessBlocked && studentLifecycleStatus(selectedStudent) === "active" ? "Financeiro bloqueado" : studentLifecycleLabel(studentLifecycleStatus(selectedStudent))}</span></div></header>
             <div className="student-profile-overview"><div><small>STATUS DO CADASTRO</small><strong>{selectedStudent.accessBlocked && studentLifecycleStatus(selectedStudent) === "active" ? "Financeiro bloqueado" : studentLifecycleLabel(studentLifecycleStatus(selectedStudent))}</strong></div><div><small>PLANO ATUAL</small><strong>{selectedStudent.plan}</strong></div><div><small>TREINOS ATIVOS</small><strong>{studentWorkouts.length}</strong></div><div><small>AVALIAÇÕES</small><strong>{studentAssessments.length}</strong></div><div><small>ÚLTIMO TREINO</small><strong>{studentExecutions[0] ? displayWorkoutName(studentExecutions[0].workoutName) : "Sem registro"}</strong></div></div>
-             <StudentFrequency attendance={studentAttendance} executions={studentExecutions} canEdit={access.role === "admin" || access.role === "teacher"} onManualAttendance={(present) => void registerManualAttendance(present)} />
+             <StudentFrequency attendance={studentAttendance} executions={studentExecutions} />
              <StudentRankReviewPanel student={selectedStudent} workouts={studentWorkouts} executions={studentExecutions} canPromote={access.role === "admin" || access.role === "teacher"} saving={approvingRank} onPromote={() => void approveNextStudentRank()} />
             <div className="student-profile-sections"><section><span>PROGRAMA ATUAL</span>{studentWorkouts.length > 0 ? studentWorkouts.slice(0, 3).map((workout) => <div className="student-profile-row" key={workout.id}><div><strong>{displayWorkoutName(workout.name)}</strong><small>{workout.exerciseIds.length} exercícios · publicado para o aluno</small></div><em>Ativo</em></div>) : <p className="student-profile-empty">Nenhum treino publicado ainda.</p>}</section><section><span>EVOLUÇÃO FÍSICA</span>{studentAssessments.length > 0 ? <div className="student-profile-metrics"><div><small>Peso atual</small><strong>{studentAssessments[0].weight} kg</strong></div><div><small>Altura</small><strong>{studentAssessments[0].height} cm</strong></div><div><small>Bíceps</small><strong>{studentAssessments[0].biceps ? `${studentAssessments[0].biceps} cm` : "Não informado"}</strong></div><div><small>Gordura</small><strong>{studentAssessments[0].bodyFat ? `${studentAssessments[0].bodyFat}%` : "Não informado"}</strong></div></div> : <p className="student-profile-empty">Nenhuma avaliação física registrada.</p>}</section><section><span>FINANCEIRO</span>{studentCharges.length > 0 ? <div className="student-profile-row"><div><strong>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Há cobrança pendente" : "Pagamentos em dia"}</strong><small>{studentCharges.length} cobrança(s) · próxima: {formatDate(studentCharges[0].dueDate)}</small></div><em>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Acompanhar" : "Regular"}</em></div> : <p className="student-profile-empty">Nenhuma cobrança registrada.</p>}</section></div>
             {activationCodeCard}
