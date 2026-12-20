@@ -39,7 +39,11 @@ body { margin: 0; background: #050606; color: var(--paper); font-family: var(--f
 .pwa-install-action { border: 0; border-radius: 8px; background: var(--bronze-400); color: #17110b; padding: 9px 12px; font-size: 12px; font-weight: 800; }
 .pwa-install-action:focus-visible, .pwa-install-dismiss:focus-visible { outline: 2px solid var(--paper); outline-offset: 2px; }
 .pwa-install-help { grid-column: 1 / -1; margin: 0; border-top: 1px solid rgba(214, 162, 96, .28); padding-top: 9px; color: var(--steel-300); font-size: 10px; line-height: 1.45; }
+.pwa-install-launcher { position: fixed; right: 20px; bottom: 24px; z-index: 89; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--bronze-400); border-radius: 10px; background: #17120e; color: var(--paper); padding: 10px 13px; box-shadow: 0 12px 30px #0008; font-size: 12px; font-weight: 800; cursor: pointer; }
+.pwa-install-launcher:hover { background: #241a12; }
+.pwa-install-launcher:focus-visible { outline: 2px solid var(--paper); outline-offset: 2px; }
 @media (max-width: 640px) { .pwa-install-prompt { right: 12px; bottom: calc(82px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); } }
+@media (max-width: 640px) { .pwa-install-launcher { right: 12px; bottom: calc(82px + env(safe-area-inset-bottom)); } }
 .student-scroll { scrollbar-width: none; }
 button, input { font: inherit; }
 button { min-inline-size: 0; max-inline-size: 100%; cursor: pointer; overflow-wrap: anywhere; touch-action: manipulation; transition: border-color .18s ease, background-color .18s ease, color .18s ease, box-shadow .18s ease, transform .18s ease; }

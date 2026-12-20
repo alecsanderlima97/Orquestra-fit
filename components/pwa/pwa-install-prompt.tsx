@@ -22,6 +22,7 @@ export function PwaInstallPrompt() {
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [ios] = useState(() => typeof window !== "undefined" && isIosDevice());
   const [visible, setVisible] = useState(false);
+  const [showLauncher, setShowLauncher] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
 
   useEffect(() => {
@@ -35,7 +36,10 @@ export function PwaInstallPrompt() {
     // evento de instalação. Isso fazia o botão desaparecer em vários Androids
     // e em todos os iPhones, mesmo com o PWA pronto para ser instalado.
     const dismissed = window.localStorage.getItem("orquestra-fit-pwa-dismissed-v2") === "1";
-    if (dismissed) return;
+    if (dismissed) {
+      window.setTimeout(() => setShowLauncher(true), 0);
+      return;
+    }
 
     const handleInstall = (event: Event) => {
       event.preventDefault();
@@ -57,6 +61,7 @@ export function PwaInstallPrompt() {
   const dismiss = () => {
     window.localStorage.setItem("orquestra-fit-pwa-dismissed-v2", "1");
     setVisible(false);
+    setShowLauncher(true);
   };
 
   const install = async () => {
@@ -68,10 +73,11 @@ export function PwaInstallPrompt() {
     await installEvent.userChoice;
     setInstallEvent(null);
     setVisible(false);
+    setShowLauncher(false);
   };
 
-  return (
-    <aside className="pwa-install-prompt" aria-live="polite">
+  return <>
+    {visible && <aside className="pwa-install-prompt" aria-live="polite">
       <button className="pwa-install-dismiss" type="button" onClick={dismiss} aria-label="Fechar aviso">
         <X size={16} />
       </button>
@@ -83,11 +89,14 @@ export function PwaInstallPrompt() {
         {ios ? (
           <span><Share2 size={13} /> Toque em Compartilhar e depois em “Adicionar à Tela de Início”.</span>
         ) : (
-          <span>Instale no celular para abrir mais rápido, como um aplicativo. O botão fica disponível mesmo quando o navegador ainda não abriu o prompt automático.</span>
+          <span>Adicione o Orquestra Fit à tela inicial para abrir como um aplicativo.</span>
         )}
       </div>
-      <button className="pwa-install-action" type="button" onClick={() => void install()}>{ios ? "Como instalar" : "Baixar aplicativo"}</button>
+      <button className="pwa-install-action" type="button" onClick={() => void install()}>{ios ? "Como adicionar" : "Adicionar à tela inicial"}</button>
       {showHelp && <p className="pwa-install-help">{ios ? "No Safari, toque em Compartilhar → Adicionar à Tela de Início → Adicionar." : "No Chrome, abra o menu ⋮ e escolha Instalar aplicativo ou Adicionar à tela inicial. Se a opção não aparecer, mantenha esta página aberta por alguns segundos e tente novamente."}</p>}
-    </aside>
-  );
+    </aside>}
+    {showLauncher && !visible && <button className="pwa-install-launcher" type="button" onClick={() => { setShowLauncher(false); setShowHelp(false); setVisible(true); }} aria-label="Adicionar o Orquestra Fit à tela inicial">
+      <Download size={15} /> Adicionar à tela inicial
+    </button>}
+  </>;
 }
