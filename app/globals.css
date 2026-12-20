@@ -2845,6 +2845,7 @@ button:not(:disabled):active { transform: translateY(1px) scale(.995); }
 .auth-status { margin: 0; color: #f0c48d; line-height: 1.4; }
 .activation-error { overflow-wrap: anywhere; }
 .activation-error code { font-size: .95em; }
+.activation-guidance { border-color: rgba(217, 174, 88, .44) !important; background: rgba(217, 174, 88, .09) !important; color: #e7bf72 !important; }
 .activation-login-check { display: grid; gap: 5px; margin: 0 0 22px; padding: 13px 14px; border: 1px solid rgba(217, 174, 88, .34); background: rgba(217, 174, 88, .07); color: #d8d1c7; line-height: 1.4; }
 .activation-login-check strong { color: #e7bf72; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
 .activation-login-check span { color: #fff; overflow-wrap: anywhere; }

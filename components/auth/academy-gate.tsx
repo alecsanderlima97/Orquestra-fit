@@ -231,6 +231,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
   const [code, setCode] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [statusKind, setStatusKind] = useState<"guidance" | "technical">("technical");
   const [submitting, setSubmitting] = useState(false);
 
   const providerIds = user.providerData.map((provider) => provider.providerId);
@@ -251,6 +252,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
     setSubmitting(true);
     setStatus(null);
     setErrorCode(null);
+    setStatusKind("technical");
     const normalizedCode = code.trim().toUpperCase();
     const failureStage = "salvar a ativação";
 
@@ -267,8 +269,10 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       const readableCode = typeof firebaseCode === "string" && firebaseCode.trim() ? firebaseCode : errorReference(error);
       console.error("[ativação] Falha no fluxo", { stage: failureStage, code: readableCode });
       const serverMessage = error instanceof Error ? error.message.trim() : "";
+      const userGuidance = ["permission-denied", "already-exists", "failed-precondition", "invalid-argument"].some((code) => readableCode.includes(code));
+      setStatusKind(userGuidance ? "guidance" : "technical");
       setStatus(readableCode.includes("permission-denied")
-        ? "O login não corresponde ao convite. Confira o e-mail, a conta Google ou o usuário informado pela academia e tente novamente."
+        ? "Este código não corresponde ao login de entrada usado. Confira na mensagem recebida qual forma de login foi cadastrada — Google, e-mail ou usuário — ou peça a confirmação ao gestor da academia."
         : readableCode.includes("already-exists")
           ? "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro."
           : readableCode.includes("unavailable") || readableCode.includes("deadline-exceeded")
@@ -276,7 +280,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
             : readableCode.includes("failed-precondition") || readableCode.includes("invalid-argument")
               ? serverMessage || "O código é inválido, expirou ou precisa ser corrigido pela academia."
               : "Não foi possível concluir a ativação agora. Tente novamente em alguns segundos.");
-      setErrorCode(readableCode);
+      setErrorCode(userGuidance ? null : readableCode);
     } finally {
       setSubmitting(false);
     }
@@ -296,7 +300,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         </div>
         <form onSubmit={submit}>
           <label><ShieldCheck size={17} /> Código de ativação<input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} autoComplete="one-time-code" placeholder="Ex.: DF-7K4M2P" required /></label>
-          {status && <p className="auth-status activation-error" role="alert" aria-live="assertive">{status}{errorCode && <><br /><strong>Código do erro: <code>{errorCode}</code></strong><br /><span>Informe este código ao suporte para localizar a falha.</span></>}</p>}
+          {status && <p className={`auth-status activation-error ${statusKind === "guidance" ? "activation-guidance" : ""}`} role={statusKind === "guidance" ? "status" : "alert"} aria-live="assertive">{status}{errorCode && <><br /><strong>Código técnico: <code>{errorCode}</code></strong><br /><span>Informe este código ao suporte para localizar a falha.</span></>}</p>}
           <button type="submit" disabled={submitting}>{submitting ? "Ativando..." : "Ativar acesso"}</button>
         </form>
         <p className="onboarding-note"><CheckCircle2 size={16} /> Este código só pode ser usado uma vez.</p>
