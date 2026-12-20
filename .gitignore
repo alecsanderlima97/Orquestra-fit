@@ -69,4 +69,11 @@ ui-debug.log
 # Configuração local da catraca (não contém credenciais no template)
 /config/controlid-device.local.json
 
+# Android/TWA build outputs and signing material
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/*.keystore
+/android/local.properties
+
 .vercel
