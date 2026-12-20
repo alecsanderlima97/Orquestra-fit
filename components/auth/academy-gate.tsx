@@ -101,7 +101,7 @@ export function AcademyGate({ user, children }: AcademyGateProps) {
   if (!profile?.activeAcademyId) {
     return profile?.accountType === "developer"
       ? <CreateAcademy user={user} onCreated={(nextProfile) => { setProfile(nextProfile); setMember({ role: "admin", active: true }); }} />
-      : <ActivateAccess onActivated={(nextProfile, nextMember) => { setProfile(nextProfile); setMember(nextMember); }} />;
+      : <ActivateAccess user={user} onActivated={(nextProfile, nextMember) => { setProfile(nextProfile); setMember(nextMember); }} />;
   }
   if (!member?.active || !member.role) return <main className="auth-loading">Seu acesso ainda não foi liberado pela academia.</main>;
   if (passwordChangeRequired) return <RequiredPasswordChange user={user} academyId={profile.activeAcademyId} />;
@@ -227,11 +227,18 @@ function RequiredPasswordChange({ user, academyId }: { user: User; academyId: st
   );
 }
 
-function ActivateAccess({ onActivated }: { onActivated: (profile: UserProfile, member: MemberProfile) => void }) {
+function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profile: UserProfile, member: MemberProfile) => void }) {
   const [code, setCode] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const providerIds = user.providerData.map((provider) => provider.providerId);
+  const currentLogin = providerIds.includes("google.com")
+    ? `Conta Google: ${user.email || "não identificada"}`
+    : user.email?.endsWith("@accounts.orquestra-fit.local")
+      ? `Usuário: ${user.displayName || user.email.split("@")[0]}`
+      : `E-mail: ${user.email || "não identificado"}`;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -282,6 +289,11 @@ function ActivateAccess({ onActivated }: { onActivated: (profile: UserProfile, m
         <p>ORQUESTRA FIT</p>
         <h1 id="activation-title">Confirme sua primeira entrada</h1>
         <span>Você já entrou com o login definido pela academia. Agora informe o código recebido para liberar seu perfil; a senha criada é exclusiva do Orquestra Fit.</span>
+        <div className="activation-login-check" role="status">
+          <strong>Login atual</strong>
+          <span>{currentLogin}</span>
+          <small>O código só funciona com o mesmo e-mail, conta Google ou usuário informado pela academia. Se este não for o login correto, volte para a entrada e troque a conta.</small>
+        </div>
         <form onSubmit={submit}>
           <label><ShieldCheck size={17} /> Código de ativação<input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} autoComplete="one-time-code" placeholder="Ex.: DF-7K4M2P" required /></label>
           {status && <p className="auth-status activation-error" role="alert" aria-live="assertive">{status}{errorCode && <><br /><strong>Código do erro: <code>{errorCode}</code></strong><br /><span>Informe este código ao suporte para localizar a falha.</span></>}</p>}
