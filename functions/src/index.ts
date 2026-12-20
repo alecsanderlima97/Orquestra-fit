@@ -975,9 +975,13 @@ async function authenticateControlIdGateway(request: { get(name: string): string
 function controlIdOnlineRoute(request: { path?: string }) {
   const segments = String(request.path ?? "").split("/").filter(Boolean);
   const operation = segments.at(-1) ?? "";
-  const token = segments.at(-2) ?? "";
-  if (!/^(?:push|result|session_is_valid\.fcgi|device_is_alive\.fcgi|new_user_identified\.fcgi|new_pin\.fcgi|new_qrcode\.fcgi)$/u.test(operation)) throw new Error("online_route_invalid");
+  const token = operation === "catra_event" ? segments.at(-4) ?? "" : segments.at(-2) ?? "";
+  if (!/^(?:push|result|session_is_valid\.fcgi|device_is_alive\.fcgi|new_user_identified\.fcgi|new_pin\.fcgi|new_qrcode\.fcgi|catra_event)$/u.test(operation)) throw new Error("online_route_invalid");
   return { operation, token: controlIdOnlineToken(token) };
+}
+
+function controlIdOnlineEventId(gatewayId: string, uuid: string) {
+  return `online-${gatewayId}-${uuid.replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, 120)}`;
 }
 
 async function authenticateControlIdOnline(request: { path?: string }, body: Record<string, unknown>) {
@@ -1133,7 +1137,7 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
   const direction = commandText(deviceData.controlIdTurnstileDirection) === "anticlockwise" ? "anticlockwise" : "clockwise";
   const authorizationAction = controlIdAuthorizationAction(deviceData, direction);
   const uuid = commandText(body.uuid);
-  const eventId = `online-${gateway.gatewayId}-${(uuid || `${userId}-${Date.now()}`).replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, 120)}`;
+  const eventId = controlIdOnlineEventId(gateway.gatewayId, uuid || `${userId}-${Date.now()}`);
   const now = new Date();
   const date = controlIdAccessDate(now);
   const eventRef = firestore.doc(`academies/${gateway.academyId}/accessEvents/${eventId}`);
@@ -1191,6 +1195,7 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
       deviceLogId: eventId,
       event: result.allowed ? 7 : 6,
       accessReason: result.reason,
+      turnstileStatus: result.allowed ? "authorization_pending" : null,
       dailyEntryLimit: result.dailyEntryLimit,
       weeklyVisitLimit: result.weeklyVisitLimit,
       allowedWeekdays: result.allowedWeekdays,
@@ -1211,21 +1216,8 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
       transaction.set(dailyRef, { dateKey: date.dateKey, entries: dailyCount + 1, lastAccessAt: FieldValue.serverTimestamp(), gatewayId: gateway.gatewayId }, { merge: true });
       transaction.set(weeklyRef, { weekKey: date.weekKey, entries: weeklyCount + 1, lastAccessAt: FieldValue.serverTimestamp(), gatewayId: gateway.gatewayId }, { merge: true });
       transaction.set(student.ref, { lastAccessAt: FieldValue.serverTimestamp(), lastAccessSource: "controlid-online", lastAccessEvent: "granted", lastAccessDateKey: date.dateKey, lastAccessWeekKey: date.weekKey }, { merge: true });
-      transaction.set(firestore.doc(`academies/${gateway.academyId}/attendance/${attendanceSignalId("controlid", student.id, date.dateKey)}`), {
-        studentId: student.id,
-        studentName,
-        classId: null,
-        className: "Entrada confirmada pela catraca",
-        date: date.dateKey,
-        time: now.toISOString().slice(11, 19),
-        status: "present",
-        source: "controlid",
-        sourceRef: eventId,
-        sourceLabel: "Catraca Control iD",
-        gatewayId: gateway.gatewayId,
-        updatedAt: FieldValue.serverTimestamp(),
-        controlIdConfirmedAt: FieldValue.serverTimestamp(),
-      }, { merge: true });
+      // A identificação é apenas uma autorização. A presença será gravada
+      // quando o Monitor confirmar o giro físico da catraca.
     }
     return result;
   });
@@ -1289,6 +1281,48 @@ export const controlIdOnline = onRequest({ region }, async (request, response) =
     }
     if ((gateway.operation === "new_user_identified.fcgi" || gateway.operation === "new_pin.fcgi" || gateway.operation === "new_qrcode.fcgi") && request.method === "POST") {
       response.status(200).json(await respondToControlIdIdentification(gateway, body));
+      return;
+    }
+    if (gateway.operation === "catra_event" && request.method === "POST") {
+      const turnstileEvent = commandRecord(body.event);
+      const eventName = commandText(turnstileEvent.name).toUpperCase().replace(/[ _-]+/gu, " ");
+      const eventType = Number(turnstileEvent.type);
+      const turnstileStatus = /TURN LEFT|TURN RIGHT/u.test(eventName) || eventType === 7 || eventType === 8
+        ? "passed"
+        : /GIVE UP|WITHDRAW|DESIST/u.test(eventName) || eventType === 13
+          ? "gave_up"
+          : "unrecognized";
+      const uuid = commandText(turnstileEvent.uuid);
+      if (!uuid || turnstileStatus === "unrecognized") {
+        response.status(200).json({ ok: true, matched: false });
+        return;
+      }
+      const eventRef = firestore.doc(`academies/${gateway.academyId}/accessEvents/${controlIdOnlineEventId(gateway.gatewayId, uuid)}`);
+      const eventTime = Number(turnstileEvent.time ?? body.time);
+      const occurredAt = Number.isFinite(eventTime) && eventTime > 0 ? new Date(eventTime * 1000) : new Date();
+      const confirmation = await firestore.runTransaction(async (transaction) => {
+        const eventSnapshot = await transaction.get(eventRef);
+        const accessEvent = eventSnapshot.data() ?? {};
+        const studentId = commandText(accessEvent.studentId);
+        if (!eventSnapshot.exists || Number(accessEvent.event) !== 7 || !studentId) return { matched: false, studentId: "", studentName: "", status: turnstileStatus };
+        const existingStatus = commandText(accessEvent.turnstileStatus);
+        if (existingStatus === "passed" || existingStatus === "gave_up") return { matched: true, studentId, studentName: commandText(accessEvent.studentName) || "Aluno", status: existingStatus };
+        if (turnstileStatus === "gave_up") {
+          const dateKey = commandText(accessEvent.dateKey);
+          const weekKey = commandText(accessEvent.weekKey);
+          const dayRef = firestore.doc(`academies/${gateway.academyId}/students/${studentId}/accessDays/${dateKey}`);
+          const weekRef = firestore.doc(`academies/${gateway.academyId}/students/${studentId}/accessWeeks/${weekKey}`);
+          const [daySnapshot, weekSnapshot] = await Promise.all([transaction.get(dayRef), transaction.get(weekRef)]);
+          transaction.set(dayRef, { entries: Math.max(0, Number(daySnapshot.data()?.entries ?? 0) - 1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+          transaction.set(weekRef, { entries: Math.max(0, Number(weekSnapshot.data()?.entries ?? 0) - 1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        }
+        transaction.set(eventRef, { turnstileStatus, turnstileEventName: eventName.slice(0, 80), turnstileEventAt: occurredAt.toISOString(), turnstileEventReceivedAt: FieldValue.serverTimestamp(), controlIdAccessEventId: Number.isInteger(Number(body.access_event_id)) ? Number(body.access_event_id) : null }, { merge: true });
+        return { matched: true, studentId, studentName: commandText(accessEvent.studentName) || "Aluno", status: turnstileStatus };
+      });
+      if (confirmation.matched && confirmation.status === "passed") {
+        await writeAttendanceSignal({ academyId: gateway.academyId, studentId: confirmation.studentId, studentName: confirmation.studentName, source: "controlid", sourceRef: eventRef.id, occurredAt, label: "Entrada confirmada pela catraca" });
+      }
+      response.status(200).json({ ok: true, matched: confirmation.matched, turnstileStatus: confirmation.status });
       return;
     }
     response.status(405).json({ error: "Operação não permitida." });
@@ -1385,10 +1419,7 @@ export const controlIdGatewayReport = onRequest({ region }, async (request, resp
         receivedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
       if (studentId && Number(event.event) === 7) {
-        await Promise.all([
-          firestore.doc(`academies/${gateway.academyId}/students/${studentId}`).set({ lastAccessAt: occurredAt || FieldValue.serverTimestamp(), lastAccessSource: "controlid", lastAccessEvent: "granted" }, { merge: true }),
-          writeAttendanceSignal({ academyId: gateway.academyId, studentId, studentName: studentName || "Aluno", source: "controlid", sourceRef: eventId, occurredAt: occurredAt || new Date(), label: "Entrada confirmada pela catraca" }),
-        ]);
+        await firestore.doc(`academies/${gateway.academyId}/students/${studentId}`).set({ lastAccessAt: occurredAt || FieldValue.serverTimestamp(), lastAccessSource: "controlid", lastAccessEvent: "granted" }, { merge: true });
       }
       storedEvents += 1;
     }
@@ -1702,7 +1733,7 @@ export const updateControlIdPlanPolicy = onCall({ region }, async (request) => {
   await requireAdmin(academyId, request.auth.uid, "Somente a gestão pode alterar as regras da catraca.");
   const dailyEntryLimit = Number(payload.dailyEntryLimit);
   const weeklyValue = payload.weeklyVisitLimit == null || payload.weeklyVisitLimit === "" ? null : Number(payload.weeklyVisitLimit);
-  const allowedWeekdays = normalizeAllowedWeekdays(payload.allowedWeekdays);
+  const allowedWeekdays = weeklyValue === null ? [] : normalizeAllowedWeekdays(payload.allowedWeekdays);
   if (!Number.isInteger(dailyEntryLimit) || dailyEntryLimit < 1 || dailyEntryLimit > 10) {
     throw new HttpsError("invalid-argument", "O limite diário deve ser um número inteiro entre 1 e 10.");
   }

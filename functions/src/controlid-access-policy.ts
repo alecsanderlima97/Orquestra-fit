@@ -77,6 +77,12 @@ export function evaluateControlIdAccess(student: ControlIdAccessStudent | null, 
   if (student.controlIdAccessUnlimited === true) {
     return { allowed: true, reason: "allowed", dailyEntryLimit: 0, weeklyVisitLimit: null, allowedWeekdays: [] };
   }
+  // Pela regra da academia, planos sem limite semanal (mensais e familiares)
+  // não podem herdar uma restrição de dias da semana. Só o plano limitado
+  // aplica dias permitidos e quantidade semanal.
+  if (weeklyVisitLimit === null) {
+    return { allowed: true, reason: "allowed", dailyEntryLimit: 0, weeklyVisitLimit: null, allowedWeekdays: [] };
+  }
   if (allowedWeekdays.length > 0 && !allowedWeekdays.includes(date.weekday)) return { allowed: false, reason: "weekday_not_allowed", ...base };
   if (dailyEntryLimit > 0 && counters.dailyCount >= dailyEntryLimit) return { allowed: false, reason: "daily_limit_reached", ...base };
   if (weeklyVisitLimit !== null && counters.weeklyCount >= weeklyVisitLimit) return { allowed: false, reason: "weekly_limit_reached", ...base };

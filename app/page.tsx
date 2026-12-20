@@ -5130,12 +5130,14 @@ function BillingModule({ onFeedback, initialStudentId = "" }: { onFeedback: (mes
     try {
       if (editingPlanId) {
         await updateDoc(doc(db, "academies", access.academyId, "plans", editingPlanId), { ...planValues, updatedBy: access.userId, updatedAt: serverTimestamp() });
+        if (!functions) throw new Error("Serviço seguro indisponível para atualizar os alunos vinculados.");
+        await httpsCallable(functions, "updateControlIdPlanPolicy")({ academyId: access.academyId, planId: editingPlanId, dailyEntryLimit: dailyLimit, weeklyVisitLimit: weeklyLimit, allowedWeekdays: planValues.allowedWeekdays });
       } else {
         await addDoc(collection(db, "academies", access.academyId, "plans"), { ...planValues, active: true, createdBy: access.userId, createdAt: serverTimestamp() });
       }
       setPlanName(""); setPlanPrice(""); setPlanRegistrationFee(""); setPlanInterval("Mensal"); setPlanWeeklyVisitLimit(""); setPlanDailyEntryLimit("1"); setPlanAllowedWeekdays([]); setEditingPlanId(null);
-      onFeedback(editingPlanId ? "Plano atualizado com sucesso." : "Plano cadastrado com sucesso.");
-    } catch { onFeedback("Não foi possível cadastrar o plano."); }
+      onFeedback(editingPlanId ? "Plano atualizado e regra de acesso aplicada aos alunos vinculados." : "Plano cadastrado com sucesso.");
+    } catch { onFeedback(editingPlanId ? "Não foi possível concluir a atualização do plano e propagar a regra. Confira o plano antes de tentar novamente." : "Não foi possível cadastrar o plano."); }
     finally { setSaving(false); }
   }
 
@@ -5734,7 +5736,7 @@ function StudentFrequency({ attendance, executions, canEdit, onManualAttendance 
   });
   const visitsThisMonth = [...visitDates].filter((date) => date.startsWith(`${year}-${String(month + 1).padStart(2, "0")}-`)).length;
   return <section className="student-frequency-panel">
-    <header><div><span>FREQUÊNCIA</span><h3>Presença do aluno</h3><p>Visitas registradas por treino concluído ou presença em aula.</p></div><strong>{visitDates.size} visitas</strong></header>
+    <header><div><span>FREQUÊNCIA</span><h3>Presença do aluno</h3><p>Inclui giros confirmados pela catraca, treinos concluídos e presenças em aula.</p></div><strong>{visitDates.size} visitas</strong></header>
     <div className="student-frequency-toolbar"><button type="button" aria-label="Mês anterior" onClick={() => setCalendarMonth(new Date(year, month - 1, 1))}><ChevronLeft /></button><strong>{new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(calendarMonth)}</strong><button type="button" aria-label="Próximo mês" onClick={() => setCalendarMonth(new Date(year, month + 1, 1))}><ChevronRight /></button><span>{visitsThisMonth} no mês</span></div>
     <div className="student-frequency-weekdays" aria-hidden="true">{["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"].map((day) => <span key={day}>{day}</span>)}</div>
     <div className="student-frequency-grid">{cells.map((day, index) => {
