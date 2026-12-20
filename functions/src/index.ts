@@ -1043,7 +1043,9 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
     student = inviteSnapshot.docs[0] ?? null;
   }
   const studentName = commandText(student?.data()?.name) || commandText(body.user_name) || "Aluno";
-  const direction = commandText((await gatewayDeviceData(gateway.academyId, gateway.gatewayId)).controlIdTurnstileDirection) === "anticlockwise" ? "anticlockwise" : "clockwise";
+  const deviceData = await gatewayDeviceData(gateway.academyId, gateway.gatewayId);
+  const direction = commandText(deviceData.controlIdTurnstileDirection) === "anticlockwise" ? "anticlockwise" : "clockwise";
+  const authorizationAction = controlIdAuthorizationAction(deviceData, direction);
   const uuid = commandText(body.uuid);
   const eventId = `online-${gateway.gatewayId}-${(uuid || `${userId}-${Date.now()}`).replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, 120)}`;
   const now = new Date();
@@ -1111,12 +1113,22 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
     return result;
   });
   const message = controlIdAccessMessages[decision.reason] ?? "Acesso bloqueado. Regularize com a administração.";
-  return { result: { event: decision.allowed ? 7 : 6, user_id: Number.isInteger(userId) ? userId : null, user_name: studentName, user_image: false, portal_id: 1, actions: decision.allowed ? [{ action: "catra", parameters: `allow=${direction}` }] : [], message } };
+  return { result: { event: decision.allowed ? 7 : 6, user_id: Number.isInteger(userId) ? userId : null, user_name: studentName, user_image: false, portal_id: 1, actions: decision.allowed ? [authorizationAction] : [], message } };
 }
 
 async function gatewayDeviceData(academyId: string, gatewayId: string) {
   const snapshot = await firestore.doc(`academies/${academyId}/accessDevices/${gatewayId}`).get();
   return snapshot.data() ?? {};
+}
+
+function controlIdAuthorizationAction(deviceData: Record<string, unknown>, direction: "clockwise" | "anticlockwise") {
+  const model = commandText(deviceData.model).toLowerCase().replace(/[\s_-]+/gu, "");
+  // iDFace não controla o giro diretamente: a liberação passa pelo MAE/SecBox.
+  // A ação catra é exclusiva dos controladores iDBlock.
+  if (model === "idface" || model === "idfacemax" || model === "idflex" || model === "idaccesspro" || model === "idaccessnano") {
+    return { action: "sec_box", parameters: "id=65793, reason=1" };
+  }
+  return { action: "catra", parameters: `allow=${direction}` };
 }
 
 /**
