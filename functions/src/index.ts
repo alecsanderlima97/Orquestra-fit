@@ -757,6 +757,7 @@ export const claimControlIdPairing = onRequest({ region }, async (request, respo
 
 type ControlIdStudentData = {
   name?: unknown;
+  invitedName?: unknown;
   activationCodeId?: unknown;
   controlIdUserId?: unknown;
   controlIdSyncStatus?: unknown;
@@ -771,6 +772,10 @@ function controlIdRegistration(studentId: string, student: ControlIdStudentData)
   const fromInvitation = commandText(student.activationCodeId).toUpperCase();
   const fallback = studentId.replace(/[^A-Za-z0-9_-]/gu, "").slice(0, 48);
   return (fromInvitation || fallback || `FIT-${studentId.slice(0, 12)}`).slice(0, 64);
+}
+
+function controlIdStudentName(student: ControlIdStudentData) {
+  return (commandText(student.name) || commandText(student.invitedName) || "Aluno").slice(0, 120);
 }
 
 type ControlIdRecord = { ref: DocumentReference; data: ControlIdStudentData; kind: "student" | "pending" | "invite" };
@@ -822,7 +827,7 @@ async function queueControlIdStudentSyncForDevices(academyId: string, studentId:
   });
   if (devices.length === 0) return { queued: 0, registration: controlIdRegistration(studentId, student) };
   const registration = controlIdRegistration(studentId, student);
-  const name = (commandText(student.name) || "Aluno").slice(0, 120);
+  const name = controlIdStudentName(student);
   const active = student.active !== false && student.accessBlocked !== true;
   const payload = {
     operation: "upsert_user",
