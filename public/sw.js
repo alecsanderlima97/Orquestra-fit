@@ -1,6 +1,6 @@
 // Incrementado para invalidar os bundles antigos que ainda tentavam gravar a
 // ativação diretamente pelo navegador.
-const CACHE_VERSION = "orquestra-fit-pwa-v2";
+const CACHE_VERSION = "orquestra-fit-pwa-v3";
 const APP_SHELL = ["/offline.html", "/branding/orquestra-cs/system-icon-192.png"];
 
 self.addEventListener("install", (event) => {
