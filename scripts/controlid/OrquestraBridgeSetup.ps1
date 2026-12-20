@@ -79,10 +79,13 @@ $configuration = @{
 # Política física solicitada pela academia: entrada controlada no sentido
 # horário e saída sempre livre no sentido anti-horário. Esses parâmetros são
 # os documentados pela Control iD para o módulo da catraca/SecBox.
+# single_liberate_mode=0 é obrigatório aqui: o valor 1 libera somente a
+# entrada e bloqueia a saída.
 $turnstileConfiguration = @{
   sec_box = @{
     catra_default_fsm = "2"
     catra_side_to_enter = "0"
+    catra_single_liberate_mode = "0"
     catra_timeout = "5000"
   }
 }

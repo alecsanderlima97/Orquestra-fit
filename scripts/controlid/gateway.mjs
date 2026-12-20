@@ -215,11 +215,13 @@ function turnstilePolicyPayload() {
   return {
     // Control iD documenta catra_default_fsm=2 como "saída anti-horária
     // liberada". O sentido de entrada fica definido como horário (0).
-    // Assim, somente a entrada passa pela autorização do Orquestra Fit;
-    // a saída não consome limite diário/semanal.
+    // single_liberate_mode=0 mantém a saída livre; com 1, a Control iD
+    // libera somente a entrada. Assim, somente a entrada passa pela
+    // autorização do Orquestra Fit e a saída não consome limites.
     sec_box: {
       catra_default_fsm: "2",
       catra_side_to_enter: "0",
+      catra_single_liberate_mode: "0",
       catra_timeout: "5000",
     },
   };
