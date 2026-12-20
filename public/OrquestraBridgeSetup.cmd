@@ -2,7 +2,7 @@
 setlocal
 
 set "SCRIPT=%TEMP%\OrquestraBridgeSetup-%RANDOM%.ps1"
-set "URL=https://raw.githubusercontent.com/alecsanderlima97/Orquestra-fit/61e6802/scripts/controlid/OrquestraBridgeSetup.ps1"
+set "URL=https://raw.githubusercontent.com/alecsanderlima97/Orquestra-fit/main/scripts/controlid/OrquestraBridgeSetup.ps1"
 
 echo Orquestra Bridge - configuracao da catraca Control iD
 echo.

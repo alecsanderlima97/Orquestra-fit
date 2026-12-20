@@ -76,17 +76,31 @@ $configuration = @{
   push_server = @{ push_remote_address = [string]$pairing.onlineEndpoint; push_request_timeout = "5000"; push_request_period = "5" }
 }
 
+# Política física solicitada pela academia: entrada controlada no sentido
+# horário e saída sempre livre no sentido anti-horário. Esses parâmetros são
+# os documentados pela Control iD para o módulo da catraca/SecBox.
+$turnstileConfiguration = @{
+  sec_box = @{
+    catra_default_fsm = "2"
+    catra_side_to_enter = "0"
+    catra_timeout = "5000"
+  }
+}
+
 try {
   Invoke-ControlIdJsonPost $DeviceUrl "/set_configuration.fcgi" $configuration $session | Out-Null
+  Invoke-ControlIdJsonPost $DeviceUrl "/set_configuration.fcgi" $turnstileConfiguration $session | Out-Null
 } catch {
   if ($_.Exception.Message -notmatch "Invalid session|sessao invalida") { throw }
   Write-Host "A sessao da catraca expirou; fazendo login novamente e tentando a configuracao outra vez..." -ForegroundColor Yellow
   $session = New-ControlIdSession $DeviceUrl $login $password
   Invoke-ControlIdJsonPost $DeviceUrl "/set_configuration.fcgi" $configuration $session | Out-Null
+  Invoke-ControlIdJsonPost $DeviceUrl "/set_configuration.fcgi" $turnstileConfiguration $session | Out-Null
 }
 
 Write-Host "" 
 Write-Host "Conexao online configurada com sucesso." -ForegroundColor Green
 Write-Host "Gateway: $gatewayId"
 Write-Host "A catraca agora deve consultar o Orquestra Fit por Online Pro + Push." 
+Write-Host "Politica da catraca: entrada horaria controlada; saida anti-horaria sempre livre." -ForegroundColor Green
 Write-Host "Nao feche a tela da catraca durante o primeiro teste. Valide um aluno liberado e um bloqueado." -ForegroundColor Yellow

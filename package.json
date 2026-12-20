@@ -14,6 +14,7 @@
     "controlid:info": "node scripts/controlid/gateway.mjs --info",
     "controlid:pair": "node scripts/controlid/gateway.mjs --pair",
     "controlid:online-config": "node scripts/controlid/gateway.mjs --online-config",
+    "controlid:turnstile-config": "node scripts/controlid/gateway.mjs --turnstile-config",
     "controlid:sync": "node scripts/controlid/gateway.mjs --sync",
     "controlid:watch": "node scripts/controlid/gateway.mjs --watch",
     "test": "npm run build && node --test tests/*.test.mjs",

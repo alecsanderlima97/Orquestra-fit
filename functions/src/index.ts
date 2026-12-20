@@ -840,27 +840,32 @@ type ControlIdStudentData = {
   controlIdSyncStatus?: unknown;
   active?: unknown;
   accessBlocked?: unknown;
+  controlIdAccessUnlimited?: unknown;
   dailyEntryLimit?: unknown;
   weeklyVisitLimit?: unknown;
   allowedWeekdays?: unknown;
 };
 
-function controlIdRegistration(studentId: string, student: ControlIdStudentData) {
+function controlIdRegistration(studentId: string, student: ControlIdStudentData, role: "student" | "teacher" = "student") {
   const fromInvitation = commandText(student.activationCodeId).toUpperCase();
   const fallback = studentId.replace(/[^A-Za-z0-9_-]/gu, "").slice(0, 48);
+  if (role === "teacher") return (`PROF-${fallback || studentId.slice(0, 48)}`).slice(0, 64);
   return (fromInvitation || fallback || `FIT-${studentId.slice(0, 12)}`).slice(0, 64);
 }
 
 function controlIdStudentName(student: ControlIdStudentData) {
-  return (commandText(student.name) || commandText(student.invitedName) || "Aluno").slice(0, 120);
+  return (commandText(student.name) || commandText(student.invitedName) || "Usuário").slice(0, 120);
 }
 
-type ControlIdRecord = { ref: DocumentReference; data: ControlIdStudentData; kind: "student" | "pending" | "invite" };
+type ControlIdRecord = { ref: DocumentReference; data: ControlIdStudentData; kind: "student" | "pending" | "invite" | "teacher" };
 
 async function resolveControlIdRecord(academyId: string, recordId: string): Promise<ControlIdRecord | null> {
   const studentRef = firestore.doc(`academies/${academyId}/students/${recordId}`);
   const studentSnapshot = await studentRef.get();
   if (studentSnapshot.exists) return { ref: studentRef, data: studentSnapshot.data() ?? {}, kind: "student" };
+  const teacherRef = firestore.doc(`academies/${academyId}/teachers/${recordId}`);
+  const teacherSnapshot = await teacherRef.get();
+  if (teacherSnapshot.exists) return { ref: teacherRef, data: teacherSnapshot.data() ?? {}, kind: "teacher" };
   const pendingRef = firestore.doc(`academies/${academyId}/pendingStudents/${recordId}`);
   const pendingSnapshot = await pendingRef.get();
   if (pendingSnapshot.exists) return { ref: pendingRef, data: pendingSnapshot.data() ?? {}, kind: "pending" };
@@ -894,7 +899,7 @@ async function persistControlIdSyncResult(academyId: string, recordId: string, g
   }
 }
 
-async function queueControlIdStudentSyncForDevices(academyId: string, studentId: string, student: ControlIdStudentData, recordRef?: DocumentReference) {
+async function queueControlIdStudentSyncForDevices(academyId: string, studentId: string, student: ControlIdStudentData, recordRef?: DocumentReference, role: "student" | "teacher" = "student") {
   const deviceSnapshot = await firestore.collection(`academies/${academyId}/accessDevices`).where("status", "==", "paired").get();
   const devices = deviceSnapshot.docs.filter((device) => {
     const data = device.data() ?? {};
@@ -902,13 +907,14 @@ async function queueControlIdStudentSyncForDevices(academyId: string, studentId:
     const onlineReady = typeof data.controlIdOnlineTokenHash === "string" && data.controlIdOnlineTokenHash.length >= 64;
     return localReady || onlineReady;
   });
-  if (devices.length === 0) return { queued: 0, registration: controlIdRegistration(studentId, student) };
-  const registration = controlIdRegistration(studentId, student);
+  if (devices.length === 0) return { queued: 0, registration: controlIdRegistration(studentId, student, role) };
+  const registration = controlIdRegistration(studentId, student, role);
   const name = controlIdStudentName(student);
   const active = student.active !== false && student.accessBlocked !== true;
   const payload = {
     operation: "upsert_user",
     studentId,
+    role,
     registration,
     name,
     active,
@@ -1118,7 +1124,11 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
     const inviteSnapshot = await firestore.collection("accessCodes").where("academyId", "==", gateway.academyId).where("controlIdUserId", "==", userId).limit(1).get();
     student = inviteSnapshot.docs[0] ?? null;
   }
-  const studentName = commandText(student?.data()?.name) || commandText(body.user_name) || "Aluno";
+  const teacherSnapshot = !student && Number.isInteger(userId) ? await firestore.collection(`academies/${gateway.academyId}/teachers`).where("controlIdUserId", "==", userId).limit(1).get() : null;
+  const teacher = teacherSnapshot?.docs[0] ?? null;
+  const subject = student ?? teacher;
+  const isTeacher = Boolean(teacher && !student);
+  const studentName = commandText(subject?.data()?.name) || commandText(body.user_name) || (isTeacher ? "Professor" : "Aluno");
   const deviceData = await gatewayDeviceData(gateway.academyId, gateway.gatewayId);
   const direction = commandText(deviceData.controlIdTurnstileDirection) === "anticlockwise" ? "anticlockwise" : "clockwise";
   const authorizationAction = controlIdAuthorizationAction(deviceData, direction);
@@ -1133,6 +1143,37 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
       const existing = existingEvent.data() ?? {};
       const existingReason = commandText(existing.accessReason) || (Number(existing.event) === 7 ? "allowed" : "student_not_linked");
       return { allowed: Number(existing.event) === 7, reason: existingReason, dailyEntryLimit: Number(existing.dailyEntryLimit ?? 1), weeklyVisitLimit: typeof existing.weeklyVisitLimit === "number" ? existing.weeklyVisitLimit : null, allowedWeekdays: normalizeAllowedWeekdays(existing.allowedWeekdays) };
+    }
+
+    if (isTeacher && teacher) {
+      const teacherInTransaction = await transaction.get(teacher.ref);
+      const teacherData = teacherInTransaction.exists ? teacherInTransaction.data() ?? {} : null;
+      const allowed = Boolean(teacherData && teacherData.active !== false && teacherData.accessBlocked !== true);
+      transaction.set(eventRef, {
+        gatewayId: gateway.gatewayId,
+        deviceLogId: eventId,
+        event: allowed ? 7 : 6,
+        accessReason: allowed ? "allowed" : teacherData?.active === false ? "student_inactive" : "access_blocked",
+        dailyEntryLimit: 0,
+        weeklyVisitLimit: null,
+        allowedWeekdays: [],
+        dateKey: date.dateKey,
+        weekKey: date.weekKey,
+        dailyEntryCount: 0,
+        weeklyEntryCount: 0,
+        userId: Number.isInteger(userId) ? userId : null,
+        teacherId: teacher.id,
+        subjectRole: "teacher",
+        studentId: null,
+        studentName,
+        occurredAt: now.toISOString(),
+        deviceOccurredAt: Number.isFinite(Number(body.time)) ? new Date(Number(body.time) * 1000).toISOString() : null,
+        source: "controlid-online",
+        receivedAt: FieldValue.serverTimestamp(),
+        identifierId: Number.isInteger(Number(body.identifier_id)) ? Number(body.identifier_id) : null,
+      }, { merge: true });
+      if (allowed) transaction.set(teacher.ref, { lastAccessAt: FieldValue.serverTimestamp(), lastAccessSource: "controlid-online", lastAccessEvent: "granted" }, { merge: true });
+      return { allowed, reason: allowed ? "allowed" : (teacherData?.active === false ? "student_inactive" : "access_blocked"), dailyEntryLimit: 0, weeklyVisitLimit: null, allowedWeekdays: [] };
     }
 
     const studentInTransaction = student ? await transaction.get(student.ref) : null;
@@ -1438,17 +1479,18 @@ export const queueControlIdStudentSync = onCall({ region }, async (request) => {
   const membership = await activeMembership(academyId, request.auth.uid);
   if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode sincronizar alunos com a catraca.");
   const record = await resolveControlIdRecord(academyId, studentId);
-  if (!record) throw new HttpsError("not-found", "Aluno não encontrado nesta academia.");
-  const result = await queueControlIdStudentSyncForDevices(academyId, studentId, record.data, record.ref);
+  if (!record || !["student", "teacher"].includes(record.kind)) throw new HttpsError("not-found", "Cadastro não encontrado nesta academia.");
+  const result = await queueControlIdStudentSyncForDevices(academyId, studentId, record.data, record.ref, record.kind === "teacher" ? "teacher" : "student");
   if (result.queued === 0) throw new HttpsError("failed-precondition", "Pareie primeiro o computador conectado à catraca.");
   return { ok: true, ...result };
 });
 
 /**
- * Reenvia todos os cadastros já existentes para a catraca pareada. O Fit é
- * a origem dos dados; o equipamento recebe apenas o nome, a matrícula
- * interna e o estado ativo. A operação é idempotente no Control iD porque
- * usa create_or_modify_objects quando o ID numérico já foi associado.
+ * Reenvia todos os cadastros já existentes (alunos e professores) para a
+ * catraca pareada. O Fit é a origem dos dados; o equipamento recebe apenas o
+ * nome, a matrícula interna e o estado ativo. A operação é idempotente no
+ * Control iD porque usa create_or_modify_objects quando o ID numérico já foi
+ * associado.
  */
 export const queueControlIdAllStudentsSync = onCall({ region }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para sincronizar os alunos.");
@@ -1458,19 +1500,23 @@ export const queueControlIdAllStudentsSync = onCall({ region }, async (request) 
   if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", "Somente a gestão pode sincronizar alunos com a catraca.");
   const deviceSnapshot = await firestore.collection(`academies/${academyId}/accessDevices`).where("status", "==", "paired").limit(1).get();
   if (deviceSnapshot.empty) throw new HttpsError("failed-precondition", "Pareie primeiro o computador conectado à catraca.");
-  const [studentsSnapshot, invitesSnapshot] = await Promise.all([
+  const [studentsSnapshot, teachersSnapshot, invitesSnapshot] = await Promise.all([
     firestore.collection(`academies/${academyId}/students`).get(),
+    firestore.collection(`academies/${academyId}/teachers`).get(),
     firestore.collection("accessCodes").where("academyId", "==", academyId).get(),
   ]);
-  const records: Array<{ id: string; data: ControlIdStudentData; ref: DocumentReference }> = studentsSnapshot.docs.map((student) => ({ id: student.id, data: student.data(), ref: student.ref }));
+  const records: Array<{ id: string; data: ControlIdStudentData; ref: DocumentReference; role: "student" | "teacher" }> = studentsSnapshot.docs.map((student) => ({ id: student.id, data: student.data(), ref: student.ref, role: "student" }));
+  teachersSnapshot.docs
+    .filter((teacher) => teacher.data()?.active !== false)
+    .forEach((teacher) => records.push({ id: teacher.id, data: { ...teacher.data(), controlIdAccessUnlimited: true }, ref: teacher.ref, role: "teacher" }));
   const knownIds = new Set(records.map((record) => record.id));
   invitesSnapshot.docs
     .filter((invite) => invite.data()?.active === true && invite.data()?.role === "student")
     .forEach((invite) => {
-      if (!knownIds.has(invite.id)) records.push({ id: invite.id, data: invite.data(), ref: invite.ref });
+      if (!knownIds.has(invite.id)) records.push({ id: invite.id, data: invite.data(), ref: invite.ref, role: "student" });
     });
-  const results = await Promise.all(records.map((record) => queueControlIdStudentSyncForDevices(academyId, record.id, record.data, record.ref)));
-  return { ok: true, students: records.length, queued: results.reduce((total, result) => total + result.queued, 0) };
+  const results = await Promise.all(records.map((record) => queueControlIdStudentSyncForDevices(academyId, record.id, record.data, record.ref, record.role)));
+  return { ok: true, students: records.filter((record) => record.role === "student").length, teachers: records.filter((record) => record.role === "teacher").length, queued: results.reduce((total, result) => total + result.queued, 0) };
 });
 
 /**

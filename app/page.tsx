@@ -2670,8 +2670,16 @@ type RegisteredTeacher = {
   birthDate?: string | null;
   cref?: string | null;
   specialty?: string | null;
+  controlIdUserId?: number | null;
+  controlIdSyncStatus?: "queued" | "synced" | string | null;
   active?: boolean;
 };
+
+function controlIdTeacherStatus(teacher: Pick<RegisteredTeacher, "controlIdUserId" | "controlIdSyncStatus">) {
+  if (Number.isInteger(teacher.controlIdUserId) && (teacher.controlIdSyncStatus === "synced" || teacher.controlIdSyncStatus === "linked")) return `Vinculado · ID ${teacher.controlIdUserId}`;
+  if (teacher.controlIdSyncStatus === "queued" || teacher.controlIdSyncStatus === "pending_confirmation") return "Sincronização pendente";
+  return "Não vinculado";
+}
 
 function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent }: { children: React.ReactNode; profile: "Gestão" | "Professor"; theme?: Theme; onThemeChange?: (theme: Theme) => void; onNewStudent?: () => void }) {
   const access = useAccess();
@@ -5502,7 +5510,7 @@ function TeachersModule({ onFeedback }: { onFeedback: (message: string) => void 
     return onSnapshot(collection(db, "academies", access.academyId, "teachers"), (snapshot) => {
       setTeachers(snapshot.docs.map((teacher) => {
         const data = teacher.data() as Omit<RegisteredTeacher, "id">;
-        return { id: teacher.id, name: data.name ?? "Professor sem nome", email: data.email ?? null, phone: data.phone ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, cref: data.cref ?? null, specialty: data.specialty ?? null, active: data.active !== false };
+        return { id: teacher.id, name: data.name ?? "Professor sem nome", email: data.email ?? null, phone: data.phone ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, cref: data.cref ?? null, specialty: data.specialty ?? null, controlIdUserId: typeof data.controlIdUserId === "number" ? data.controlIdUserId : null, controlIdSyncStatus: data.controlIdSyncStatus ?? null, active: data.active !== false };
       }));
     }, (error) => console.error("Não foi possível carregar os professores.", error));
   }, [access.academyId]);
@@ -5576,7 +5584,7 @@ function TeachersModule({ onFeedback }: { onFeedback: (message: string) => void 
           <div className="directory-list">
             {filteredTeachers.length === 0 ? <div className="directory-empty"><UserRoundCheck /><p>{teachers.length === 0 ? "Nenhum professor cadastrado ainda." : "Nenhum professor encontrado."}</p>{teachers.length === 0 && <small className="directory-empty-hint">Os professores aparecem aqui depois de aceitarem o convite da academia.</small>}</div> : filteredTeachers.map((teacher) => (
               <button className={selectedId === teacher.id ? "directory-row selected" : "directory-row"} key={teacher.id} onClick={() => { setSelectedId(teacher.id); scrollToContent(".student-detail-panel"); }}>
-                <i>{teacher.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</i><span><strong>{teacher.name}</strong><small>{teacher.email || "E-mail ainda não informado"}</small></span><em className={teacher.active === false ? "inactive" : ""}>{teacher.active === false ? "Suspenso" : "Ativo"}</em><ChevronRight />
+                <i>{teacher.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</i><span><strong>{teacher.name}</strong><small>{teacher.email || "E-mail ainda não informado"}</small><small className="directory-controlid-status">Catraca: {controlIdTeacherStatus(teacher)}</small></span><em className={teacher.active === false ? "inactive" : ""}>{teacher.active === false ? "Suspenso" : "Ativo"}</em><ChevronRight />
               </button>
             ))}
           </div>
@@ -6800,9 +6808,10 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     if (!functions) { onFeedback("O conector seguro da catraca ainda não está configurado."); return; }
     setSyncingControlIdSelection(true);
     try {
-      const result = await httpsCallable<{ academyId: string }, { ok: boolean; students: number; queued: number }>(functions, "queueControlIdAllStudentsSync")({ academyId: access.academyId });
+      const result = await httpsCallable<{ academyId: string }, { ok: boolean; students: number; teachers?: number; queued: number }>(functions, "queueControlIdAllStudentsSync")({ academyId: access.academyId });
       setSelectedControlIdStudents([]);
-      onFeedback(`${result.data.students} aluno(s) enviados para sincronização. O status será atualizado quando a catraca confirmar.`);
+      const teacherMessage = result.data.teachers ? ` e ${result.data.teachers} professor(es)` : "";
+      onFeedback(`${result.data.students} aluno(s)${teacherMessage} enviados para sincronização. O status será atualizado quando a catraca confirmar.`);
     } catch (error) {
       const code = (error as { code?: string }).code;
       onFeedback(code === "functions/failed-precondition" ? "Pareie primeiro o computador conectado à catraca." : "Não foi possível sincronizar os alunos agora.");
@@ -6870,7 +6879,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
       </section>
       <section className={`directory-layout${editingStudent ? " is-editing-student" : ""}`}>
         <article className="workspace-panel directory-panel">
-          <header><div><span>CADASTROS DA ACADEMIA</span><h3>{filteredStudents.length} de {visibleDirectoryStudents.length} alunos</h3></div>{access.role === "admin" && <div className="directory-controlid-actions compact-actions"><small className="compact-actions-note">{selectedControlIdStudents.length ? `${selectedControlIdStudents.length} selecionado(s)` : "Marque alunos para sincronizar"}</small><button type="button" onClick={() => void syncSelectedStudentsWithControlId()} disabled={syncingControlIdSelection || selectedControlIdStudents.length === 0}>{syncingControlIdSelection ? "Sincronizando..." : "Sincronizar selecionados"}</button><button type="button" onClick={() => void syncAllStudentsWithControlId()} disabled={syncingControlIdSelection || visibleDirectoryStudents.length === 0}>{syncingControlIdSelection ? "Aguarde..." : "Sincronizar todos"}</button></div>}</header>
+          <header><div><span>CADASTROS DA ACADEMIA</span><h3>{filteredStudents.length} de {visibleDirectoryStudents.length} alunos</h3></div>{access.role === "admin" && <div className="directory-controlid-actions compact-actions"><small className="compact-actions-note">{selectedControlIdStudents.length ? `${selectedControlIdStudents.length} selecionado(s)` : "Marque alunos para sincronizar"}</small><button type="button" onClick={() => void syncSelectedStudentsWithControlId()} disabled={syncingControlIdSelection || selectedControlIdStudents.length === 0}>{syncingControlIdSelection ? "Sincronizando..." : "Sincronizar selecionados"}</button><button type="button" onClick={() => void syncAllStudentsWithControlId()} disabled={syncingControlIdSelection || (visibleDirectoryStudents.length === 0 && teachers.length === 0)}>{syncingControlIdSelection ? "Aguarde..." : "Sincronizar todos (alunos + professores)"}</button></div>}</header>
           <div className="workspace-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} type="search" aria-label="Buscar por nome, login, CPF ou telefone" placeholder="Nome, e-mail, usuário, CPF ou telefone" /></div>
           {access.role === "admin" && <>
             <div className="student-program-counts" aria-label="Quantidade de alunos por programa">

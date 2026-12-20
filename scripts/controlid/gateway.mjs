@@ -19,6 +19,7 @@ function printHelp() {
     "  npm run controlid:info    consulta informações autenticadas do equipamento",
     "  npm run controlid:pair    vincula este computador à academia usando um código de uso único",
     "  npm run controlid:online-config  ativa o modo Online Pro e Push uma vez",
+    "  npm run controlid:turnstile-config  configura entrada horária controlada e saída anti-horária livre",
     "  npm run controlid:sync    sincroniza usuários e eventos de acesso uma vez",
     "  npm run controlid:watch   mantém a sincronização ativa neste computador",
     "",
@@ -205,8 +206,45 @@ async function configureOnline(config) {
     general: { online: "1", local_identification: "1", ihm_enterprise_mode: "0" },
     push_server: { push_remote_address: config.onlineEndpoint, push_request_timeout: "5000", push_request_period: "5" },
   }, {}, session);
+  await configureTurnstileWithSession(config, session);
   await saveLocalConfig({ onlineConfiguredAt: new Date().toISOString(), onlineServerId: serverId });
-  return { onlineEndpoint: config.onlineEndpoint, onlineServerId: serverId, mode: "pro", push: true };
+  return { onlineEndpoint: config.onlineEndpoint, onlineServerId: serverId, mode: "pro", push: true, turnstile: turnstilePolicySummary() };
+}
+
+function turnstilePolicyPayload() {
+  return {
+    // Control iD documenta catra_default_fsm=2 como "saída anti-horária
+    // liberada". O sentido de entrada fica definido como horário (0).
+    // Assim, somente a entrada passa pela autorização do Orquestra Fit;
+    // a saída não consome limite diário/semanal.
+    sec_box: {
+      catra_default_fsm: "2",
+      catra_side_to_enter: "0",
+      catra_timeout: "5000",
+    },
+  };
+}
+
+function turnstilePolicySummary() {
+  return {
+    entry: "clockwise",
+    exit: "anticlockwise",
+    exitAlwaysOpen: true,
+    entryControlledByFit: true,
+    releaseTimeoutMs: 5000,
+  };
+}
+
+async function configureTurnstileWithSession(config, session) {
+  await jsonRequest(config, "/set_configuration.fcgi", turnstilePolicyPayload(), {}, session);
+  return turnstilePolicySummary();
+}
+
+async function configureTurnstile(config) {
+  const session = await login(config);
+  const policy = await configureTurnstileWithSession(config, session);
+  await saveLocalConfig({ turnstileConfiguredAt: new Date().toISOString(), turnstilePolicy: policy });
+  return policy;
 }
 
 async function loadAccessLogs(config, session) {
@@ -329,7 +367,7 @@ function safeSystemInfo(value) {
 
 async function main() {
   if (args.has("--help") || args.has("-h")) return printHelp();
-  const mode = args.has("--info") ? "info" : args.has("--pair") ? "pair" : args.has("--online-config") ? "online-config" : args.has("--watch") ? "watch" : args.has("--sync") ? "sync" : "check";
+  const mode = args.has("--info") ? "info" : args.has("--pair") ? "pair" : args.has("--online-config") ? "online-config" : args.has("--turnstile-config") ? "turnstile-config" : args.has("--watch") ? "watch" : args.has("--sync") ? "sync" : "check";
   const config = await loadConfig();
   const result = { mode, deviceUrl: config.baseUrl, model: config.model, accessCommandsEnabled: false };
   if (mode === "pair") {
@@ -339,6 +377,10 @@ async function main() {
   }
   if (mode === "online-config") {
     console.log(JSON.stringify({ mode, ...(await configureOnline(config)), accessCommandsEnabled: false }, null, 2));
+    return;
+  }
+  if (mode === "turnstile-config") {
+    console.log(JSON.stringify({ mode, turnstile: await configureTurnstile(config), accessCommandsEnabled: false }, null, 2));
     return;
   }
   if (mode === "sync") {
