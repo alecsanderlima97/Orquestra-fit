@@ -13,6 +13,11 @@ function isIosDevice() {
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
+function isSafariBrowser() {
+  const userAgent = window.navigator.userAgent;
+  return /safari/i.test(userAgent) && !/crios|fxios|edgios|opios/i.test(userAgent);
+}
+
 function isStandalone() {
   return window.matchMedia("(display-mode: standalone)").matches ||
     Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
@@ -21,6 +26,7 @@ function isStandalone() {
 export function PwaInstallPrompt() {
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [ios] = useState(() => typeof window !== "undefined" && isIosDevice());
+  const [iosSafari] = useState(() => typeof window !== "undefined" && isSafariBrowser());
   const [visible, setVisible] = useState(false);
   const [showLauncher, setShowLauncher] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -70,11 +76,25 @@ export function PwaInstallPrompt() {
       return;
     }
     await installEvent.prompt();
-    await installEvent.userChoice;
+    const choice = await installEvent.userChoice;
     setInstallEvent(null);
+    if (choice.outcome === "accepted") {
+      setVisible(false);
+      setShowLauncher(false);
+      return;
+    }
+
+    // Se o usuário fechar o diálogo nativo, o botão continua disponível para
+    // que ele possa tentar novamente sem recarregar a página.
     setVisible(false);
-    setShowLauncher(false);
+    setShowLauncher(true);
   };
+
+  const installHelp = ios
+    ? iosSafari
+      ? "No Safari: toque em Compartilhar → Adicionar à Tela de Início → Adicionar."
+      : "No iPhone, abra este endereço no Safari. Depois toque em Compartilhar → Adicionar à Tela de Início → Adicionar."
+    : "No Chrome, abra o menu ⋮ e escolha Instalar aplicativo ou Adicionar à tela inicial. Se a opção não aparecer, mantenha esta página aberta por alguns segundos e tente novamente.";
 
   return <>
     {visible && <aside className="pwa-install-prompt" aria-live="polite">
@@ -92,8 +112,8 @@ export function PwaInstallPrompt() {
           <span>Adicione o Orquestra Fit à tela inicial para abrir como um aplicativo.</span>
         )}
       </div>
-      <button className="pwa-install-action" type="button" onClick={() => void install()}>{ios ? "Como adicionar" : "Adicionar à tela inicial"}</button>
-      {showHelp && <p className="pwa-install-help">{ios ? "No Safari, toque em Compartilhar → Adicionar à Tela de Início → Adicionar." : "No Chrome, abra o menu ⋮ e escolha Instalar aplicativo ou Adicionar à tela inicial. Se a opção não aparecer, mantenha esta página aberta por alguns segundos e tente novamente."}</p>}
+      <button className="pwa-install-action" type="button" onClick={() => void install()}>{ios ? "Ver como instalar" : "Adicionar à tela inicial"}</button>
+      {showHelp && <p className="pwa-install-help">{installHelp}</p>}
     </aside>}
     {showLauncher && !visible && <button className="pwa-install-launcher" type="button" onClick={() => { setShowLauncher(false); setShowHelp(false); setVisible(true); }} aria-label="Adicionar o Orquestra Fit à tela inicial">
       <Download size={15} /> Adicionar à tela inicial
