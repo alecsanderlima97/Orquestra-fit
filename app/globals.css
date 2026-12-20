@@ -30,20 +30,6 @@
 * { box-sizing: border-box; }
 html { background: #050606; scrollbar-width: thin; scrollbar-gutter: stable; }
 body { margin: 0; background: #050606; color: var(--paper); font-family: var(--font-sans); letter-spacing: 0; }
-.pwa-install-prompt { position: fixed; right: 20px; bottom: 24px; z-index: 90; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: min(390px, calc(100vw - 40px)); border: 1px solid var(--bronze-400); border-radius: 14px; background: linear-gradient(135deg, #241a12, #111416 68%); padding: 14px 16px; box-shadow: 0 18px 48px #000b, 0 0 24px #b6814933; }
-.pwa-install-dismiss { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 25px; height: 25px; border: 0; background: transparent; color: var(--steel-500); }
-.pwa-install-icon { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--bronze-400); border-radius: 10px; color: var(--bronze-300); background: #17120e; }
-.pwa-install-copy { display: grid; gap: 4px; padding-right: 8px; }
-.pwa-install-copy strong { color: var(--paper); font-size: 13px; }
-.pwa-install-copy span { display: inline-flex; align-items: center; gap: 5px; color: var(--steel-300); font-size: 11px; line-height: 1.4; }
-.pwa-install-action { border: 0; border-radius: 8px; background: var(--bronze-400); color: #17110b; padding: 9px 12px; font-size: 12px; font-weight: 800; }
-.pwa-install-action:focus-visible, .pwa-install-dismiss:focus-visible { outline: 2px solid var(--paper); outline-offset: 2px; }
-.pwa-install-help { grid-column: 1 / -1; margin: 0; border-top: 1px solid rgba(214, 162, 96, .28); padding-top: 9px; color: var(--steel-300); font-size: 10px; line-height: 1.45; }
-.pwa-install-launcher { position: fixed; right: 20px; bottom: 24px; z-index: 89; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--bronze-400); border-radius: 10px; background: #17120e; color: var(--paper); padding: 10px 13px; box-shadow: 0 12px 30px #0008; font-size: 12px; font-weight: 800; cursor: pointer; }
-.pwa-install-launcher:hover { background: #241a12; }
-.pwa-install-launcher:focus-visible { outline: 2px solid var(--paper); outline-offset: 2px; }
-@media (max-width: 640px) { .pwa-install-prompt { right: 12px; bottom: calc(82px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); } }
-@media (max-width: 640px) { .pwa-install-launcher { right: 12px; bottom: calc(82px + env(safe-area-inset-bottom)); } }
 .student-scroll { scrollbar-width: none; }
 button, input { font: inherit; }
 button { min-inline-size: 0; max-inline-size: 100%; cursor: pointer; overflow-wrap: anywhere; touch-action: manipulation; transition: border-color .18s ease, background-color .18s ease, color .18s ease, box-shadow .18s ease, transform .18s ease; }
@@ -2854,6 +2840,13 @@ button:not(:disabled):active { transform: translateY(1px) scale(.995); }
 .activation-login-check strong { color: #e7bf72; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
 .activation-login-check span { color: #fff; overflow-wrap: anywhere; }
 .activation-login-check small { color: #bcb7ae; font-size: 12px; }
+.activation-cpf-fallback { display: grid; gap: 10px; margin-top: 18px; padding: 16px; border: 1px solid rgba(217, 174, 88, .45); border-radius: 10px; background: rgba(217, 174, 88, .08); }
+.activation-cpf-fallback strong { color: #f0c877; font-size: 13px; }
+.activation-cpf-fallback p { margin: 0; color: #c5c0b7; font-size: 12px; line-height: 1.5; }
+.activation-cpf-fallback label { display: grid; gap: 6px; color: #ddd6cc; font-size: 11px; font-weight: 700; }
+.activation-cpf-fallback input { min-height: 42px; border: 1px solid rgba(217, 174, 88, .42); border-radius: 7px; background: #101315; color: #fff; padding: 10px 12px; }
+.activation-cpf-fallback button { min-height: 42px; border: 0; border-radius: 7px; background: #d9ae58; color: #19130d; font-weight: 800; cursor: pointer; }
+.activation-cpf-fallback button:disabled { opacity: .6; cursor: wait; }
 .auth-loading { min-height: 100vh; display: grid; place-items: center; background: #111110; color: #f4f1ec; }
 .onboarding-note { display: flex; align-items: center; gap: 8px; margin: 22px 0 0; color: #bcb7ae; font-size: 13px; }
 .onboarding-note svg { color: #d9ae58; flex: 0 0 auto; }

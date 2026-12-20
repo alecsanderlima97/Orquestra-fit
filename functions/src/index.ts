@@ -302,6 +302,7 @@ export const claimInvitation = onCall({ region }, async (request) => {
   const authContext = request.auth;
 
   const rawCode = commandText((request.data as { code?: unknown } | null)?.code);
+  const requestedCpf = commandText((request.data as { cpf?: unknown } | null)?.cpf);
   const codeId = rawCode.toUpperCase();
   if (!/^DF-[A-Z0-9]{8}$/u.test(codeId)) {
     throw new HttpsError("invalid-argument", "O código de ativação é inválido ou está incompleto.");
@@ -332,23 +333,6 @@ export const claimInvitation = onCall({ region }, async (request) => {
     const invitedEmail = commandText(invitation.invitedEmail).toLowerCase();
     const invitedUsername = commandText(invitation.invitedUsername).toLowerCase();
     const loginMethod = commandText(invitation.loginMethod);
-    const provider = typeof authContext.token.firebase === "object" && authContext.token.firebase !== null
-      ? commandText((authContext.token.firebase as Record<string, unknown>).sign_in_provider)
-      : "";
-    const identityMatches = loginMethod === "username"
-      ? Boolean(invitedUsername) && authEmail === `${invitedUsername}@accounts.orquestra-fit.local` && provider === "password"
-      : loginMethod === "google"
-        ? Boolean(invitedEmail) && invitedEmail === authEmail && provider === "google.com"
-        : loginMethod === "email_password"
-          ? Boolean(invitedEmail) && invitedEmail === authEmail && provider === "password"
-          : !invitedEmail || invitedEmail === authEmail;
-    if (!identityMatches) {
-      throw new HttpsError("permission-denied", "Entre com o mesmo e-mail informado pela academia.");
-    }
-    if (role === "student" && invitation.registrationStatus === "pending_completion") {
-      throw new HttpsError("failed-precondition", "A academia ainda precisa completar o cadastro deste aluno antes da ativação.");
-    }
-
     let invitationCpf: string | null = null;
     if (role === "student" && typeof invitation.cpf === "string" && invitation.cpf.trim()) {
       try {
@@ -357,6 +341,36 @@ export const claimInvitation = onCall({ region }, async (request) => {
         throw new HttpsError("invalid-argument", (error as Error).message);
       }
     }
+    let fallbackCpf: string | null = null;
+    if (requestedCpf) {
+      try {
+        fallbackCpf = normalizeStudentCpf(requestedCpf);
+      } catch (error) {
+        throw new HttpsError("invalid-argument", (error as Error).message);
+      }
+    }
+    const provider = typeof authContext.token.firebase === "object" && authContext.token.firebase !== null
+      ? commandText((authContext.token.firebase as Record<string, unknown>).sign_in_provider)
+      : "";
+    // Na primeira ativação, o CPF + código validam o convite mesmo se o aluno
+    // tiver digitado o e-mail/usuário errado. Isso só vale para alunos ainda
+    // pendentes; contas já ativas não passam por este caminho.
+    const cpfFallbackMatches = role === "student" && Boolean(invitationCpf && fallbackCpf && invitationCpf === fallbackCpf) &&
+      ["password", "google.com", "microsoft.com", "facebook.com"].includes(provider);
+    const identityMatches = cpfFallbackMatches || (loginMethod === "username"
+      ? Boolean(invitedUsername) && authEmail === `${invitedUsername}@accounts.orquestra-fit.local` && provider === "password"
+      : loginMethod === "google"
+        ? Boolean(invitedEmail) && invitedEmail === authEmail && provider === "google.com"
+        : loginMethod === "email_password"
+          ? Boolean(invitedEmail) && invitedEmail === authEmail && provider === "password"
+          : !invitedEmail || invitedEmail === authEmail);
+    if (!identityMatches) {
+      throw new HttpsError("permission-denied", "O login não corresponde ao convite. Confira os dados informados pela academia ou use o CPF cadastrado para confirmar a primeira entrada.");
+    }
+    if (role === "student" && invitation.registrationStatus === "pending_completion") {
+      throw new HttpsError("failed-precondition", "A academia ainda precisa completar o cadastro deste aluno antes da ativação.");
+    }
+
     const cpfClaim = invitationCpf ? cpfClaimRef(academyId, invitationCpf) : null;
     const cpfClaimSnapshot = cpfClaim ? await transaction.get(cpfClaim) : null;
     let previousCpfCodeSnapshot: { exists: boolean; data: () => Record<string, unknown> | undefined } | null = null;
@@ -398,13 +412,21 @@ export const claimInvitation = onCall({ region }, async (request) => {
     const tokenName = commandText(authContext.token.name);
     const fallbackName = authEmail ?? "Usuário";
     const displayName = invitedName || tokenName || fallbackName;
-    const syntheticEmail = authEmail?.endsWith("@accounts.orquestra-fit.local") === true;
+    const syntheticUsernameEmail = authEmail?.endsWith("@accounts.orquestra-fit.local") === true;
+    const syntheticCpfEmail = authEmail?.endsWith("@cpf.accounts.orquestra-fit.local") === true;
+    const syntheticEmail = syntheticUsernameEmail || syntheticCpfEmail;
     const accountEmail = syntheticEmail ? null : authEmail;
+    const actualLoginMethod = cpfFallbackMatches
+      ? syntheticCpfEmail ? null : provider === "google.com" ? "google" : syntheticUsernameEmail ? "username" : provider === "password" ? "email_password" : null
+      : loginMethod || null;
+    const actualUsername = actualLoginMethod === "username" ? tokenName || invitedUsername || null : null;
+    const actualLoginIdentifier = syntheticCpfEmail && invitationCpf ? invitationCpf : actualLoginMethod === "username" ? actualUsername : actualLoginMethod === "google" ? authEmail : actualLoginMethod === "email_password" ? authEmail : invitedEmail || accountEmail;
     const baseMember = {
       userId,
       displayName,
       email: accountEmail,
-      ...(syntheticEmail ? { username: tokenName || null } : {}),
+      ...(syntheticUsernameEmail ? { username: tokenName || null } : {}),
+      ...(syntheticCpfEmail ? { cpfLogin: true } : {}),
       role,
       active: true,
       activationCodeId: codeId,
@@ -425,6 +447,7 @@ export const claimInvitation = onCall({ region }, async (request) => {
       claimedBy: userId,
       claimedAt: timestamp,
       ...(cpfClaim ? { cpfClaimId: cpfClaim.id } : {}),
+      ...(cpfFallbackMatches ? { cpfFallbackUsed: true, cpfFallbackAt: timestamp, loginMethodUsed: actualLoginMethod } : {}),
     });
     transaction.set(memberRef, baseMember, { merge: true });
 
@@ -433,9 +456,11 @@ export const claimInvitation = onCall({ region }, async (request) => {
         userId,
         name: displayName,
         email: invitation.contactEmail ? commandText(invitation.contactEmail).toLowerCase() : invitedEmail || accountEmail,
-        ...(syntheticEmail ? { username: tokenName || null } : {}),
-        ...(loginMethod ? { loginMethod } : {}),
-        loginIdentifier: loginMethod === "username" ? invitedUsername || null : invitedEmail || accountEmail,
+         ...(actualUsername ? { username: actualUsername } : {}),
+         ...(actualLoginMethod ? { loginMethod: actualLoginMethod } : {}),
+         ...(syntheticCpfEmail ? { cpfLogin: true } : {}),
+         ...(cpfFallbackMatches ? { loginMethodConfigured: loginMethod || null, cpfVerifiedAt: timestamp } : {}),
+         loginIdentifier: actualLoginIdentifier,
         plan: invitation.plan ?? null,
         planId: invitation.planId ?? null,
         planInterval: invitation.planInterval ?? null,
@@ -476,7 +501,7 @@ export const claimInvitation = onCall({ region }, async (request) => {
         name: displayName,
         email: invitedEmail || accountEmail,
         phone: invitation.phone ?? null,
-        cpf: invitation.cpf ?? null,
+        cpf: invitationCpf,
         birthDate: invitation.birthDate ?? null,
         cref: invitation.cref ?? null,
         specialty: invitation.specialty ?? null,
@@ -520,6 +545,57 @@ export const claimInvitation = onCall({ region }, async (request) => {
   }
 
   return { ok: true, academyId: result.academyId, role: result.role };
+});
+
+/**
+ * Confere CPF + código antes de criar uma conta de primeira entrada por CPF.
+ * Não retorna nome, e-mail ou dados da academia: o código continua sendo o
+ * segredo de uso único e a confirmação final permanece em claimInvitation.
+ */
+export const validateCpfActivation = onCall({ region }, async (request) => {
+  const payload = (request.data ?? {}) as { code?: unknown; cpf?: unknown };
+  const codeId = commandText(payload.code).toUpperCase();
+  if (!/^DF-[A-Z0-9]{8}$/u.test(codeId)) throw new HttpsError("invalid-argument", "Informe um código de ativação válido.");
+  let cpf: string | null = null;
+  try { cpf = normalizeStudentCpf(payload.cpf); }
+  catch (error) { throw new HttpsError("invalid-argument", (error as Error).message); }
+  if (!cpf) throw new HttpsError("invalid-argument", "Informe o CPF cadastrado pela academia.");
+
+  const codeRef = firestore.doc(`accessCodes/${codeId}`);
+  return firestore.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(codeRef);
+    if (!snapshot.exists || snapshot.data()?.active !== true || snapshot.data()?.role !== "student") {
+      throw new HttpsError("failed-precondition", "O código não está disponível para primeira ativação.");
+    }
+    const invitation = snapshot.data() as Record<string, unknown>;
+    const expiresAt = expiresAtDate(invitation.expiresAt);
+    if (expiresAt && !Number.isNaN(expiresAt.getTime()) && expiresAt.getTime() <= Date.now()) {
+      throw new HttpsError("failed-precondition", "Esse código expirou. Peça à academia um novo código.");
+    }
+    const blockedUntil = expiresAtDate(invitation.cpfFallbackBlockedUntil);
+    if (blockedUntil && blockedUntil.getTime() > Date.now()) {
+      throw new HttpsError("resource-exhausted", "Muitas tentativas de CPF. Aguarde alguns minutos e tente novamente.");
+    }
+    let invitationCpf: string | null = null;
+    try { invitationCpf = normalizeStudentCpf(invitation.cpf); }
+    catch { throw new HttpsError("failed-precondition", "Este cadastro ainda não possui CPF para ativação. Peça à academia para completar o cadastro."); }
+    if (!invitationCpf) throw new HttpsError("failed-precondition", "Este cadastro ainda não possui CPF para ativação. Peça à academia para completar o cadastro.");
+    const attempts = Number.isInteger(invitation.cpfFallbackAttempts) ? Number(invitation.cpfFallbackAttempts) : 0;
+    if (invitationCpf !== cpf) {
+      const nextAttempts = attempts + 1;
+      transaction.update(codeRef, {
+        cpfFallbackAttempts: nextAttempts,
+        ...(nextAttempts >= 5 ? { cpfFallbackBlockedUntil: new Date(Date.now() + 15 * 60 * 1000) } : {}),
+        cpfFallbackLastAttemptAt: FieldValue.serverTimestamp(),
+      });
+      throw new HttpsError("permission-denied", "O CPF não corresponde ao código informado. Confira os dados recebidos da academia.");
+    }
+    if (invitation.registrationStatus === "pending_completion") {
+      throw new HttpsError("failed-precondition", "A academia ainda precisa completar o cadastro antes da ativação.");
+    }
+    transaction.update(codeRef, { cpfFallbackValidatedAt: FieldValue.serverTimestamp() });
+    return { ok: true };
+  });
 });
 
 /**
@@ -1747,9 +1823,10 @@ export const createMemberInvitation = onCall({ region }, async (request) => {
   }
 
   let normalizedCpf: string | null = null;
-  if (role === "student") {
+  if (role === "student" || role === "teacher") {
     try { normalizedCpf = normalizeStudentCpf(payload.cpf); }
     catch (error) { throw new HttpsError("invalid-argument", (error as Error).message); }
+    if (!normalizedCpf) throw new HttpsError("invalid-argument", "Informe o CPF para identificar este cadastro.");
   }
 
   let plan: { id: string; name: string; price: number; registrationFee: number; interval: string; weeklyVisitLimit: number | null; dailyEntryLimit: number; allowedWeekdays: number[] } | null = null;
@@ -1827,7 +1904,7 @@ export const createMemberInvitation = onCall({ region }, async (request) => {
         discountType: discount?.type ?? null, discountValue: discount?.value ?? 0, anatomyProfile,
         registrationStatus,
         ...(cpfClaim ? { cpfClaimId: cpfClaim.id } : {}),
-      } : { phone, cpf: optionalText(payload.cpf, 20), birthDate, cref: optionalText(payload.cref, 40), specialty: optionalText(payload.specialty, 120) }),
+      } : { phone, cpf: normalizedCpf, birthDate, cref: optionalText(payload.cref, 40), specialty: optionalText(payload.specialty, 120) }),
       active: true, expiresAt: activationExpiresAt, createdBy: actorUid, createdAt: now,
     };
     transaction.create(codeRef, codeData);

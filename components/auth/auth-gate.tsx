@@ -4,12 +4,14 @@ import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { FacebookAuthProvider, GoogleAuthProvider, OAuthProvider, browserLocalPersistence, createUserWithEmailAndPassword, getRedirectResult, onAuthStateChanged, sendPasswordResetEmail, setPersistence, signInWithEmailAndPassword, signInWithPopup, signInWithRedirect, updateProfile, User } from "firebase/auth";
 import { Activity, ArrowRight, Dumbbell, Eye, EyeOff, HeartPulse, LockKeyhole, LogIn, Mail, PersonStanding, Trophy, Volume2, VolumeX } from "lucide-react";
 import { loginSoundEnabled, playPlateClang, setLoginSoundEnabled, startLoginMusic, stopLoginMusic } from "@/lib/audio/login-soundtrack";
-import { auth, isFirebaseConfigured } from "@/lib/firebase/client";
+import { auth, functions, isFirebaseConfigured } from "@/lib/firebase/client";
 import { AcademyGate } from "./academy-gate";
 import { AccessProvider } from "./access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
 import { legacyUsername, normalizeUsername } from "@/lib/auth/username";
+import { cpfAuthEmail, isCpfDigits, normalizeCpfInput } from "@/lib/auth/cpf";
 import { withErrorReference } from "@/lib/errors/presentation";
+import { httpsCallable } from "firebase/functions";
 
 type AuthGateProps = { children: ReactNode };
 
@@ -106,10 +108,12 @@ function authenticationMessage(code?: string, creating = false) {
 function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
   const [identifier, setIdentifier] = useState(() => typeof window === "undefined" ? "" : window.localStorage.getItem("orquestra_fit_last_email") ?? window.localStorage.getItem("orquestra_fit_last_username") ?? "");
   const [password, setPassword] = useState("");
-  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [mode, setMode] = useState<"login" | "signup" | "cpf">("login");
   const [status, setStatus] = useState<string | null>(initialStatus ?? null);
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [activationCpf, setActivationCpf] = useState("");
+  const [activationCode, setActivationCode] = useState("");
   const [soundOn, setSoundOn] = useState(() => typeof window === "undefined" ? true : loginSoundEnabled());
 
   useEffect(() => {
@@ -135,6 +139,41 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
     setSubmitting(true);
     setStatus(null);
     try {
+      if (mode === "cpf") {
+        const cpfDigits = normalizeCpfInput(activationCpf);
+        const normalizedCode = activationCode.trim().toUpperCase();
+        if (!isCpfDigits(cpfDigits)) {
+          setStatus("Informe os 11 dígitos do CPF cadastrado pela academia.");
+          return;
+        }
+        if (!/^DF-[A-Z0-9]{8}$/u.test(normalizedCode)) {
+          setStatus("Informe o código de ativação completo, no formato DF-XXXXXXXX.");
+          return;
+        }
+        if (!functions) {
+          setStatus("O serviço seguro de ativação ainda não está disponível. Atualize a página e tente novamente.");
+          return;
+        }
+        const validate = httpsCallable<{ code: string; cpf: string }, { ok: boolean }>(functions, "validateCpfActivation");
+        await validate({ code: normalizedCode, cpf: cpfDigits });
+        const internalEmail = cpfAuthEmail(cpfDigits);
+        let credential;
+        try {
+          credential = await createUserWithEmailAndPassword(auth, internalEmail, password);
+        } catch (createError) {
+          const createCode = (createError as { code?: string }).code;
+          if (createCode !== "auth/email-already-in-use") throw createError;
+          credential = await signInWithEmailAndPassword(auth, internalEmail, password);
+        }
+        window.sessionStorage.setItem("orquestra_fit_pending_activation_code", normalizedCode);
+        window.sessionStorage.setItem("orquestra_fit_pending_activation_cpf", cpfDigits);
+        await updateProfile(credential.user, { displayName: `CPF ${cpfDigits.slice(-4)}` });
+        return;
+      }
+      if (mode === "login" && isCpfDigits(identifier)) {
+        await signInWithEmailAndPassword(auth, cpfAuthEmail(normalizeCpfInput(identifier)), password);
+        return;
+      }
       const isEmail = identifier.includes("@");
       if (!isEmail) {
         const normalizedUsername = normalizeUsername(identifier);
@@ -164,7 +203,14 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
       }
     } catch (error) {
       const code = (error as { code?: string }).code;
-      setStatus(withErrorReference(authenticationMessage(code, mode === "signup"), error));
+      const message = mode === "cpf" && code === "functions/permission-denied"
+        ? "O CPF não corresponde ao código de ativação. Confira os dois dados enviados pela academia."
+        : mode === "cpf" && code === "functions/resource-exhausted"
+          ? "Muitas tentativas de CPF. Aguarde alguns minutos e tente novamente."
+          : mode === "cpf" && code === "auth/invalid-credential"
+            ? "Já existe uma ativação por CPF. Use a senha criada anteriormente ou peça à gestão para redefinir o acesso."
+            : authenticationMessage(code, mode === "signup");
+      setStatus(withErrorReference(message, error));
     } finally {
       setSubmitting(false);
     }
@@ -292,22 +338,26 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
         </aside>
         <section className="auth-form-side">
           <section className="auth-panel" aria-labelledby="login-title">
-            <h1 id="login-title">{mode === "signup" ? "Primeira entrada" : <>Bem-vindo <b>de volta!</b></>}</h1>
-            <span>{mode === "signup" ? "Use o e-mail ou usuário informado pela academia e crie uma senha exclusiva do Orquestra Fit." : "Acesse sua conta e continue sua evolução."}</span>
-            {mode === "signup" && <div className="auth-first-access-guide" role="note"><strong>Crie a senha do aplicativo</strong><p>Ela não é a senha do Gmail, Hotmail ou outro e-mail. É uma senha nova, somente para entrar no Orquestra Fit.</p><small>Depois de salvar, você usará o mesmo login e essa senha nas próximas entradas.</small></div>}
+            <h1 id="login-title">{mode !== "login" ? "Primeira entrada" : <>Bem-vindo <b>de volta!</b></>}</h1>
+            <span>{mode === "cpf" ? "Informe o CPF cadastrado e o código recebido da academia para criar seu acesso." : mode === "signup" ? "Use o e-mail ou usuário informado pela academia e crie uma senha exclusiva do Orquestra Fit." : "Acesse sua conta e continue sua evolução."}</span>
+            {mode === "signup" && <div className="auth-first-access-guide" role="note"><strong>Crie a senha do aplicativo</strong><p>Ela não é a senha do Gmail, Hotmail ou outro e-mail. É uma senha nova, somente para entrar no Orquestra Fit.</p><small>Se não souber qual login usar, você pode ativar com CPF + código.</small></div>}
+            {mode === "cpf" && <div className="auth-first-access-guide" role="note"><strong>Ativação alternativa segura</strong><p>O CPF confirma o cadastro da academia; o código é de uso único. Depois, o sistema vincula o acesso ao cadastro real.</p></div>}
             <form onSubmit={submit} autoComplete="on">
-              <label className="auth-field"><Mail size={20} /><span className="sr-only">E-mail ou usuário</span><input value={identifier} onChange={(event) => setIdentifier(event.target.value)} autoComplete="username" inputMode="email" placeholder={mode === "signup" ? "E-mail ou usuário da academia" : "E-mail ou usuário"} aria-label="Seu e-mail ou usuário" required /></label>
+              {mode === "cpf" ? <>
+                <label className="auth-field"><Mail size={20} /><span className="sr-only">CPF</span><input value={activationCpf} onChange={(event) => setActivationCpf(event.target.value)} autoComplete="off" inputMode="numeric" placeholder="CPF cadastrado" aria-label="CPF cadastrado" required /></label>
+                <label className="auth-field"><Mail size={20} /><span className="sr-only">Código de ativação</span><input value={activationCode} onChange={(event) => setActivationCode(event.target.value.toUpperCase())} autoComplete="one-time-code" placeholder="Código DF-XXXXXXXX" aria-label="Código de ativação" required /></label>
+              </> : <label className="auth-field"><Mail size={20} /><span className="sr-only">E-mail ou usuário</span><input value={identifier} onChange={(event) => setIdentifier(event.target.value)} autoComplete="username" inputMode="email" placeholder={mode === "signup" ? "E-mail ou usuário da academia" : "E-mail ou usuário"} aria-label="Seu e-mail ou usuário" required /></label>}
               <label className="auth-field"><LockKeyhole size={20} /><span className="sr-only">{mode === "signup" ? "Senha do aplicativo" : "Senha"}</span><div className="auth-password-wrap"><input type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={6} placeholder={mode === "signup" ? "Crie sua senha do aplicativo" : "Sua senha"} aria-label={mode === "signup" ? "Crie sua senha do aplicativo" : "Sua senha"} required /><button className="auth-password-toggle" type="button" onClick={() => setShowPassword((current) => !current)} aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}>{showPassword ? <EyeOff size={20} /> : <Eye size={20} />}</button></div></label>
               {mode === "login" && <button className="auth-forgot" type="button" onClick={resetPassword}>Esqueci minha senha?</button>}
               {status && <p className="auth-status" role="status" aria-live="polite">{status}</p>}
-              <button type="submit" disabled={submitting}><LogIn size={18} /> {submitting ? "Aguarde..." : mode === "signup" ? "Criar acesso" : "Entrar na plataforma"}</button>
+              <button type="submit" disabled={submitting}><LogIn size={18} /> {submitting ? "Aguarde..." : mode === "cpf" ? "Validar CPF e ativar" : mode === "signup" ? "Criar acesso" : "Entrar na plataforma"}</button>
             </form>
-            <><div className="auth-divider"><span>ou</span></div><div className="auth-social-logins">
+            {mode !== "cpf" && <><div className="auth-divider"><span>ou</span></div><div className="auth-social-logins">
               <button className="google-login" type="button" onClick={signInWithGoogle} disabled={submitting}><span>G</span> Continuar com Google</button>
               {process.env.NEXT_PUBLIC_AUTH_MICROSOFT_ENABLED === "true" && <button className="google-login microsoft-login" type="button" onClick={signInWithMicrosoft} disabled={submitting}><span aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path fill="#f25022" d="M2 2h9v9H2z"/><path fill="#7fba00" d="M13 2h9v9h-9z"/><path fill="#00a4ef" d="M2 13h9v9H2z"/><path fill="#ffb900" d="M13 13h9v9h-9z"/></svg></span> Continuar com Microsoft</button>}
               {process.env.NEXT_PUBLIC_AUTH_FACEBOOK_ENABLED === "true" && <button className="google-login facebook-login" type="button" onClick={signInWithFacebook} disabled={submitting}><span className="facebook-login-mark" aria-hidden="true">f</span> Continuar com Facebook</button>}
-            </div></>
-            {<div className={`auth-first-access${mode === "login" ? " is-highlighted" : ""}`}><span>{mode === "signup" ? "Já possui uma conta?" : "Primeira entrada ou recebeu um código da academia?"}</span>{mode === "login" && <small>Use seu e-mail ou usuário, crie a senha do aplicativo e depois informe o código.</small>}<button type="button" onClick={() => { setMode((current) => current === "login" ? "signup" : "login"); setStatus(null); }}>{mode === "signup" ? "Voltar para o login" : "Começar primeira entrada"}<ArrowRight size={18} /></button></div>}
+            </div></>}
+            {<div className={`auth-first-access${mode === "login" ? " is-highlighted" : ""}`}><span>{mode === "signup" || mode === "cpf" ? "Já possui uma conta?" : "Primeira entrada ou recebeu um código da academia?"}</span>{mode === "login" && <small>Use seu e-mail e senha, ou escolha a ativação por CPF + código.</small>}<button type="button" onClick={() => { setMode((current) => current === "login" ? "signup" : "login"); setStatus(null); }}>{mode === "signup" || mode === "cpf" ? "Voltar para o login" : "Começar primeira entrada"}<ArrowRight size={18} /></button>{mode !== "cpf" && <button type="button" className="auth-link" onClick={() => { setMode("cpf"); setStatus(null); }}>Primeira entrada com CPF + código</button>}</div>}
           </section>
         </section>
       </div>

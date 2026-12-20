@@ -40,6 +40,7 @@ import { applyDiscount, normalizeDiscount } from "@/lib/billing/discount";
 import { planInstallments, planPartialPayment, suggestInstallments } from "@/lib/billing/charge-payments";
 import { chargeBelongsToStudent, isRegistrationCharge } from "@/lib/billing/student-charges";
 import { normalizeUsername } from "@/lib/auth/username";
+import { isCpfDigits, normalizeCpfInput } from "@/lib/auth/cpf";
 import { errorReference, isSystemFailureMessage, withErrorReference } from "@/lib/errors/presentation";
 
 function ModuleLoading({ label }: { label: string }) {
@@ -7045,6 +7046,18 @@ function ManagerProfilePanel({ profile, workspaceProfile, onClose, onFeedback }:
       whatsappUrl: normalizeWhatsappLink(form.whatsappUrl),
       whatsappGroupUrl: normalizeWhatsappLink(form.whatsappGroupUrl),
     };
+    const originalCpf = normalizeCpfInput(profile?.cpf ?? "");
+    const nextCpf = normalizeCpfInput(normalized.cpf ?? "");
+    if (!isCpfDigits(nextCpf)) {
+      onFeedback("Informe os 11 dígitos do CPF para identificar este perfil.");
+      setSaving(false);
+      return;
+    }
+    if (originalCpf && originalCpf !== nextCpf) {
+      onFeedback("O CPF é a identidade fixa do perfil e não pode ser trocado nesta tela. Se houver erro, peça à gestão para corrigir com auditoria.");
+      setSaving(false);
+      return;
+    }
     if (form.whatsappUrl?.trim() && !normalized.whatsappUrl) {
       onFeedback("Use um link HTTPS do WhatsApp ou do grupo da academia.");
       setSaving(false);
@@ -7094,7 +7107,7 @@ function ManagerProfilePanel({ profile, workspaceProfile, onClose, onFeedback }:
       <form className="student-detail-form" onSubmit={save}>
         {form.photoUrl && <img className="manager-profile-photo" src={form.photoUrl} alt="Foto do gestor" />}
         <label>Foto do perfil<input type="file" accept="image/jpeg,image/png,image/webp" onChange={importPhoto} disabled={photoSaving} /><small>{photoSaving ? "Importando..." : "Importe uma imagem do dispositivo."}</small></label>
-        {(["name", "phone", ...(!isManager ? ["cnpj" as const] : []), "cpf", "instagramUrl", "siteUrl", ...(isManager ? ["whatsappUrl" as const, "whatsappGroupUrl" as const] : [])] as const).map((key) => <label key={key}>{({ name: "Nome completo", phone: "Telefone", cnpj: "CNPJ", cpf: "CPF", instagramUrl: "Link do Instagram", siteUrl: "Link do site", whatsappUrl: "WhatsApp da academia", whatsappGroupUrl: "Grupo da academia" } as Record<string, string>)[key]}<input type={key === "whatsappUrl" || key === "whatsappGroupUrl" ? "url" : undefined} value={form[key] ?? ""} onChange={(event) => update(key, event.target.value)} placeholder={key === "whatsappGroupUrl" ? "https://chat.whatsapp.com/..." : key === "whatsappUrl" ? "https://wa.me/5511999999999" : undefined} inputMode={key === "phone" || key === "cpf" || key === "cnpj" ? "numeric" : undefined} /></label>)}
+        {(["name", "phone", ...(!isManager ? ["cnpj" as const] : []), "cpf", "instagramUrl", "siteUrl", ...(isManager ? ["whatsappUrl" as const, "whatsappGroupUrl" as const] : [])] as const).map((key) => <label key={key}>{({ name: "Nome completo", phone: "Telefone", cnpj: "CNPJ", cpf: "CPF (identidade fixa)", instagramUrl: "Link do Instagram", siteUrl: "Link do site", whatsappUrl: "WhatsApp da academia", whatsappGroupUrl: "Grupo da academia" } as Record<string, string>)[key]}{key === "cpf" && <small>Obrigatório para vincular Control ID, cartões e registros financeiros. Depois de salvo, não pode ser trocado nesta tela.</small>}<input type={key === "whatsappUrl" || key === "whatsappGroupUrl" ? "url" : undefined} value={form[key] ?? ""} onChange={(event) => update(key, event.target.value)} placeholder={key === "cpf" ? "000.000.000-00" : key === "whatsappGroupUrl" ? "https://chat.whatsapp.com/..." : key === "whatsappUrl" ? "https://wa.me/5511999999999" : undefined} inputMode={key === "phone" || key === "cpf" || key === "cnpj" ? "numeric" : undefined} required={key === "cpf"} /></label>)}
         {isManager && <CompanyFields value={form} onChange={update} onFill={(patch, key, expected) => setForm((current) => { if ((current[key] ?? "") !== expected) return current; const next = { ...current }; for (const [field, value] of Object.entries(patch)) { const name = field as keyof CompanyFieldsValue; if (!next[name]?.trim() && value) next[name] = value; } return next; })} />}
         <div className="form-actions"><button className="detail-save" type="submit" disabled={saving || photoSaving}>{saving ? "Salvando..." : "Salvar perfil"}</button><button className="secondary-action" type="button" onClick={() => void logout()}>Sair da conta</button></div>
       </form>
@@ -7824,7 +7837,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
       return;
     }
     const cpfDigits = cpf.replace(/\D/g, "");
-    if (cpfDigits && cpfDigits.length !== 11) { setError("Informe os 11 dígitos do CPF."); return; }
+    if ((role === "student" || role === "teacher") && cpfDigits.length !== 11) { setError("Informe os 11 dígitos do CPF para identificar este cadastro."); return; }
     setSaving(true);
     setError(null);
     const studentInvitedEmail = loginMethod === "username" ? null : email.trim().toLowerCase() || null;
@@ -7845,7 +7858,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
           loginEmail: role === "student" ? studentInvitedEmail : email.trim().toLowerCase() || null,
           contactEmail: role === "student" ? studentContactEmail : email.trim().toLowerCase() || null,
           phone: phone || null,
-          cpf: role === "student" ? cpfDigits || null : cpf || null,
+          cpf: role === "student" || role === "teacher" ? cpfDigits : null,
           birthDate: birthDate || null,
           address: address.trim() || null,
           planId: role === "student" ? selectedPlan?.id ?? null : null,
@@ -7924,6 +7937,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
       return enrollmentError(signupBilling, discountedPrice);
     }
     if (role === "student" && current === 2 && !birthDate) return "Informe a data de nascimento.";
+    if ((role === "student" || role === "teacher") && current === 2 && cpf.replace(/\D/g, "").length !== 11) return "Informe os 11 dígitos do CPF para identificar este cadastro.";
     if (role === "teacher" && email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return current >= 1 ? "Confira o e-mail ou deixe em branco." : null;
     return null;
   }
@@ -7967,7 +7981,7 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             {role === "student" && step === 2 && <div className="wizard-panel" key="s2">
               <label>Data de nascimento<input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} max={todayIso()} autoFocus /></label>
               <fieldset className="wizard-toggle"><legend>Modelo do corpo no treino</legend><div>{(["feminino", "masculino"] as const).map((option) => <button key={option} type="button" aria-pressed={anatomyProfile === option} onClick={() => setAnatomyProfile(option)}>{option === "feminino" ? "Feminino" : "Masculino"}</button>)}</div></fieldset>
-              <label>CPF <small>opcional</small><input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label>
+              <label>CPF <small>obrigatório para vincular o cadastro</small><input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" required /></label>
               <label>Endereço <small>opcional</small><input value={address} onChange={(event) => setAddress(event.target.value)} autoComplete="street-address" placeholder="Rua, número, bairro e cidade" /></label>
             </div>}
             {role === "student" && step === 3 && <div className="wizard-panel wizard-review" key="s3">
@@ -7980,8 +7994,8 @@ function NewMemberModal({ role, onClose, onFeedback }: { role: "student" | "teac
             {role === "teacher" && step === 2 && <div className="wizard-panel" key="t2">
               <label>Especialidade <small>opcional</small><input value={specialty} onChange={(event) => setSpecialty(capitalizeName(event.target.value))} placeholder="Ex.: Musculação" autoFocus /></label>
               <label>CREF <small>opcional</small><input value={cref} onChange={(event) => setCref(event.target.value.toUpperCase())} placeholder="Ex.: 012345-G/SP" /></label>
-              <details className="wizard-more"><summary>Mais dados (opcional): CPF, nascimento</summary>
-                <label>CPF<input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label>
+              <details className="wizard-more" open><summary>Identificação e dados do professor</summary>
+                <label>CPF <small>obrigatório para identificar o professor</small><input value={cpf} onChange={(event) => setCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" required /></label>
                 <label>Data de nascimento<input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} max={todayIso()} /></label>
               </details>
             </div>}

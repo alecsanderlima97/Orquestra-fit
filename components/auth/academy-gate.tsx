@@ -1,12 +1,13 @@
 "use client";
 
-import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { signOut, type User } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import { collection, doc, getDocFromServer, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import { Building2, CheckCircle2, ShieldCheck } from "lucide-react";
 import { auth, db, functions } from "@/lib/firebase/client";
 import { errorReference, withErrorReference } from "@/lib/errors/presentation";
+import { normalizeCpfInput } from "@/lib/auth/cpf";
 import { AccessProvider, AccessRole } from "./access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
 
@@ -228,11 +229,14 @@ function RequiredPasswordChange({ user, academyId }: { user: User; academyId: st
 }
 
 function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profile: UserProfile, member: MemberProfile) => void }) {
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(() => typeof window === "undefined" ? "" : window.sessionStorage.getItem("orquestra_fit_pending_activation_code") ?? "");
+  const [cpf, setCpf] = useState(() => typeof window === "undefined" ? "" : window.sessionStorage.getItem("orquestra_fit_pending_activation_cpf") ?? "");
   const [status, setStatus] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [statusKind, setStatusKind] = useState<"guidance" | "technical">("technical");
+  const [showCpfFallback, setShowCpfFallback] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const autoClaimed = useRef(false);
 
   const providerIds = user.providerData.map((provider) => provider.providerId);
   const currentLogin = providerIds.includes("google.com")
@@ -241,7 +245,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       ? `Usuário: ${user.displayName || user.email.split("@")[0]}`
       : `E-mail: ${user.email || "não identificado"}`;
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>, cpfOverride?: string) {
     event.preventDefault();
     if (!code.trim()) return;
     if (!functions) {
@@ -254,12 +258,21 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
     setErrorCode(null);
     setStatusKind("technical");
     const normalizedCode = code.trim().toUpperCase();
+    const normalizedCpf = cpfOverride ? normalizeCpfInput(cpfOverride) : "";
+    if (cpfOverride && normalizedCpf.length !== 11) {
+      setStatusKind("guidance");
+      setStatus("Informe os 11 dígitos do CPF cadastrado pela academia.");
+      setErrorCode(null);
+      return;
+    }
     const failureStage = "salvar a ativação";
 
     try {
-      const claim = httpsCallable<{ code: string }, { ok: boolean; academyId: string; role: AccessRole }>(callableFunctions, "claimInvitation");
-      const response = await claim({ code: normalizedCode });
+      const claim = httpsCallable<{ code: string; cpf?: string }, { ok: boolean; academyId: string; role: AccessRole }>(callableFunctions, "claimInvitation");
+      const response = await claim({ code: normalizedCode, ...(normalizedCpf ? { cpf: normalizedCpf } : {}) });
       if (!response.data.ok || !response.data.academyId) throw new Error("activation_failed");
+      window.sessionStorage.removeItem("orquestra_fit_pending_activation_code");
+      window.sessionStorage.removeItem("orquestra_fit_pending_activation_cpf");
       onActivated(
         { activeAcademyId: response.data.academyId, accountType: response.data.role === "admin" ? "academy_admin" : undefined },
         { role: response.data.role, active: true },
@@ -272,7 +285,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       const userGuidance = ["permission-denied", "already-exists", "failed-precondition", "invalid-argument"].some((code) => readableCode.includes(code));
       setStatusKind(userGuidance ? "guidance" : "technical");
       setStatus(readableCode.includes("permission-denied")
-        ? "Este código não corresponde ao login de entrada usado. Confira na mensagem recebida qual forma de login foi cadastrada — Google, e-mail ou usuário — ou peça a confirmação ao gestor da academia."
+        ? "O login atual não corresponde ao convite. Se este é o seu primeiro acesso, confirme abaixo com o CPF cadastrado e o mesmo código de ativação."
         : readableCode.includes("already-exists")
           ? "Este CPF já pertence a outro aluno. Peça à academia para conferir o cadastro."
           : readableCode.includes("unavailable") || readableCode.includes("deadline-exceeded")
@@ -281,10 +294,20 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
               ? serverMessage || "O código é inválido, expirou ou precisa ser corrigido pela academia."
               : "Não foi possível concluir a ativação agora. Tente novamente em alguns segundos.");
       setErrorCode(userGuidance ? null : readableCode);
+      if (readableCode.includes("permission-denied")) setShowCpfFallback(true);
     } finally {
       setSubmitting(false);
     }
   }
+
+  useEffect(() => {
+    if (!code || !cpf || autoClaimed.current) return;
+    autoClaimed.current = true;
+    void submit({ preventDefault() {} } as FormEvent<HTMLFormElement>, cpf);
+  // submit is defined in the component and only reads the current form state;
+  // code/cpf are the deliberate trigger for restoring a pending CPF activation.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, cpf]);
 
   return (
     <main className="auth-page">
@@ -296,13 +319,19 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
         <div className="activation-login-check" role="status">
           <strong>Login atual</strong>
           <span>{currentLogin}</span>
-          <small>O código só funciona com o mesmo e-mail, conta Google ou usuário informado pela academia. Se este não for o login correto, volte para a entrada e troque a conta.</small>
+          <small>Se o login informado não funcionar na primeira entrada, você poderá confirmar este convite com o CPF cadastrado pela academia.</small>
         </div>
         <form onSubmit={submit}>
           <label><ShieldCheck size={17} /> Código de ativação<input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} autoComplete="one-time-code" placeholder="Ex.: DF-7K4M2P" required /></label>
           {status && <p className={`auth-status activation-error ${statusKind === "guidance" ? "activation-guidance" : ""}`} role={statusKind === "guidance" ? "status" : "alert"} aria-live="assertive">{status}{errorCode && <><br /><strong>Código técnico: <code>{errorCode}</code></strong><br /><span>Informe este código ao suporte para localizar a falha.</span></>}</p>}
           <button type="submit" disabled={submitting}>{submitting ? "Ativando..." : "Ativar acesso"}</button>
         </form>
+        {showCpfFallback && <form className="activation-cpf-fallback" onSubmit={(event) => void submit(event, cpf)}>
+          <strong>Não conseguiu entrar com o login informado?</strong>
+          <p>Use o CPF do cadastro e confirme o mesmo código. Essa alternativa vale somente para a primeira ativação; ela não altera alunos que já estão ativos.</p>
+          <label>CPF cadastrado<input value={cpf} onChange={(event) => setCpf(event.target.value)} inputMode="numeric" autoComplete="off" placeholder="000.000.000-00" required /></label>
+          <button type="submit" disabled={submitting}>{submitting ? "Confirmando..." : "Confirmar com CPF"}</button>
+        </form>}
         <p className="onboarding-note"><CheckCircle2 size={16} /> Este código só pode ser usado uma vez.</p>
         <button className="auth-link" type="button" onClick={() => void leaveAccount()}>Voltar para entrada</button>
       </section>
