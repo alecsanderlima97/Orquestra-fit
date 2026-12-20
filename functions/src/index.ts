@@ -1479,6 +1479,55 @@ async function requireAdmin(academyId: string, uid: string, message: string) {
   if (membership.data()?.role !== "admin") throw new HttpsError("permission-denied", message);
 }
 
+/** Atualiza a política da catraca e propaga o limite para alunos e convites do plano. */
+export const updateControlIdPlanPolicy = onCall({ region }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Entre novamente para alterar a regra de acesso.");
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const academyId = readString(payload.academyId, "a academia");
+  const planId = readString(payload.planId, "o plano");
+  if ([academyId, planId].some((value) => value.includes("/"))) throw new HttpsError("invalid-argument", "Plano inválido.");
+  await requireAdmin(academyId, request.auth.uid, "Somente a gestão pode alterar as regras da catraca.");
+  const dailyEntryLimit = Number(payload.dailyEntryLimit);
+  const weeklyValue = payload.weeklyVisitLimit == null || payload.weeklyVisitLimit === "" ? null : Number(payload.weeklyVisitLimit);
+  const allowedWeekdays = normalizeAllowedWeekdays(payload.allowedWeekdays);
+  if (!Number.isInteger(dailyEntryLimit) || dailyEntryLimit < 1 || dailyEntryLimit > 10) {
+    throw new HttpsError("invalid-argument", "O limite diário deve ser um número inteiro entre 1 e 10.");
+  }
+  if (weeklyValue !== null && (!Number.isInteger(weeklyValue) || weeklyValue < 1 || weeklyValue > 7)) {
+    throw new HttpsError("invalid-argument", "O limite semanal deve ser um número inteiro entre 1 e 7.");
+  }
+
+  const planRef = firestore.doc(`academies/${academyId}/plans/${planId}`);
+  const planSnapshot = await planRef.get();
+  if (!planSnapshot.exists) throw new HttpsError("not-found", "Plano não encontrado.");
+  const values = {
+    dailyEntryLimit,
+    weeklyVisitLimit: weeklyValue,
+    allowedWeekdays,
+    updatedBy: request.auth.uid,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  await planRef.set(values, { merge: true });
+
+  const [studentsSnapshot, pendingSnapshot, invitationsSnapshot] = await Promise.all([
+    firestore.collection(`academies/${academyId}/students`).where("planId", "==", planId).get(),
+    firestore.collection(`academies/${academyId}/pendingStudents`).where("planId", "==", planId).get(),
+    firestore.collection("accessCodes").where("academyId", "==", academyId).get(),
+  ]);
+  const invitationDocs = invitationsSnapshot.docs.filter((item) => item.data()?.planId === planId);
+  const refs = [
+    ...studentsSnapshot.docs.map((item) => item.ref),
+    ...pendingSnapshot.docs.map((item) => item.ref),
+    ...invitationDocs.map((item) => item.ref),
+  ];
+  for (let index = 0; index < refs.length; index += 450) {
+    const batch = firestore.batch();
+    refs.slice(index, index + 450).forEach((ref) => batch.set(ref, { dailyEntryLimit, weeklyVisitLimit: weeklyValue, allowedWeekdays, updatedAt: FieldValue.serverTimestamp() }, { merge: true }));
+    await batch.commit();
+  }
+  return { ok: true, updatedStudents: studentsSnapshot.size, updatedPending: pendingSnapshot.size, updatedInvitations: invitationDocs.length };
+});
+
 function cpfClaimRef(academyId: string, cpf: string) {
   return firestore.doc(`academies/${academyId}/studentCpfClaims/${createHash("sha256").update(cpf).digest("hex")}`);
 }
