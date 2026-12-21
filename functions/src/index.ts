@@ -1185,10 +1185,18 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
     const dailyRef = student ? student.ref.collection("accessDays").doc(date.dateKey) : null;
     const weeklyRef = student ? student.ref.collection("accessWeeks").doc(date.weekKey) : null;
     const dailySnapshot = dailyRef ? await transaction.get(dailyRef) : null;
-    const weeklySnapshot = weeklyRef ? await transaction.get(weeklyRef) : null;
     const dailyCount = Number(dailySnapshot?.data()?.entries ?? 0);
-    const weeklyCount = Number(weeklySnapshot?.data()?.entries ?? 0);
+    const nextWeek = new Date(`${date.weekKey}T00:00:00.000Z`);
+    nextWeek.setUTCDate(nextWeek.getUTCDate() + 7);
+    const nextWeekKey = nextWeek.toISOString().slice(0, 10);
+    const weeklyDaysSnapshot = student
+      ? await transaction.get(student.ref.collection("accessDays").where("dateKey", ">=", date.weekKey).where("dateKey", "<", nextWeekKey))
+      : null;
+    // Os contadores anteriores somavam autorizações de entrada e saída.
+    // Recalcular por dias com acesso evita carregar essa inflação adiante.
+    const weeklyCount = weeklyDaysSnapshot?.docs.filter((item) => Number(item.data()?.entries ?? 0) > 0).length ?? 0;
     const result = evaluateControlIdAccess(studentData, { dailyCount, weeklyCount }, date);
+    const countedVisit = result.allowed && dailyCount <= 0;
     const occurredAt = now.toISOString();
     transaction.set(eventRef, {
       gatewayId: gateway.gatewayId,
@@ -1203,6 +1211,7 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
       weekKey: date.weekKey,
       dailyEntryCount: dailyCount,
       weeklyEntryCount: weeklyCount,
+      countedVisit,
       userId: Number.isInteger(userId) ? userId : null,
       studentId: student?.id ?? null,
       studentName,
@@ -1212,8 +1221,8 @@ async function respondToControlIdIdentification(gateway: { academyId: string; ga
       receivedAt: FieldValue.serverTimestamp(),
       identifierId: Number.isInteger(Number(body.identifier_id)) ? Number(body.identifier_id) : null,
     }, { merge: true });
-    if (result.allowed && student && dailyRef && weeklyRef) {
-      transaction.set(dailyRef, { dateKey: date.dateKey, entries: dailyCount + 1, lastAccessAt: FieldValue.serverTimestamp(), gatewayId: gateway.gatewayId }, { merge: true });
+    if (countedVisit && student && dailyRef && weeklyRef) {
+      transaction.set(dailyRef, { dateKey: date.dateKey, entries: 1, lastAccessAt: FieldValue.serverTimestamp(), gatewayId: gateway.gatewayId }, { merge: true });
       transaction.set(weeklyRef, { weekKey: date.weekKey, entries: weeklyCount + 1, lastAccessAt: FieldValue.serverTimestamp(), gatewayId: gateway.gatewayId }, { merge: true });
       transaction.set(student.ref, { lastAccessAt: FieldValue.serverTimestamp(), lastAccessSource: "controlid-online", lastAccessEvent: "granted", lastAccessDateKey: date.dateKey, lastAccessWeekKey: date.weekKey }, { merge: true });
       // A identificação é apenas uma autorização. A presença será gravada
@@ -1306,7 +1315,7 @@ export const controlIdOnline = onRequest({ region }, async (request, response) =
         if (!eventSnapshot.exists || Number(accessEvent.event) !== 7 || !studentId) return { matched: false, studentId: "", studentName: "", status: turnstileStatus };
         const existingStatus = commandText(accessEvent.turnstileStatus);
         if (existingStatus === "passed" || existingStatus === "gave_up") return { matched: true, studentId, studentName: commandText(accessEvent.studentName) || "Aluno", status: existingStatus, direction: commandText(accessEvent.turnstileDirection) || direction };
-        if (turnstileStatus === "gave_up") {
+        if (turnstileStatus === "gave_up" && accessEvent.countedVisit !== false) {
           const dateKey = commandText(accessEvent.dateKey);
           const weekKey = commandText(accessEvent.weekKey);
           const dayRef = firestore.doc(`academies/${gateway.academyId}/students/${studentId}/accessDays/${dateKey}`);

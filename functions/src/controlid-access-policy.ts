@@ -73,9 +73,9 @@ export function controlIdAccessDate(now = new Date(), timeZone = "America/Sao_Pa
 
 export function evaluateControlIdAccess(student: ControlIdAccessStudent | null, counters: ControlIdAccessCounters, date: ControlIdAccessDate): ControlIdAccessDecision {
   const weeklyVisitLimit = numberOrNull(student?.weeklyVisitLimit);
-  // Planos sem limite semanal são os planos mensais regulares: a entrada
-  // pode ser repetida no mesmo dia. Quando há limite semanal (por exemplo,
-  // 3 dias por semana), a regra padrão é uma entrada por dia.
+  // Planos sem limite semanal são os planos mensais regulares. No plano
+  // semanal, o limite é por dias de entrada confirmados, não por cada
+  // reconhecimento: saída e retorno no mesmo dia precisam continuar livres.
   const configuredDailyEntryLimit = numberOrNull(student?.dailyEntryLimit) ?? 1;
   const dailyEntryLimit = weeklyVisitLimit === null ? 0 : configuredDailyEntryLimit;
   const allowedWeekdays = normalizeAllowedWeekdays(student?.allowedWeekdays);
@@ -94,6 +94,10 @@ export function evaluateControlIdAccess(student: ControlIdAccessStudent | null, 
   if (weeklyVisitLimit === null) {
     return { allowed: true, reason: "allowed", dailyEntryLimit: 0, weeklyVisitLimit: null, allowedWeekdays: [] };
   }
+  // Uma entrada já registrada hoje torna as novas identificações do mesmo
+  // aluno repassagens/saída-retorno. Não consomem outro dia semanal e não
+  // devem ser bloqueadas pela regra de frequência.
+  if (counters.dailyCount > 0) return { allowed: true, reason: "allowed", ...base };
   if (allowedWeekdays.length > 0 && !allowedWeekdays.includes(date.weekday)) return { allowed: false, reason: "weekday_not_allowed", ...base };
   if (dailyEntryLimit > 0 && counters.dailyCount >= dailyEntryLimit) return { allowed: false, reason: "daily_limit_reached", ...base };
   if (weeklyVisitLimit !== null && counters.weeklyCount >= weeklyVisitLimit) return { allowed: false, reason: "weekly_limit_reached", ...base };

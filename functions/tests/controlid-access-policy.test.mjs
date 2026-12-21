@@ -33,12 +33,15 @@ test("permite a primeira entrada do dia dentro dos dias do plano", () => {
   assert.equal(decision.reason, "allowed");
 });
 
-test("bloqueia repetição no mesmo dia e respeita o limite semanal", () => {
+test("permite saída e retorno no dia já contado, mas respeita o limite semanal em novo dia", () => {
   const date = controlIdAccessDate(new Date("2026-12-14T12:00:00.000Z"));
   const daily = evaluateControlIdAccess({ active: true, weeklyVisitLimit: 7 }, { dailyCount: 1, weeklyCount: 1 }, date);
-  assert.equal(daily.reason, "daily_limit_reached");
+  assert.equal(daily.allowed, true);
+  assert.equal(daily.reason, "allowed");
   const weekly = evaluateControlIdAccess({ active: true, weeklyVisitLimit: 3 }, { dailyCount: 0, weeklyCount: 3 }, date);
   assert.equal(weekly.reason, "weekly_limit_reached");
+  const weeklyAfterTodayEntry = evaluateControlIdAccess({ active: true, weeklyVisitLimit: 3 }, { dailyCount: 1, weeklyCount: 3 }, date);
+  assert.equal(weeklyAfterTodayEntry.allowed, true);
 });
 
 test("plano sem limite semanal permite mais de uma entrada no mesmo dia", () => {
