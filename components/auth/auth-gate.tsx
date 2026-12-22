@@ -318,7 +318,7 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
   }
 
   return (
-    <main className="auth-page">
+    <main className={`auth-page${mode === "login" ? " is-login" : ""}`}>
       {<button type="button" className="auth-sound-toggle" aria-pressed={soundOn} aria-label={soundOn ? "Desligar música" : "Ligar música"} title={soundOn ? "Desligar música" : "Ligar música"} onPointerDown={(event) => event.stopPropagation()} onClick={toggleSound}>{soundOn ? <Volume2 size={18} /> : <VolumeX size={18} />}</button>}
       <div className="auth-shell">
         <aside className="auth-visual" aria-label="Orquestra.cs, tecnologia para o esporte">

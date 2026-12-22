@@ -6936,28 +6936,39 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
   display: grid;
   place-items: center;
   padding: 16px;
-  background: rgba(0, 0, 0, .72);
+  background: rgba(2, 10, 12, .78);
+  backdrop-filter: blur(6px);
   overflow-y: auto;
 }
-.install-guide-panel {
+.install-guide-sheet {
   display: grid;
-  gap: 12px;
+  gap: 16px;
   width: min(440px, 100%);
   max-height: calc(100dvh - 32px);
-  padding: 16px;
-  border: 1px solid rgba(255, 255, 255, .14);
-  border-radius: 16px;
-  background: #0d1112;
-  color: #eef4f3;
+  padding: 26px 22px 22px;
+  border: 1px solid rgba(111, 207, 191, .5);
+  border-radius: 24px;
+  background: linear-gradient(145deg, rgba(10, 31, 35, .97), rgba(5, 20, 24, .98));
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .52), inset 0 1px 0 rgba(255, 255, 255, .06);
+  color: #f5fbfa;
   overflow-y: auto;
 }
-.install-guide-panel header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.install-guide-panel h2 { margin: 0; font-size: 18px; }
-.install-guide-close { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 10px; background: transparent; color: inherit; }
-.install-guide-now { margin: 0; padding: 10px 12px; border: 1px solid rgba(47, 225, 170, .4); border-radius: 10px; background: rgba(11, 53, 49, .62); font-size: 14px; line-height: 1.45; }
-.install-guide-panel img { width: 100%; height: auto; border-radius: 10px; }
-.install-guide-ok { min-height: 44px; border: 0; border-radius: 10px; background: #34ddac; color: #04110d; font-weight: 800; }
-.install-guide-close:focus-visible, .install-guide-ok:focus-visible, .auth-install-notice:focus-visible, .auth-first-access-float:focus-visible { outline: 3px solid #76f0cd; outline-offset: 2px; }
+.install-guide-sheet header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.install-guide-sheet h2 { margin: 0; color: #f7faf9; font-family: var(--font-sans); font-size: 24px; font-weight: 800; line-height: 1.15; }
+.install-guide-sheet h2 b { color: #34ddac; }
+.install-guide-lead { margin: -6px 0 0; color: rgba(211, 231, 227, .78); font-size: 14px; line-height: 1.45; }
+.install-guide-close { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border: 1px solid rgba(111, 207, 191, .35); border-radius: 12px; background: rgba(6, 24, 27, .6); color: #e8f7f3; }
+.install-guide-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; border: 1px solid rgba(111, 207, 191, .3); border-radius: 14px; background: rgba(4, 16, 19, .7); }
+.install-guide-tabs button { min-height: 40px; border: 0; border-radius: 10px; background: transparent; color: rgba(211, 231, 227, .78); font-size: 14px; font-weight: 700; }
+.install-guide-tabs button[aria-pressed="true"] { background: rgba(22, 115, 91, .45); color: #f7fffd; box-shadow: inset 0 0 0 1px rgba(54, 231, 190, .55); }
+.install-guide-warning { margin: 0; padding: 10px 12px; border: 1px solid rgba(255, 196, 92, .45); border-radius: 12px; background: rgba(60, 42, 8, .45); color: #ffe7b8; font-size: 13px; line-height: 1.45; }
+.install-guide-steps { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.install-guide-steps li { display: grid; grid-template-columns: 28px 20px 1fr; align-items: center; gap: 10px; padding: 12px; border: 1px solid rgba(111, 207, 191, .22); border-radius: 14px; background: rgba(6, 24, 27, .55); }
+.install-guide-steps svg { color: #34ddac; }
+.install-guide-steps p { margin: 0; color: #e4f1ee; font-size: 14px; line-height: 1.4; }
+.install-guide-step-number { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgba(54, 231, 190, .6); border-radius: 50%; color: #34ddac; font-size: 13px; font-weight: 800; }
+.install-guide-ok { min-height: 52px; border: 1px solid rgba(54, 231, 190, .75); border-radius: 15px; background: linear-gradient(105deg, #31e0a8 0%, #08a990 45%, #006f78 100%); color: #f7fffd; font-size: 16px; font-weight: 800; box-shadow: 0 14px 34px rgba(0, 157, 126, .24), inset 0 1px 0 rgba(255, 255, 255, .28); }
+.install-guide-close:focus-visible, .install-guide-ok:focus-visible, .install-guide-tabs button:focus-visible, .auth-install-notice:focus-visible, .auth-first-access-float:focus-visible { outline: 3px solid #76f0cd; outline-offset: 2px; }
 
 /* Botão flutuante de primeiro acesso no login (celular). */
 .auth-first-access-float { display: none; }
@@ -6989,3 +7000,45 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
 .auth-platform-mark { animation: auth-mark-turn 24s linear infinite; }
 @keyframes auth-mark-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .auth-platform-mark { animation: none; } }
+
+/* Login no celular cabe numa tela, sem rolagem. O primeiro acesso fica no botão flutuante. */
+@media (max-width: 700px) {
+  .auth-page.is-login { height: 100svh; padding-bottom: 0; overflow: hidden; }
+  .auth-page.is-login .auth-shell,
+  .auth-page.is-login .auth-form-side { min-height: 100svh; height: 100svh; }
+  .auth-page.is-login .auth-form-side { display: grid; align-content: center; padding: 78px 12px calc(80px + env(safe-area-inset-bottom)); }
+  .auth-page.is-login .auth-sport-categories,
+  .auth-page.is-login .auth-first-access { display: none; }
+  .auth-page.is-login .auth-panel { padding: 24px 18px 18px; }
+  .auth-page.is-login .auth-panel h1 { font-size: clamp(26px, 7.4vw, 32px); }
+  .auth-page.is-login .auth-panel form { gap: 10px; margin-top: 16px; }
+  .auth-page.is-login .auth-panel form .auth-field { min-height: 50px; }
+  .auth-page.is-login .auth-panel form .auth-field input { min-height: 48px; }
+  .auth-page.is-login .auth-panel form > button[type="submit"] { min-height: 52px; }
+  .auth-page.is-login .auth-divider { margin: 12px 0 10px; }
+  .auth-page.is-login .google-login { min-height: 48px; }
+  .auth-page.is-login .auth-install-notice { margin-top: 10px; padding: 10px 12px; }
+  .auth-page.is-login .auth-install-notice small { display: none; }
+}
+@media (max-width: 700px) and (max-height: 700px) {
+  .auth-page.is-login .auth-platform-brand { top: 14px; }
+  .auth-page.is-login .auth-platform-mark { width: 44px; }
+  .auth-page.is-login .auth-form-side { padding-top: 66px; }
+  .auth-page.is-login .auth-panel { padding: 18px 16px 14px; border-radius: 20px; }
+  .auth-page.is-login .auth-panel > span { display: none; }
+  .auth-page.is-login .auth-panel form .auth-field { min-height: 46px; }
+  .auth-page.is-login .auth-panel form .auth-field input { min-height: 44px; }
+  .auth-page.is-login .auth-panel form > button[type="submit"] { min-height: 48px; }
+  .auth-page.is-login .google-login { min-height: 44px; }
+}
+@media (max-width: 700px) and (max-height: 600px) {
+  .auth-page.is-login .auth-platform-brand { display: none; }
+  .auth-page.is-login .auth-form-side { padding-top: 12px; padding-bottom: calc(66px + env(safe-area-inset-bottom)); }
+  .auth-page.is-login .auth-divider { margin: 8px 0 6px; }
+  .auth-page.is-login .auth-install-notice { margin-top: 8px; padding: 8px 12px; }
+  .auth-first-access-float { bottom: calc(10px + env(safe-area-inset-bottom)); min-height: 46px; font-size: 13px; }
+}
+@media (max-width: 360px) {
+  .auth-first-access-float { padding: 0 12px; font-size: 13px; }
+  .auth-first-access-float > span { white-space: nowrap; }
+}

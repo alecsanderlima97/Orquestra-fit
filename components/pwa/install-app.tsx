@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import Image from "next/image";
 import { createPortal } from "react-dom";
-import { ChevronRight, Download, X } from "lucide-react";
+import { ChevronRight, Download, EllipsisVertical, Globe, Share, Smartphone, SquarePlus, X } from "lucide-react";
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -22,18 +21,30 @@ function isStandalone() {
     Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
 }
 
-function installHelp() {
+type Platform = "android" | "ios";
+
+function detectDevice(): { platform: Platform; inApp: boolean } {
   const ua = window.navigator.userAgent;
   const ios = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   // Navegadores dentro de outros apps (Google, Instagram, Facebook, WhatsApp) não instalam.
-  const inApp = /GSA\/|Instagram|FBAN|FBAV|FB_IAB|WhatsApp|Line\//i.test(ua) || /; wv\)/.test(ua);
-  if (ios) {
-    if (/crios|fxios|edgios|opios|GSA\//i.test(ua) || inApp) return "No iPhone, abra fit.orquestracs.com no Safari. Depois toque em Compartilhar e em “Adicionar à Tela de Início”.";
-    return "Toque em Compartilhar (quadrado com seta) e depois em “Adicionar à Tela de Início”.";
-  }
-  if (inApp) return "Você abriu por dentro de outro app (Google, Instagram ou WhatsApp). Abra fit.orquestracs.com no Chrome e toque neste botão de novo.";
-  return "No Chrome, toque no menu ⋮ (canto superior direito) e escolha “Instalar app” ou “Adicionar à tela inicial”.";
+  const inApp = /GSA\/|Instagram|FBAN|FBAV|FB_IAB|WhatsApp|Line\//i.test(ua) || /; wv\)/.test(ua) || (ios && /crios|fxios|edgios|opios/i.test(ua));
+  return { platform: ios ? "ios" : "android", inApp };
 }
+
+const installSteps: Record<Platform, Array<{ icon: typeof Globe; text: string }>> = {
+  android: [
+    { icon: Globe, text: "Abra fit.orquestracs.com no Chrome." },
+    { icon: EllipsisVertical, text: "Toque no menu ⋮, no canto superior direito." },
+    { icon: Download, text: "Escolha “Instalar app” ou “Adicionar à tela inicial”." },
+    { icon: Smartphone, text: "Pronto: o Orquestra Fit aparece na tela do celular." },
+  ],
+  ios: [
+    { icon: Globe, text: "Abra fit.orquestracs.com no Safari." },
+    { icon: Share, text: "Toque em Compartilhar, o quadrado com a seta na barra de baixo." },
+    { icon: SquarePlus, text: "Escolha “Adicionar à Tela de Início” e toque em Adicionar." },
+    { icon: Smartphone, text: "Pronto: o Orquestra Fit aparece na tela do celular." },
+  ],
+};
 
 /** Registra o service worker e guarda o convite de instalação. Montado uma vez no app. */
 export function PwaServiceWorker() {
@@ -70,7 +81,8 @@ function useInstall() {
 
 function InstallGuideDialog({ onClose }: { onClose: () => void }) {
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [help] = useState(() => installHelp());
+  const [device] = useState(() => detectDevice());
+  const [platform, setPlatform] = useState<Platform>(device.platform);
   useEffect(() => {
     closeRef.current?.focus();
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -78,13 +90,20 @@ function InstallGuideDialog({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
   return createPortal(<div className="install-guide-backdrop" role="dialog" aria-modal="true" aria-labelledby="install-guide-title" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="install-guide-panel">
+    <section className="install-guide-sheet">
       <header>
-        <h2 id="install-guide-title">Como baixar o app</h2>
+        <h2 id="install-guide-title">Instale o <b>Orquestra Fit</b></h2>
         <button ref={closeRef} type="button" className="install-guide-close" onClick={onClose} aria-label="Fechar"><X size={18} /></button>
       </header>
-      <p className="install-guide-now"><strong>No seu celular:</strong> {help}</p>
-      <Image src="/branding/orquestra-fit-guia-instalacao.webp" width={941} height={1672} sizes="(max-width: 480px) 100vw, 440px" alt="Passo a passo: 1. Abra o link fit.orquestracs.com no navegador. 2. Android: menu e Instalar aplicativo; iPhone: Compartilhar e Adicionar à Tela de Início. 3. Faça o login. 4. Comece a usar." />
+      <p className="install-guide-lead">Leva menos de um minuto e o app abre sempre atualizado.</p>
+      <div className="install-guide-tabs" role="group" aria-label="Escolha o celular">
+        <button type="button" aria-pressed={platform === "android"} onClick={() => setPlatform("android")}>Android</button>
+        <button type="button" aria-pressed={platform === "ios"} onClick={() => setPlatform("ios")}>iPhone</button>
+      </div>
+      {device.inApp && <p className="install-guide-warning">Você abriu por dentro de outro app (Google, Instagram ou WhatsApp). Copie o endereço e abra no {platform === "ios" ? "Safari" : "Chrome"}.</p>}
+      <ol className="install-guide-steps">
+        {installSteps[platform].map(({ icon: Icon, text }, index) => <li key={text}><span className="install-guide-step-number">{index + 1}</span><Icon size={18} aria-hidden="true" /><p>{text}</p></li>)}
+      </ol>
       <button type="button" className="install-guide-ok" onClick={onClose}>Entendi</button>
     </section>
   </div>, document.body);
