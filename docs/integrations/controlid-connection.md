@@ -1,136 +1,66 @@
-# Conexão Control iD — Orquestra Fit
+# Integração Control iD — Orquestra Fit
 
-## Perfil descoberto
+## Estado atual
 
-- Equipamento: Control iD iDFace
-- Firmware observado: `8.2.6`
-- Endereço local observado: `http://192.168.1.201`
-- Porta web: `80`
-- Estado da rede: painel web acessível e autenticado
-- Estado da integração: **código preparado para pareamento e modo Online Pro + Push; equipamento físico ainda não alterado**
+Atualizado em **2026-12-21**. A última alteração de acesso está no commit **`6820d71`** (`fix: allow turnstile exit after daily entry`), presente em `main` e publicado na Cloud Function `controlIdOnline` do projeto Firebase `orquestra-fit`, região `southamerica-east1`.
 
-O endereço `192.168.1.201` é privado da rede da academia. Ele é usado apenas durante a configuração inicial local. Depois do modo Online Pro + Push, a catraca poderá chamar diretamente o endpoint HTTPS público do Orquestra Fit.
+### Evidência e limites do que foi verificado
 
-## O que já foi validado
+- O build e os 35 testes das Functions passaram antes da publicação.
+- O Firebase confirmou a atualização da Function; o GitHub confirmou o push do commit.
+- Não houve alteração do giro, do papel iDBlock, dos horários, dos departamentos nem de outras configurações físicas durante essa publicação.
+- O responsável informou que, depois do reset, reconectou a catraca ao Fit, sincronizou alunos e cadastrou rostos no equipamento. Isso é relato operacional, não leitura ao vivo feita pelo agente.
+- **Ainda falta testar fisicamente**, com um aluno do plano 3x/semana, entrada, saída e retorno depois da publicação. Os testes automatizados não comprovam o funcionamento do relé nem a comunicação real da academia.
 
-1. O computador alcança a catraca pela rede local.
-2. A interface web Control iD responde na porta 80.
-3. O painel autenticado exibe o dispositivo como iDFace.
-4. O relatório de acessos foi consultado sem alterar configurações.
+## Equipamento e orientação informados
 
-## O que ainda não foi ativado
+- Modelo informado: Control iD iDFace; firmware observado em fotos: `8.2.6`.
+- IP observado/informado: `192.168.1.201`, porta web `80`. Confirmar se continua atual após qualquer mudança de rede.
+- Sentidos definidos pelo responsável: **anti-horário = entrada; horário = saída**.
+- Não alterar o sentido de giro nem reconfigurar o papel iDBlock Next sem um plano específico. Alterar o papel pode reiniciar o equipamento e limpar dados locais.
 
-- O cadastro de face/PIN continua sendo feito no equipamento; o gateway não copia biometria nem PIN para o sistema.
-- A autorização online baseada em mensalidade ainda não foi ativada no equipamento físico.
-- O limite semanal ainda não está implementado.
-- O modo Standalone/Online ainda não foi alterado.
+## Responsabilidades de cada lado
 
-O gateway local continua disponível como fallback de sincronização. A nova rota
-Online Pro + Push permite que o equipamento busque comandos e envie eventos
-diretamente ao Fit, sem manter esse gateway em execução depois da configuração.
+- Em Online Pro, o iDFace identifica a pessoa e consulta o servidor para autorização. O Fit avalia o vínculo, a situação e a política do plano; a Control iD executa o mecanismo e pode enviar depois o evento confirmando o giro.
+- Em modo autônomo ou contingência, regras locais de horários e departamentos podem influenciar o acesso. Não atribuir um horário “Sempre Liberado” a todos presumindo que o limite do Fit continuará sendo aplicado durante uma contingência.
+- A identificação que antecede o giro não deve ser confundida com o evento posterior de giro. A confirmação de entrada e a confirmação de saída vêm de eventos distintos.
 
-## Conexão automática sem manter um computador ligado
+## Regra de acesso publicada
 
-Depois do pareamento inicial, a Control iD pode ser configurada uma única vez
-para o modo **Online Pro + Push**. Nesse modelo, o equipamento chama o endpoint
-público exclusivo da academia e busca comandos de atualização sem depender do
-Codex ou de um processo Node permanentemente aberto no computador.
+- Planos sem limite semanal: acesso sem limite de quantidade, sujeito à situação do cadastro/bloqueio.
+- Plano de 3 dias por semana: limite contado por dias diferentes na semana. Uma vez que o dia esteja registrado, novas identificações no mesmo dia são permitidas e não gastam outra visita semanal. Isso dá suporte à saída e ao retorno no mesmo dia.
+- O contador do plano é diferente da frequência mostrada ao aluno. A frequência é registrada após o evento de entrada confirmado; a conclusão de treino também é uma fonte de presença. Abrir o app não é presença.
+- A implementação da autorização mantém uma reserva de visita após a primeira autorização permitida do dia e desfaz a reserva quando recebe o evento de desistência (`GIVE_UP`). O giro físico continua sendo a confirmação usada para registrar presença.
 
-No computador que estiver na mesma rede da catraca, baixe o configurador
-`scripts/controlid/OrquestraBridgeSetup.ps1` e rode uma única vez:
+### Limitação importante
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\OrquestraBridgeSetup.ps1
-```
+O evento prévio de identificação não informa necessariamente se a pessoa pretende entrar ou sair. O sentido aparece no evento de giro posterior. Por isso, não é possível garantir uma decisão baseada no sentido antes do giro se o mesmo leitor servir aos dois sentidos e não houver sinal confiável que diferencie os lados. A alteração `6820d71` resolve as autorizações repetidas no dia já contado; **não substitui o teste físico nem comprova todos os casos de saída**.
 
-Esse configurador é nativo do Windows e não exige Codex, Node ou inteligência
-artificial. O comando `npm run controlid:online-config` continua disponível para
-ambientes de desenvolvimento.
+## Teste operacional pendente
 
-Esse comando cria a referência do servidor no equipamento, ativa o modo Pro e
-configura o Push. Depois disso, o cadastro de aluno, bloqueio financeiro e
-liberação podem ser enviados pela própria Control iD ao Orquestra Fit.
+Com a configuração física atual preservada, testar e registrar:
 
-O modo online só deve ser ativado após testar a comunicação e definir a
-política de contingência da academia. A Control iD pode voltar a usar os
-registros locais quando não consegue alcançar o servidor.
+1. Aluno 3x/semana em dia ainda permitido: entrar no sentido anti-horário.
+2. O mesmo aluno sair no sentido horário; a saída deve ser autorizada.
+3. O mesmo aluno retornar e sair novamente no mesmo dia; as passagens não devem consumir novos dias semanais nem criar presenças adicionais.
+4. Confirmar que a frequência recebeu somente uma presença para a primeira entrada daquele dia.
+5. Validar separadamente a política de um quarto dia distinto da semana e garantir que um limite de entrada não prenda alguém que já está dentro.
 
-## Configuração inicial local
+Anotar a mensagem mostrada na catraca e os eventos de identificação/giro recebidos pelo Fit. Se a saída ainda for negada, não alterar o giro nem ativar/desativar iDBlock Next; primeiro localizar o motivo de autorização no evento do servidor.
 
-Use o arquivo `config/controlid-device.template.json` como referência para criar a configuração local do gateway. O arquivo local deve conter somente o endereço e as opções do equipamento. Usuário e senha devem ser fornecidos por variáveis protegidas do computador, nunca commitados no GitHub, Firestore ou frontend.
+## Pareamento e ferramentas
 
-Variáveis esperadas para a configuração local:
+O fluxo de pareamento e os comandos locais do configurador ficam em `scripts/controlid/` e nos scripts do `package.json` (`controlid:check`, `controlid:info`, `controlid:pair`, `controlid:online-config`, `controlid:sync`, `controlid:watch`). Use-os somente no computador que alcança a rede local da catraca. Não grave senha, PIN, token de pareamento ou segredo do gateway no Git.
 
-```text
-CONTROLID_DEVICE_URL=http://192.168.1.201
-CONTROLID_DEVICE_PORT=80
-CONTROLID_DEVICE_MODE=online-pro
-CONTROLID_DEVICE_LOGIN=(somente no computador local)
-CONTROLID_DEVICE_PASSWORD=(somente no computador local)
-```
+O cadastro facial e o PIN são feitos no equipamento; o Fit não copia template biométrico. As sincronizações de cadastro do Fit ao Control iD não devem criar usuários duplicados.
 
-## Teste rápido no computador conectado
+## Registro de alterações
 
-Depois de copiar o projeto e configurar o perfil local, execute:
-
-```powershell
-npm run controlid:check
-```
-
-Esse comando somente verifica se o equipamento responde e se a interface é Control iD. Para consultar informações autenticadas do dispositivo, informe as credenciais apenas na sessão local do computador e execute:
-
-```powershell
-npm run controlid:info
-```
-
-Para vincular este computador à academia, abra **Configurações → Conexão com a
-catraca** no Orquestra Fit, gere o código temporário e execute no computador
-local:
-
-```powershell
-  npm run controlid:pair
-```
-
-O código expira em 15 minutos, é de uso único e não é salvo no repositório. O
-pareamento registra somente a academia, o gateway e o endereço privado do
-equipamento. O gateway recebe um segredo de uso contínuo uma única vez e o
-salva apenas no arquivo local ignorado pelo Git. Se o segredo for perdido, faça
-um novo pareamento.
-
-Depois do pareamento, a configuração online pode ser aplicada uma única vez:
-
-```powershell
-npm run controlid:online-config
-```
-
-Depois de confirmar que o equipamento voltou a comunicar com o endpoint, não é
-necessário deixar o gateway ou o Codex aberto. O modo `controlid:sync`/`watch`
-continua disponível apenas como fallback local.
-
-Para manter o computador dedicado sincronizando continuamente, use:
-
-```powershell
-npm run controlid:watch
-```
-
-O modo contínuo consulta a fila a cada 15 segundos por padrão (configurável
-com `CONTROLID_SYNC_INTERVAL_MS`, entre 5 e 300 segundos), importa os eventos
-novos e pode ser encerrado com `Ctrl+C`. A senha do equipamento continua sendo
-fornecida somente por `CONTROLID_DEVICE_PASSWORD` no computador local.
-
-O pareamento antigo, feito antes desta camada de sincronização, não possui o
-segredo do gateway. Para usar `controlid:sync`, gere um novo código no Fit e
-execute `npm run controlid:pair` novamente nesse computador.
-
-No modo online, a Control iD busca comandos de criação/atualização do usuário,
-envia eventos de identificação e recebe a decisão de autorização do Fit. Não
-são enviados fotos faciais, templates biométricos, PINs, CPF ou e-mail pelo
-fluxo de sincronização. O limite semanal ainda ficará para uma etapa posterior.
-
-Antes de ativar o controle de acesso, será necessário definir a política de contingência: o que fazer quando a internet ou o gateway estiver indisponível. Essa decisão deve ser aprovada antes de qualquer comando de abertura ou bloqueio.
+O histórico completo fica no Git. Este documento mantém o estado operacional atual e os testes pendentes; ao publicar uma mudança relevante da integração, atualizar aqui o commit, o escopo, a evidência de deploy e o que ainda não foi validado fisicamente.
 
 ## Referências
 
 - [API Control iD](https://www.controlid.com.br/docs/access-api-pt/)
-- [Login da API](https://www.controlid.com.br/docs/access-api-pt/primeiros-passos/realizar-login/)
-- [Modos de operação](https://www.controlid.com.br/docs/access-api-pt/modos-de-operacao/introducao-aos-modos-de-operacao/)
+- [Eventos de identificação online](https://www.controlid.com.br/docs/access-api-pt/modos-de-operacao/eventos-de-identificacao-online/)
+- [Eventos do Monitor e confirmação de giro](https://www.controlid.com.br/docs/access-api-pt/monitor/introducao-ao-monitor/)
+- [Particularidades do iDBlock Next](https://www.controlid.com.br/docs/access-api-pt/particularidade-dos-produtos/idblock-next/)
