@@ -1432,7 +1432,7 @@ function usePrintedWorkoutAttendance(onFeedback?: (message: string) => void) {
     if (!functions) { onFeedback?.("A ficha foi aberta, mas o registro de presença está indisponível."); return; }
     void httpsCallable(functions, "recordPrintedWorkoutAttendance")({ academyId: access.academyId, studentId, workoutId: workout.id, date })
       .then(() => onFeedback?.("A impressão foi registrada como presença."))
-      .catch(() => onFeedback?.("A ficha foi aberta, mas não foi possível registrar a presença."));
+      .catch((error) => onFeedback?.(`A ficha foi aberta, mas a presença não foi registrada${error instanceof Error && error.message ? `: ${error.message}` : "."}`));
   }, [access, onFeedback]);
 }
 
@@ -5838,6 +5838,17 @@ function enrollmentFormFromCharges(fee = 0, monthlyCharge?: MonthlyCharge, feeCh
     feeInstallments: isSplit(feeCharge) ? 2 : 1,
   };
 }
+// O campo de data do navegador aceita anos com mais de 4 dígitos (ex.: 20266).
+// O servidor recusa com "Data inválida"; aqui avisamos qual campo corrigir.
+function invalidDateField(fields: Array<[label: string, value: string | null | undefined]>) {
+  for (const [label, value] of fields) {
+    if (!value) continue;
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    const year = match ? Number(match[1]) : 0;
+    if (!match || year < 1900 || year > 2100 || Number.isNaN(Date.parse(`${value}T12:00:00Z`))) return `Confira a data em "${label}": use dia, mês e ano com 4 dígitos.`;
+  }
+  return null;
+}
 function enrollmentPayload(value: EnrollmentForm, monthly: number) {
   const registrationFee = value.chargeFee ? Number(value.fee.replace(",", ".")) : 0;
   const parts = (rows: EnrollmentForm["monthlyMethods"], status: string, total: number) => {
@@ -5985,6 +5996,8 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
     if (form.discountType && !discount) { onFeedback("Informe o valor do desconto ou escolha Sem desconto."); return; }
     const problem = enrollmentError(billing, monthly);
     if (problem) { onFeedback(problem); return; }
+    const dateProblem = invalidDateField([["Data de nascimento", form.birthDate], ["Início do plano", form.planStartedAt], ["Fim do plano", form.planEndsAt]]);
+    if (dateProblem) { onFeedback(dateProblem); return; }
     if (!functions) { onFeedback("Edição disponível apenas com a academia conectada."); return; }
     setSaving(true);
     try {
@@ -6548,6 +6561,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     if (billingProblem) { onFeedback(billingProblem); return; }
 
     if (editDiscountType && !nextDiscount) { onFeedback("Informe o valor do desconto ou escolha Sem desconto."); return; }
+    const dateProblem = invalidDateField([["Data de nascimento", editBirthDate], ["Início do plano", editStart], ["Vencimento", editDue]]);
+    if (dateProblem) { onFeedback(dateProblem); return; }
     if (!db) {
       const nextStudents = students.map((student) => student.id === selectedStudent.id ? { ...student, name: capitalizeName(editName.trim()), email: editEmail.trim() || null, username: editLoginMethod === "username" ? normalizedLoginUsername : null, loginMethod: editLoginMethod, loginIdentifier: editLoginMethod === "username" ? normalizedLoginUsername : editLoginEmail.trim().toLowerCase(), phone: editPhone.trim() || null, cpf: editCpf.trim() || null, birthDate: editBirthDate || null, plan: selectedBillingPlan?.name ?? selectedStudent.plan, planStartedAt: editStart || null, planEndsAt: editDue || null, initialDueDate: editDue || null, nextBillingDate: editDue || null, ...planChanges, discountType: nextDiscount?.type ?? null, discountValue: nextDiscount?.value ?? 0, teacherId: editTeacherId || null, anatomyProfile: editAnatomyProfile, controlIdAccessUnlimited: editControlIdAccessUnlimited } : student);
       setStudents(nextStudents);
@@ -6596,6 +6611,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
 
   async function toggleStudent() {
     if (!selectedStudent) return;
+    if (selectedStudent.pendingActivation) { onFeedback("Este aluno ainda não ativou o acesso. Para tirá-lo da lista, use “Cancelar convite” no cadastro pendente."); return; }
     const restoringArchived = selectedStudent.archived === true;
     if (!db) {
       const nextStudents = students.map((student) => student.id === selectedStudent.id ? { ...student, active: restoringArchived ? true : selectedStudent.active === false, archived: restoringArchived ? false : student.archived, registrationStatus: restoringArchived ? "active" : selectedStudent.active === false ? "active" : "inactive" } : student);
@@ -6960,7 +6976,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
                 <div className="form-actions"><button className="detail-save" type="submit" disabled={saving}>{saving ? "Salvando..." : "Salvar alterações"}</button><button className="secondary-action" type="button" onClick={closeStudentEditor} disabled={saving}>Cancelar alterações</button></div>
               </form> : <p className="student-profile-empty student-profile-readonly">A edição de dados pessoais e permissões é exclusiva da gestão.</p>}
             {access.role === "admin" && editingStudent && studentEditTab === "security" && <section className="member-password-reset"><div><span>SEGURANÇA DE ACESSO</span><strong>Redefinir senha do aplicativo</strong><p>A senha não fica visível para a academia. Use esta opção somente quando o aluno perder o acesso.</p></div><button className="detail-secondary" type="button" onClick={() => { setShowPasswordReset((current) => !current); setTemporaryPassword(""); setPasswordResetComplete(false); }}>{showPasswordReset ? "Cancelar" : "Redefinir acesso"}</button>{showPasswordReset && <form onSubmit={resetStudentPassword}><label>Nova senha de acesso<input type="text" value={temporaryPassword} onChange={(event) => { setTemporaryPassword(event.target.value); setPasswordResetComplete(false); }} autoComplete="off" minLength={10} required /></label><div><button className="detail-secondary" type="button" onClick={generateTemporaryPassword}>Gerar senha forte</button>{passwordResetComplete ? <button className="detail-save" type="button" onClick={() => void navigator.clipboard?.writeText(temporaryPassword).then(() => onFeedback("Senha copiada. Entregue-a ao aluno por um canal seguro."))}>Copiar senha para entregar</button> : <button className="detail-save" type="submit" disabled={resettingPassword || !temporaryPassword}>{resettingPassword ? "Definindo..." : "Definir nova senha"}</button>}</div></form>}</section>}
-             {access.role === "admin" && editingStudent && studentEditTab === "security" && <div className="student-account-actions"><button className="detail-toggle" type="button" onClick={toggleStudent}>{selectedStudent.archived || selectedStudent.active === false ? "Reativar cadastro" : "Suspender acesso"}</button>{!selectedStudent.archived && <button className="detail-danger" type="button" onClick={() => void archiveStudent()}>Remover da lista</button>}</div>}
+             {access.role === "admin" && editingStudent && studentEditTab === "security" && <div className="student-account-actions">{!selectedStudent.pendingActivation && <button className="detail-toggle" type="button" onClick={toggleStudent}>{selectedStudent.archived || selectedStudent.active === false ? "Reativar cadastro" : "Suspender acesso"}</button>}{!selectedStudent.archived && <button className="detail-danger" type="button" onClick={() => void archiveStudent()}>Remover da lista</button>}</div>}
             </div></details>
           </> : <div className="directory-empty detail-empty"><UserRoundCheck /><h3>Selecione um aluno</h3><p>Escolha um cadastro para visualizar e editar os dados.</p></div>}
         </aside>
