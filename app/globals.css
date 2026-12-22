@@ -7006,9 +7006,10 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
   .auth-page.is-login { height: 100svh; padding-bottom: 0; overflow: hidden; }
   .auth-page.is-login .auth-shell,
   .auth-page.is-login .auth-form-side { min-height: 100svh; height: 100svh; }
-  .auth-page.is-login .auth-form-side { display: grid; align-content: center; padding: 78px 12px calc(80px + env(safe-area-inset-bottom)); }
-  .auth-page.is-login .auth-sport-categories,
+  .auth-page.is-login .auth-form-side { display: grid; align-content: center; padding: 78px 12px calc(124px + env(safe-area-inset-bottom)); }
   .auth-page.is-login .auth-first-access { display: none; }
+  /* Ícones das modalidades ficam logo acima do botão flutuante. */
+  .auth-page.is-login .auth-sport-categories { position: fixed; z-index: 2; bottom: calc(84px + env(safe-area-inset-bottom)); }
   .auth-page.is-login .auth-panel { padding: 24px 18px 18px; }
   .auth-page.is-login .auth-panel h1 { font-size: clamp(26px, 7.4vw, 32px); }
   .auth-page.is-login .auth-panel form { gap: 10px; margin-top: 16px; }
@@ -7030,10 +7031,14 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
   .auth-page.is-login .auth-panel form .auth-field input { min-height: 44px; }
   .auth-page.is-login .auth-panel form > button[type="submit"] { min-height: 48px; }
   .auth-page.is-login .google-login { min-height: 44px; }
+  .auth-page.is-login .auth-form-side { padding-top: 56px; padding-bottom: calc(116px + env(safe-area-inset-bottom)); }
+  .auth-page.is-login .auth-sport-categories { bottom: calc(80px + env(safe-area-inset-bottom)); }
+  .auth-page.is-login .auth-sport-categories b { display: none; }
 }
 @media (max-width: 700px) and (max-height: 600px) {
   .auth-page.is-login .auth-platform-brand { display: none; }
   .auth-page.is-login .auth-form-side { padding-top: 12px; padding-bottom: calc(66px + env(safe-area-inset-bottom)); }
+  .auth-page.is-login .auth-sport-categories { display: none; }
   .auth-page.is-login .auth-divider { margin: 8px 0 6px; }
   .auth-page.is-login .auth-install-notice { margin-top: 8px; padding: 8px 12px; }
   .auth-first-access-float { bottom: calc(10px + env(safe-area-inset-bottom)); min-height: 46px; font-size: 13px; }
@@ -7216,3 +7221,19 @@ html:has([data-theme="orquestra"]), html:has([data-theme="orquestra"]) body { ba
 [data-theme="orquestra"] .workout-feedback textarea { border-color: #1f4140; background: #061316; }
 [data-theme="orquestra"] .workout-feedback-save, [data-theme="orquestra"] .workout-share-open { border-color: rgba(54, 231, 190, .5); background: rgba(22, 115, 91, .25); color: #b9f5e2; }
 [data-theme="orquestra"] .workout-completion-actions > .detail-save { border-color: rgba(54, 231, 190, .75) !important; background: linear-gradient(105deg, #31e0a8 0%, #08a990 45%, #006f78 100%) !important; color: #f7fffd !important; }
+
+/* Fundo do login: a foto da academia escura volta (o tema preto fosco de outubro a escondia).
+   Origem: public/branding/orquestra-fit-login-bg-gym.png, já versionada desde 2026-10. */
+main.auth-page::before {
+  display: block !important;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background:
+    linear-gradient(180deg, rgba(3, 10, 12, .35), rgba(3, 10, 12, .55)),
+    url('/branding/orquestra-fit-login-bg-gym.png') center center / cover no-repeat !important;
+  content: "";
+  pointer-events: none;
+}
+main.auth-page > * { position: relative; z-index: 1; }
+main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle { position: fixed; z-index: 30; }
