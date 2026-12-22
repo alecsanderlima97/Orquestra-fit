@@ -5373,8 +5373,13 @@ function ControlAccessPolicySettings({ onFeedback }: { onFeedback: (message: str
   }, [access.academyId, onFeedback]);
 
   const selectedPlan = plans.find((plan) => plan.id === selectedId) ?? null;
+  // Só recarrega o formulário ao trocar de plano: a lista chega de novo a cada
+  // mudança no banco e não pode apagar o que a gestão está digitando.
+  const planRulesHydratedIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!selectedPlan) return;
+    if (!selectedPlan) { planRulesHydratedIdRef.current = null; return; }
+    if (planRulesHydratedIdRef.current === selectedPlan.id) return;
+    planRulesHydratedIdRef.current = selectedPlan.id;
     setDailyLimit(String(selectedPlan.dailyEntryLimit ?? 1));
     setWeeklyLimit(selectedPlan.weeklyVisitLimit == null ? "" : String(selectedPlan.weeklyVisitLimit));
     setAllowedWeekdays(selectedPlan.allowedWeekdays ?? []);
@@ -5520,8 +5525,12 @@ function TeachersModule({ onFeedback }: { onFeedback: (message: string) => void 
   const filteredTeachers = teachers.filter((teacher) => matchesSearch(search, teacher.name, teacher.email, teacher.phone, teacher.cpf, teacher.cref, teacher.specialty) && (teacherStatus === "Todos" || (teacherStatus === "Ativos" ? teacher.active !== false : teacher.active === false)));
   const selectedTeacher = teachers.find((teacher) => teacher.id === selectedId) ?? null;
 
+  // Só recarrega o formulário ao trocar de professor (ver comentário nas regras de plano).
+  const teacherHydratedIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!selectedTeacher) return;
+    if (!selectedTeacher) { teacherHydratedIdRef.current = null; return; }
+    if (teacherHydratedIdRef.current === selectedTeacher.id) return;
+    teacherHydratedIdRef.current = selectedTeacher.id;
     setEditName(selectedTeacher.name);
     setEditEmail(selectedTeacher.email ?? "");
     setEditPhone(selectedTeacher.phone ?? ""); setEditCpf(selectedTeacher.cpf ?? ""); setEditBirthDate(selectedTeacher.birthDate ?? ""); setEditCref(selectedTeacher.cref ?? ""); setEditSpecialty(selectedTeacher.specialty ?? "");
