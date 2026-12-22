@@ -6909,3 +6909,14 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
   .workspace-intro > button { width: 44px !important; min-width: 44px; height: 44px; padding: 0 !important; font-size: 0 !important; gap: 0; justify-content: center; flex: 0 0 44px; white-space: nowrap; }
   .workspace-intro > button svg { width: 18px; margin: 0; }
 }
+
+.profile-install-help {
+  margin: 4px 4px 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(127, 127, 127, 0.1);
+  border: 1px solid rgba(127, 127, 127, 0.3);
+  color: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
