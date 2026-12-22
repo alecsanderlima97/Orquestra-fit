@@ -1,5 +1,6 @@
 "use client";
 
+import { InstallAppNotice } from "@/components/pwa/install-app";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { FacebookAuthProvider, GoogleAuthProvider, OAuthProvider, browserLocalPersistence, createUserWithEmailAndPassword, getRedirectResult, onAuthStateChanged, sendPasswordResetEmail, setPersistence, signInWithEmailAndPassword, signInWithPopup, signInWithRedirect, updateProfile, User } from "firebase/auth";
 import { Activity, ArrowRight, Dumbbell, Eye, EyeOff, HeartPulse, LockKeyhole, LogIn, Mail, PersonStanding, Trophy, Volume2, VolumeX } from "lucide-react";
@@ -317,7 +318,7 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
   }
 
   return (
-    <main className="auth-page">
+    <main className={`auth-page${mode === "login" ? " is-login" : ""}`}>
       {<button type="button" className="auth-sound-toggle" aria-pressed={soundOn} aria-label={soundOn ? "Desligar música" : "Ligar música"} title={soundOn ? "Desligar música" : "Ligar música"} onPointerDown={(event) => event.stopPropagation()} onClick={toggleSound}>{soundOn ? <Volume2 size={18} /> : <VolumeX size={18} />}</button>}
       <div className="auth-shell">
         <aside className="auth-visual" aria-label="Orquestra.cs, tecnologia para o esporte">
@@ -357,10 +358,14 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
               {process.env.NEXT_PUBLIC_AUTH_MICROSOFT_ENABLED === "true" && <button className="google-login microsoft-login" type="button" onClick={signInWithMicrosoft} disabled={submitting}><span aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path fill="#f25022" d="M2 2h9v9H2z"/><path fill="#7fba00" d="M13 2h9v9h-9z"/><path fill="#00a4ef" d="M2 13h9v9H2z"/><path fill="#ffb900" d="M13 13h9v9h-9z"/></svg></span> Continuar com Microsoft</button>}
               {process.env.NEXT_PUBLIC_AUTH_FACEBOOK_ENABLED === "true" && <button className="google-login facebook-login" type="button" onClick={signInWithFacebook} disabled={submitting}><span className="facebook-login-mark" aria-hidden="true">f</span> Continuar com Facebook</button>}
             </div></>}
+            <InstallAppNotice />
             {<div className={`auth-first-access${mode === "login" ? " is-highlighted" : ""}`}><span>{mode === "signup" || mode === "cpf" ? "Já possui uma conta?" : "Primeira entrada ou recebeu um código da academia?"}</span>{mode === "login" && <small>Use seu e-mail e senha, ou escolha a ativação por CPF + código.</small>}<button type="button" onClick={() => { setMode((current) => current === "login" ? "signup" : "login"); setStatus(null); }}>{mode === "signup" || mode === "cpf" ? "Voltar para o login" : "Começar primeira entrada"}<ArrowRight size={18} /></button>{mode !== "cpf" && <button type="button" className="auth-link" onClick={() => { setMode("cpf"); setStatus(null); }}>Primeira entrada com CPF + código</button>}</div>}
           </section>
         </section>
       </div>
+      {mode === "login" && <button type="button" className="auth-first-access-float" onClick={() => { setMode("signup"); setStatus(null); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+        <span>É seu primeiro acesso?</span><strong>Clique aqui <ArrowRight size={16} aria-hidden="true" /></strong>
+      </button>}
     </main>
   );
 }

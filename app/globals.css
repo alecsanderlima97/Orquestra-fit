@@ -122,13 +122,15 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .module-view:focus { outline: none; }
 .module-loading { display: flex; min-height: 45vh; align-items: center; justify-content: center; gap: 12px; color: var(--steel-400); }
 .orquestra-loader { display: inline-flex; align-items: center; gap: 12px; color: var(--steel-300); font-size: 13px; font-weight: 700; }
-.orquestra-loader-mark { display: grid; place-items: center; width: 42px; height: 42px; overflow: hidden; border: 1px solid rgba(94, 210, 255, .42); border-radius: 50%; background: #071625; box-shadow: 0 0 22px rgba(65, 190, 255, .22); animation: orquestra-loader-spin 1.15s linear infinite; }
-.orquestra-loader-mark img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.orquestra-loader-mark { position: relative; display: block; flex: none; width: 34px; height: 34px; border-radius: 50%; }
+.orquestra-loader-mark::before, .orquestra-loader-mark::after { position: absolute; inset: 0; border-radius: 50%; content: ""; -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); }
+.orquestra-loader-mark::before { background: rgba(120, 190, 210, .16); }
+.orquestra-loader-mark::after { background: conic-gradient(from 0deg, transparent 0 12%, rgba(22, 215, 168, .15) 30%, #16d7a8 70%, #45cff5 100%); animation: orquestra-loader-spin .9s cubic-bezier(.45, .1, .55, .9) infinite; }
 .orquestra-loader > span:last-child { min-width: 0; }
 .module-loading-spinner { width: 22px; height: 22px; border: 2px solid rgba(205,150,82,.24); border-top-color: var(--bronze-300); border-radius: 50%; animation: module-loading-spin .7s linear infinite; }
 @keyframes module-loading-spin { to { transform: rotate(360deg); } }
 @keyframes orquestra-loader-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .module-loading-spinner, .orquestra-loader-mark { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .module-loading-spinner, .orquestra-loader-mark::after { animation: none; } }
 .published-template-row,
 .workout-library-card,
 .directory-row,
@@ -6910,13 +6912,307 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
   .workspace-intro > button svg { width: 18px; margin: 0; }
 }
 
-.profile-install-help {
-  margin: 4px 4px 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(127, 127, 127, 0.1);
-  border: 1px solid rgba(127, 127, 127, 0.3);
-  color: inherit;
-  font-size: 13px;
-  line-height: 1.45;
+/* Passo a passo de instalação do app (login e perfil do aluno). */
+.auth-install-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid rgba(47, 225, 170, .35);
+  background: rgba(10, 47, 44, .42);
+  color: #e8f7f3;
+  text-align: left;
 }
+.auth-install-notice > span { display: grid; flex: 1; gap: 2px; }
+.auth-install-notice strong { font-size: 14px; }
+.auth-install-notice small { color: rgba(211, 231, 227, .8); font-size: 12px; line-height: 1.4; }
+.auth-install-notice svg { flex: none; color: #34ddac; }
+.install-guide-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(2, 10, 12, .78);
+  backdrop-filter: blur(6px);
+  overflow-y: auto;
+}
+.install-guide-sheet {
+  display: grid;
+  gap: 16px;
+  width: min(440px, 100%);
+  max-height: calc(100dvh - 32px);
+  padding: 26px 22px 22px;
+  border: 1px solid rgba(111, 207, 191, .5);
+  border-radius: 24px;
+  background: linear-gradient(145deg, rgba(10, 31, 35, .97), rgba(5, 20, 24, .98));
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .52), inset 0 1px 0 rgba(255, 255, 255, .06);
+  color: #f5fbfa;
+  overflow-y: auto;
+}
+.install-guide-sheet header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.install-guide-sheet h2 { margin: 0; color: #f7faf9; font-family: var(--font-sans); font-size: 24px; font-weight: 800; line-height: 1.15; }
+.install-guide-sheet h2 b { color: #34ddac; }
+.install-guide-lead { margin: -6px 0 0; color: rgba(211, 231, 227, .78); font-size: 14px; line-height: 1.45; }
+.install-guide-close { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border: 1px solid rgba(111, 207, 191, .35); border-radius: 12px; background: rgba(6, 24, 27, .6); color: #e8f7f3; }
+.install-guide-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; border: 1px solid rgba(111, 207, 191, .3); border-radius: 14px; background: rgba(4, 16, 19, .7); }
+.install-guide-tabs button { min-height: 40px; border: 0; border-radius: 10px; background: transparent; color: rgba(211, 231, 227, .78); font-size: 14px; font-weight: 700; }
+.install-guide-tabs button[aria-pressed="true"] { background: rgba(22, 115, 91, .45); color: #f7fffd; box-shadow: inset 0 0 0 1px rgba(54, 231, 190, .55); }
+.install-guide-warning { margin: 0; padding: 10px 12px; border: 1px solid rgba(255, 196, 92, .45); border-radius: 12px; background: rgba(60, 42, 8, .45); color: #ffe7b8; font-size: 13px; line-height: 1.45; }
+.install-guide-steps { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.install-guide-steps li { display: grid; grid-template-columns: 28px 20px 1fr; align-items: center; gap: 10px; padding: 12px; border: 1px solid rgba(111, 207, 191, .22); border-radius: 14px; background: rgba(6, 24, 27, .55); }
+.install-guide-steps svg { color: #34ddac; }
+.install-guide-steps p { margin: 0; color: #e4f1ee; font-size: 14px; line-height: 1.4; }
+.install-guide-step-number { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgba(54, 231, 190, .6); border-radius: 50%; color: #34ddac; font-size: 13px; font-weight: 800; }
+.install-guide-ok { min-height: 52px; border: 1px solid rgba(54, 231, 190, .75); border-radius: 15px; background: linear-gradient(105deg, #31e0a8 0%, #08a990 45%, #006f78 100%); color: #f7fffd; font-size: 16px; font-weight: 800; box-shadow: 0 14px 34px rgba(0, 157, 126, .24), inset 0 1px 0 rgba(255, 255, 255, .28); }
+.install-guide-close:focus-visible, .install-guide-ok:focus-visible, .install-guide-tabs button:focus-visible, .auth-install-notice:focus-visible, .auth-first-access-float:focus-visible { outline: 3px solid #76f0cd; outline-offset: 2px; }
+
+/* Botão flutuante de primeiro acesso no login (celular). */
+.auth-first-access-float { display: none; }
+@media (max-width: 760px) {
+  .auth-first-access-float {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 52px;
+    padding: 0 16px;
+    border: 1px solid rgba(47, 225, 170, .6);
+    border-radius: 14px;
+    background: #0b2f2a;
+    color: #e8f7f3;
+    font-size: 14px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
+  }
+  .auth-first-access-float strong { display: inline-flex; align-items: center; gap: 6px; color: #34ddac; white-space: nowrap; }
+  .auth-page:has(.auth-first-access-float) { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+}
+
+/* Símbolo da Orquestra girando devagar na tela de login. */
+.auth-platform-mark { animation: auth-mark-turn 24s linear infinite; }
+@keyframes auth-mark-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .auth-platform-mark { animation: none; } }
+
+/* Login no celular cabe numa tela, sem rolagem. O primeiro acesso fica no botão flutuante. */
+@media (max-width: 700px) {
+  .auth-page.is-login { height: 100svh; padding-bottom: 0; overflow: hidden; }
+  .auth-page.is-login .auth-shell,
+  .auth-page.is-login .auth-form-side { min-height: 100svh; height: 100svh; }
+  .auth-page.is-login .auth-form-side { display: grid; align-content: center; padding: 78px 12px calc(80px + env(safe-area-inset-bottom)); }
+  .auth-page.is-login .auth-sport-categories,
+  .auth-page.is-login .auth-first-access { display: none; }
+  .auth-page.is-login .auth-panel { padding: 24px 18px 18px; }
+  .auth-page.is-login .auth-panel h1 { font-size: clamp(26px, 7.4vw, 32px); }
+  .auth-page.is-login .auth-panel form { gap: 10px; margin-top: 16px; }
+  .auth-page.is-login .auth-panel form .auth-field { min-height: 50px; }
+  .auth-page.is-login .auth-panel form .auth-field input { min-height: 48px; }
+  .auth-page.is-login .auth-panel form > button[type="submit"] { min-height: 52px; }
+  .auth-page.is-login .auth-divider { margin: 12px 0 10px; }
+  .auth-page.is-login .google-login { min-height: 48px; }
+  .auth-page.is-login .auth-install-notice { margin-top: 10px; padding: 10px 12px; }
+  .auth-page.is-login .auth-install-notice small { display: none; }
+}
+@media (max-width: 700px) and (max-height: 700px) {
+  .auth-page.is-login .auth-platform-brand { top: 14px; }
+  .auth-page.is-login .auth-platform-mark { width: 44px; }
+  .auth-page.is-login .auth-form-side { padding-top: 66px; }
+  .auth-page.is-login .auth-panel { padding: 18px 16px 14px; border-radius: 20px; }
+  .auth-page.is-login .auth-panel > span { display: none; }
+  .auth-page.is-login .auth-panel form .auth-field { min-height: 46px; }
+  .auth-page.is-login .auth-panel form .auth-field input { min-height: 44px; }
+  .auth-page.is-login .auth-panel form > button[type="submit"] { min-height: 48px; }
+  .auth-page.is-login .google-login { min-height: 44px; }
+}
+@media (max-width: 700px) and (max-height: 600px) {
+  .auth-page.is-login .auth-platform-brand { display: none; }
+  .auth-page.is-login .auth-form-side { padding-top: 12px; padding-bottom: calc(66px + env(safe-area-inset-bottom)); }
+  .auth-page.is-login .auth-divider { margin: 8px 0 6px; }
+  .auth-page.is-login .auth-install-notice { margin-top: 8px; padding: 8px 12px; }
+  .auth-first-access-float { bottom: calc(10px + env(safe-area-inset-bottom)); min-height: 46px; font-size: 13px; }
+}
+@media (max-width: 360px) {
+  .auth-first-access-float { padding: 0 12px; font-size: 13px; }
+  .auth-first-access-float > span { white-space: nowrap; }
+}
+
+/* ===== Tema "Orquestra": a paleta da tela de login aplicada ao sistema todo. =====
+   Opcional, escolhido em Aparência (vale por aparelho, como os outros temas).
+   Paleta do login: verde-água (ações), menta (rótulos e ícones), petróleo-esverdeado
+   (superfícies e bordas) e âmbar/coral só para avisos. */
+.theme-choice.orquestra i { background: linear-gradient(135deg, #0a1f23 48%, #34ddac 52%); }
+.theme-choice.orquestra.active { border-color: rgba(54, 231, 190, .6); background: rgba(22, 115, 91, .35); color: #f7fffd; }
+[data-theme="orquestra"] {
+  --iron-950: #040d0e;
+  --iron-900: #071416;
+  --iron-850: #0a1b1e;
+  --iron-800: #0e2327;
+  --steel-500: #9fb8b4;
+  --steel-400: #8aa6a1;
+  --steel-300: #d3e6e2;
+  --paper: #f5fbfa;
+  --bronze-500: #17c497;
+  --bronze-400: #34ddac;
+  --bronze-300: #8ef3d4;
+  --neon: #34ddac;
+  --neon-strong: #2bd4a3;
+  --neon-ink: #03130e;
+  --line: #1c3836;
+  --card-title-start: #0d3d36;
+  --card-title-middle: #0a2629;
+  --card-title-end: #081719;
+  --action-green: #34ddac;
+  --action-green-dark: #06241d;
+  --orq-accent-warm: #ffc45c;
+  --orq-accent-alert: #ff8a80;
+  color-scheme: dark;
+}
+html:has([data-theme="orquestra"]), html:has([data-theme="orquestra"]) body { background: #040d0e; }
+[data-theme="orquestra"].v3-page,
+[data-theme="orquestra"] .workspace-shell,
+[data-theme="orquestra"] .workspace-content,
+[data-theme="orquestra"] .student-app,
+[data-theme="orquestra"] .student-scroll,
+[data-theme="orquestra"] .student-view {
+  background: radial-gradient(120% 60% at 100% 0%, rgba(23, 196, 151, .08), transparent 60%), linear-gradient(160deg, #061416 0%, #040d0e 60%) !important;
+}
+[data-theme="orquestra"] .student-header,
+[data-theme="orquestra"] .workspace-topbar,
+[data-theme="orquestra"] .workspace-rail,
+[data-theme="orquestra"] .workspace-mobile-nav,
+[data-theme="orquestra"] .workspace-mobile-drawer,
+[data-theme="orquestra"] .student-nav,
+[data-theme="orquestra"] .student-drawer {
+  background: #071618 !important;
+  border-color: #1c3836 !important;
+}
+[data-theme="orquestra"] :is(article, aside, section, div, form, details, button)[class*="card"]:not(.central-admin-screen *),
+[data-theme="orquestra"] :is(article, aside, section, div, form, details, button)[class*="panel"]:not(.central-admin-screen *),
+[data-theme="orquestra"] :is(article, aside, section, div, form, details, button)[class*="modal"]:not(.central-admin-screen *),
+[data-theme="orquestra"] :is(article, aside, section, div, form, details, button)[class*="summary"]:not(.central-admin-screen *),
+[data-theme="orquestra"] .today-workout,
+[data-theme="orquestra"] .workout-library-card,
+[data-theme="orquestra"] .workout-art,
+[data-theme="orquestra"] .academy-whatsapp-card,
+[data-theme="orquestra"] .profile-link,
+[data-theme="orquestra"] .student-app .home-view :is(.status-grid article, .weekly-card, .academy-whatsapp-card, .student-message-inbox, .academy-note) {
+  background: linear-gradient(145deg, #0b1f22, #07171a) !important;
+  border-color: rgba(111, 207, 191, .24) !important;
+}
+[data-theme="orquestra"] :is([class*="card"], [class*="panel"], [class*="modal"], [class*="summary"]):not(.central-admin-screen *) > header,
+[data-theme="orquestra"] :is(.workspace-panel, .finance-entry-form, .finance-list, .stock-form, .stock-list, .stock-history) > header {
+  background: linear-gradient(90deg, rgba(22, 115, 91, .22), rgba(11, 31, 34, .95)) !important;
+  border-color: rgba(111, 207, 191, .24) !important;
+}
+[data-theme="orquestra"] .permissions-panel,
+[data-theme="orquestra"] .action-feedback { background: #0a1b1e; border-color: rgba(111, 207, 191, .35); }
+[data-theme="orquestra"] .action-feedback[role="alert"] { border-color: var(--orq-accent-alert); }
+[data-theme="orquestra"] .v3-page .academy-brand img,
+[data-theme="orquestra"] .academy-brand img { border-color: rgba(54, 231, 190, .6) !important; }
+[data-theme="orquestra"] input,
+[data-theme="orquestra"] select,
+[data-theme="orquestra"] textarea { border-color: #21423f; background-color: #061316; color: #f5fbfa; }
+/* Ação principal: o mesmo gradiente do botão "Entrar". */
+[data-theme="orquestra"] .detail-save,
+[data-theme="orquestra"] .student-workout-actions > button:first-child {
+  border-color: rgba(54, 231, 190, .75) !important;
+  background: linear-gradient(105deg, #31e0a8 0%, #08a990 45%, #006f78 100%) !important;
+  color: #f7fffd !important;
+}
+/* Ações secundárias: petróleo-esverdeado com contorno menta. */
+[data-theme="orquestra"] :is(.dashboard-shortcuts, .workspace-panel > header, .section-heading, .dashboard-metrics-heading, .agenda-calendar-toolbar) button,
+[data-theme="orquestra"] .outline-action,
+[data-theme="orquestra"] .workout-secondary-action,
+[data-theme="orquestra"] .student-profile-photo label {
+  border-color: rgba(54, 231, 190, .4) !important;
+  background: linear-gradient(145deg, rgba(22, 115, 91, .24), rgba(7, 23, 26, .92)) !important;
+  color: #e8f7f3;
+}
+[data-theme="orquestra"] :is(.metric-icon, .status-icon, .note-mark, .professor-focus, .operator span) { border-color: rgba(54, 231, 190, .35) !important; }
+[data-theme="orquestra"] button.active,
+[data-theme="orquestra"] .is-selected.is-today {
+  background: linear-gradient(145deg, rgba(22, 115, 91, .5), rgba(10, 38, 40, .92)) !important;
+  color: #f7fffd !important;
+}
+
+/* Tema "Orquestra" na sessão de treino (tela mais usada pelos alunos).
+   Verde-água = ação/feito, petróleo = superfícies, âmbar suave = conquista (conclusão, estrelas). */
+[data-theme="orquestra"] .workout-flow {
+  --workout-bg: #050f11;
+  --workout-surface: #0b1c1f;
+  --workout-border: #1d3a3a;
+  --workout-muted: #9fb8b4;
+  --workout-text: #f2faf8;
+  --workout-accent: #34ddac;
+  background:
+    radial-gradient(circle at 100% 0%, rgba(23, 196, 151, .14), transparent 38%),
+    radial-gradient(circle at 0% 42%, rgba(0, 111, 120, .16), transparent 36%),
+    linear-gradient(180deg, #061416, #040d0e) !important;
+}
+[data-theme="orquestra"] .workout-topbar { border-bottom-color: rgba(111, 207, 191, .16); }
+[data-theme="orquestra"] :is(.workout-back, .workout-scan-icon, .workout-time) { border-color: #1f3d3c; background: #0a1a1d; }
+[data-theme="orquestra"] .workout-scan-icon, [data-theme="orquestra"] .workout-time svg { color: #5fe7bf; }
+[data-theme="orquestra"] .workout-flow .workout-overview {
+  border-color: rgba(54, 231, 190, .34) !important;
+  background: linear-gradient(135deg, rgba(13, 61, 54, .9), rgba(8, 25, 28, .94)) !important;
+}
+[data-theme="orquestra"] .workout-overview::after { background: radial-gradient(circle, rgba(52, 221, 172, .22), transparent 68%); }
+[data-theme="orquestra"] .workout-eyebrow { color: #5fe7bf; }
+[data-theme="orquestra"] .workout-flow .workout-exercise {
+  border-color: #1d3a3a !important;
+  background: linear-gradient(150deg, #0c1f22, #08171a) !important;
+}
+[data-theme="orquestra"] .workout-flow .workout-exercise.is-open {
+  border-color: rgba(54, 231, 190, .55) !important;
+  background: linear-gradient(160deg, #0e2629, #091a1d) !important;
+  box-shadow: 0 0 0 1px rgba(54, 231, 190, .1), 0 12px 28px rgba(0, 0, 0, .3);
+}
+[data-theme="orquestra"] .workout-flow .workout-exercise.is-complete { border-color: #2c6b57 !important; background: linear-gradient(150deg, #0d2a22, #0a1d19) !important; }
+[data-theme="orquestra"] .workout-exercise-number { background: #12302f; color: #bdeee0; }
+[data-theme="orquestra"] .workout-exercise-action { border-color: rgba(54, 231, 190, .55); background: rgba(22, 115, 91, .28); color: #b9f5e2; }
+[data-theme="orquestra"] .is-open .workout-exercise-action { border-color: #24494a; background: transparent; color: #a9cfc7; }
+[data-theme="orquestra"] .workout-set-heading { border-left-color: #34ddac; }
+[data-theme="orquestra"] .workout-set { background: rgba(14, 42, 44, .6); }
+[data-theme="orquestra"] .workout-set > span { background: #12302f; color: #cdeee6; }
+[data-theme="orquestra"] .workout-flow .workout-stepper { border-color: #1f4140; background: #071518; }
+[data-theme="orquestra"] .workout-flow .workout-stepper button:active,
+[data-theme="orquestra"] .workout-stepper-arrows button:hover { background: rgba(52, 221, 172, .18); color: #8ef3d4; }
+[data-theme="orquestra"] .workout-flow .workout-set-toggle { border-color: #24494a; background: #071518; }
+[data-theme="orquestra"] .workout-flow .workout-set-toggle[aria-pressed="true"],
+[data-theme="orquestra"] .workout-flow .workout-set.is-done > .workout-set-toggle { border-color: #34ddac; background: linear-gradient(135deg, #31e0a8, #08a990); color: #022019; }
+[data-theme="orquestra"] .workout-set.is-done { background: linear-gradient(110deg, #0f3329, #0b241f); }
+[data-theme="orquestra"] .workout-rest { border-color: #23504c; background: linear-gradient(105deg, #0e2a2b, #0a1d20); }
+[data-theme="orquestra"] .workout-rest strong { color: #ffd27a; }
+[data-theme="orquestra"] :is(.workout-detail-actions > button, .workout-detail-actions > a, .workout-equipment) { border-color: #24494a; }
+[data-theme="orquestra"] .workout-progress { background: #13302f; }
+[data-theme="orquestra"] .workout-progress > span { background: linear-gradient(90deg, #08a990, #34ddac); }
+[data-theme="orquestra"] .workout-dock { background: linear-gradient(transparent, rgba(4, 13, 14, .94) 30%); }
+[data-theme="orquestra"] .workout-dock > * { border-color: rgba(54, 231, 190, .3); background: #0a1a1d; }
+[data-theme="orquestra"] .workout-dock-rest + .workout-dock-progress { border-top-color: #1d3a3a; }
+[data-theme="orquestra"] .workout-rest-ring { background: conic-gradient(#34ddac calc(var(--rest-fraction) * 360deg), #13302f 0); }
+[data-theme="orquestra"] .workout-rest-ring > span { background: #0a1a1d; }
+[data-theme="orquestra"] :is(.workout-finish > button, .workout-dock-progress > button):not(:disabled) {
+  border-color: rgba(54, 231, 190, .75);
+  background: linear-gradient(105deg, #31e0a8 0%, #08a990 45%, #006f78 100%);
+  color: #f7fffd;
+  box-shadow: 0 10px 26px rgba(8, 169, 144, .22);
+}
+[data-theme="orquestra"] :is(.workout-finish > button, .workout-dock-progress > button):disabled { border-color: #1d3a3a; background: #0c1f22; color: #7f9a96; }
+/* Tela de conclusão: verde-água na base, âmbar como cor da conquista. */
+[data-theme="orquestra"] .workout-completion-card { border-color: rgba(54, 231, 190, .45) !important; background: linear-gradient(150deg, #0d2a27, #071518) !important; }
+[data-theme="orquestra"] .workout-completion-mark { border-color: #ffc45c; background: rgba(255, 196, 92, .12); color: #ffd27a; }
+[data-theme="orquestra"] .workout-completion-card > small { color: #5fe7bf; }
+[data-theme="orquestra"] :is(.workout-completion-metrics > div, .workout-feedback) { border-color: #1f4140; background: #0a1d20; }
+[data-theme="orquestra"] .workout-completion-metrics svg { color: #5fe7bf; }
+[data-theme="orquestra"] .workout-feedback small, [data-theme="orquestra"] .workout-completion-note b { color: #ffd27a; }
+[data-theme="orquestra"] .workout-rating button.is-selected { color: #ffc45c; }
+[data-theme="orquestra"] .workout-feedback textarea { border-color: #1f4140; background: #061316; }
+[data-theme="orquestra"] .workout-feedback-save, [data-theme="orquestra"] .workout-share-open { border-color: rgba(54, 231, 190, .5); background: rgba(22, 115, 91, .25); color: #b9f5e2; }
+[data-theme="orquestra"] .workout-completion-actions > .detail-save { border-color: rgba(54, 231, 190, .75) !important; background: linear-gradient(105deg, #31e0a8 0%, #08a990 45%, #006f78 100%) !important; color: #f7fffd !important; }
