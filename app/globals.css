@@ -122,13 +122,15 @@ button:focus-visible { outline: 2px solid var(--bronze-300); outline-offset: 2px
 .module-view:focus { outline: none; }
 .module-loading { display: flex; min-height: 45vh; align-items: center; justify-content: center; gap: 12px; color: var(--steel-400); }
 .orquestra-loader { display: inline-flex; align-items: center; gap: 12px; color: var(--steel-300); font-size: 13px; font-weight: 700; }
-.orquestra-loader-mark { display: grid; place-items: center; width: 42px; height: 42px; overflow: hidden; border: 1px solid rgba(94, 210, 255, .42); border-radius: 50%; background: #071625; box-shadow: 0 0 22px rgba(65, 190, 255, .22); animation: orquestra-loader-spin 1.15s linear infinite; }
-.orquestra-loader-mark img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.orquestra-loader-mark { position: relative; display: block; flex: none; width: 34px; height: 34px; border-radius: 50%; }
+.orquestra-loader-mark::before, .orquestra-loader-mark::after { position: absolute; inset: 0; border-radius: 50%; content: ""; -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); }
+.orquestra-loader-mark::before { background: rgba(120, 190, 210, .16); }
+.orquestra-loader-mark::after { background: conic-gradient(from 0deg, transparent 0 12%, rgba(22, 215, 168, .15) 30%, #16d7a8 70%, #45cff5 100%); animation: orquestra-loader-spin .9s cubic-bezier(.45, .1, .55, .9) infinite; }
 .orquestra-loader > span:last-child { min-width: 0; }
 .module-loading-spinner { width: 22px; height: 22px; border: 2px solid rgba(205,150,82,.24); border-top-color: var(--bronze-300); border-radius: 50%; animation: module-loading-spin .7s linear infinite; }
 @keyframes module-loading-spin { to { transform: rotate(360deg); } }
 @keyframes orquestra-loader-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .module-loading-spinner, .orquestra-loader-mark { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .module-loading-spinner, .orquestra-loader-mark::after { animation: none; } }
 .published-template-row,
 .workout-library-card,
 .directory-row,
@@ -6910,13 +6912,80 @@ body:has(.movement-dialog[open]) { overflow: hidden; }
   .workspace-intro > button svg { width: 18px; margin: 0; }
 }
 
-.profile-install-help {
-  margin: 4px 4px 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(127, 127, 127, 0.1);
-  border: 1px solid rgba(127, 127, 127, 0.3);
-  color: inherit;
-  font-size: 13px;
-  line-height: 1.45;
+/* Passo a passo de instalação do app (login e perfil do aluno). */
+.auth-install-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid rgba(47, 225, 170, .35);
+  background: rgba(10, 47, 44, .42);
+  color: #e8f7f3;
+  text-align: left;
 }
+.auth-install-notice > span { display: grid; flex: 1; gap: 2px; }
+.auth-install-notice strong { font-size: 14px; }
+.auth-install-notice small { color: rgba(211, 231, 227, .8); font-size: 12px; line-height: 1.4; }
+.auth-install-notice svg { flex: none; color: #34ddac; }
+.install-guide-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, .72);
+  overflow-y: auto;
+}
+.install-guide-panel {
+  display: grid;
+  gap: 12px;
+  width: min(440px, 100%);
+  max-height: calc(100dvh - 32px);
+  padding: 16px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 16px;
+  background: #0d1112;
+  color: #eef4f3;
+  overflow-y: auto;
+}
+.install-guide-panel header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.install-guide-panel h2 { margin: 0; font-size: 18px; }
+.install-guide-close { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid rgba(255, 255, 255, .2); border-radius: 10px; background: transparent; color: inherit; }
+.install-guide-now { margin: 0; padding: 10px 12px; border: 1px solid rgba(47, 225, 170, .4); border-radius: 10px; background: rgba(11, 53, 49, .62); font-size: 14px; line-height: 1.45; }
+.install-guide-panel img { width: 100%; height: auto; border-radius: 10px; }
+.install-guide-ok { min-height: 44px; border: 0; border-radius: 10px; background: #34ddac; color: #04110d; font-weight: 800; }
+.install-guide-close:focus-visible, .install-guide-ok:focus-visible, .auth-install-notice:focus-visible, .auth-first-access-float:focus-visible { outline: 3px solid #76f0cd; outline-offset: 2px; }
+
+/* Botão flutuante de primeiro acesso no login (celular). */
+.auth-first-access-float { display: none; }
+@media (max-width: 760px) {
+  .auth-first-access-float {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 52px;
+    padding: 0 16px;
+    border: 1px solid rgba(47, 225, 170, .6);
+    border-radius: 14px;
+    background: #0b2f2a;
+    color: #e8f7f3;
+    font-size: 14px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
+  }
+  .auth-first-access-float strong { display: inline-flex; align-items: center; gap: 6px; color: #34ddac; white-space: nowrap; }
+  .auth-page:has(.auth-first-access-float) { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+}
+
+/* Símbolo da Orquestra girando devagar na tela de login. */
+.auth-platform-mark { animation: auth-mark-turn 24s linear infinite; }
+@keyframes auth-mark-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .auth-platform-mark { animation: none; } }
