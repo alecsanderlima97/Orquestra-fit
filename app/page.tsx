@@ -6417,11 +6417,16 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     return Boolean(student.active !== false && member?.active !== false && lastSeen && lastSeen.getTime() >= presenceNow - 5 * 60 * 1000);
   };
 
+  // A lista de alunos chega de novo a cada mudança no banco (ex.: entrada na catraca).
+  // Enquanto a gestão edita o mesmo aluno, não sobrescreve o que ela está digitando.
+  const editorHydratedIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!selectedStudent) return;
-    setFinancialOpen(false);
+    if (!selectedStudent) { editorHydratedIdRef.current = null; return; }
+    if (editingStudent && editorHydratedIdRef.current === selectedStudent.id) return;
+    if (editorHydratedIdRef.current !== selectedStudent.id) setFinancialOpen(false);
+    editorHydratedIdRef.current = selectedStudent.id;
     resetStudentEditorForm(selectedStudent);
-  }, [selectedStudent]);
+  }, [selectedStudent, editingStudent]);
 
   useEffect(() => {
     if (!selectedStudent || editBillingHydratedRef.current === selectedStudent.id || studentCharges.length === 0) return;
