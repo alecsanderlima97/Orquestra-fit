@@ -52,7 +52,7 @@ type StudentTab = "inicio" | "treinos" | "evolucao" | "agenda" | "perfil";
 type StudentLoginMethod = "email_password" | "google" | "username";
 type StudentEditTab = "info" | "access" | "billing" | "security";
 type Role = "aluno" | "professor" | "gestao";
-type Theme = "bronze" | "prata";
+type Theme = "bronze" | "prata" | "orquestra";
 type StudentRank = "Bronze" | "Prata" | "Ouro" | "Diamante";
 const studentRankOrder: StudentRank[] = ["Bronze", "Prata", "Ouro", "Diamante"];
 const studentRankProgram: Record<StudentRank, WorkoutLevel> = { Bronze: "Fundação", Prata: "Evolução", Ouro: "Performance", Diamante: "Elite" };
@@ -935,6 +935,7 @@ export default function Home() {
   const [demoRole, setDemoRole] = useState<Role>(accountRole);
   const role = access.accountType === "developer" ? demoRole : accountRole;
   const [theme, setTheme] = useState<Theme>("bronze");
+  const themeRestoredRef = useRef(false);
   const [activeTab, setActiveTab] = useState<StudentTab>("inicio");
   const [, startStudentNavigation] = useTransition();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -963,13 +964,14 @@ export default function Home() {
 
   useEffect(() => {
     const savedTheme = window.localStorage.getItem("orquestra_fit_theme");
-    const restoredTheme: Theme = savedTheme === "prata" || savedTheme === "ferro" ? "prata" : "bronze";
-    const restoreTheme = window.setTimeout(() => setTheme(restoredTheme), 0);
+    const restoredTheme: Theme = savedTheme === "prata" || savedTheme === "ferro" ? "prata" : savedTheme === "orquestra" ? "orquestra" : "bronze";
+    const restoreTheme = window.setTimeout(() => { themeRestoredRef.current = true; setTheme(restoredTheme); }, 0);
     return () => window.clearTimeout(restoreTheme);
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem("orquestra_fit_theme", theme);
+    // Só grava depois de ler o tema salvo, para não sobrescrevê-lo com o padrão.
+    if (themeRestoredRef.current) window.localStorage.setItem("orquestra_fit_theme", theme);
   }, [theme]);
 
   useEffect(() => {
@@ -1020,7 +1022,7 @@ export default function Home() {
     <FeedbackContext.Provider value={announce}>
       <main
         className={role === "aluno" ? "v3-page" : "v3-page desktop-mode"}
-        data-theme={theme === "prata" ? "ferro" : "forja"}
+        data-theme={theme === "prata" ? "ferro" : theme === "orquestra" ? "orquestra" : "forja"}
       >
         {canSwitchRole && !sessionOpen && (
           <RoleSwitcher role={demoRole} onChange={(nextRole) => { setDemoRole(nextRole); setSessionOpen(false); setMenuOpen(false); }} />
@@ -1065,6 +1067,7 @@ function ThemeSwitcher({ theme, onChange }: { theme: Theme; onChange: (theme: Th
   const themes: { id: Theme; label: string }[] = [
     { id: "bronze", label: "Escuro" },
     { id: "prata", label: "Claro" },
+    { id: "orquestra", label: "Orquestra" },
   ];
   return (
     <div className="theme-switcher" aria-label="Escolher tema">
