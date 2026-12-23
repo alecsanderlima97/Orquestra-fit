@@ -2817,7 +2817,8 @@ function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent 
   }, [activeModule, profile]);
   const visibleNav = profile === "Professor"
     ? workspaceNav.filter(([label]) => ["Visão geral", "Alunos", "Treinos", "Imprimir treino", "Aulas e reservas", "Avaliações"].includes(label))
-    : workspaceNav;
+    // O cofre de erros fica em Configurações, fora do menu lateral.
+    : workspaceNav.filter(([label]) => label !== "Cofre de erros");
   return (
     <section className="workspace-shell" data-access-role={access.role}>
       <aside className="workspace-rail">
@@ -7413,6 +7414,11 @@ function PermissionsPanel({ theme, onThemeChange, onClose, onFeedback }: { theme
         {access.accountType !== "developer" && <AcademyHoursSettings onFeedback={onFeedback} />}
         {access.accountType !== "developer" && access.role === "admin" && <AcademySubscriptionSettings onFeedback={onFeedback} />}
         {access.role === "admin" && <ControlIdConnectionSettings onFeedback={onFeedback} />}
+        {access.role === "admin" && <section className="settings-section settings-card error-vault-settings-section">
+          <div className="settings-section-heading"><div><span>SUPORTE</span><h3>Cofre de erros</h3></div><small>Falhas registradas no sistema</small></div>
+          <p className="media-settings-helper">Veja as falhas que alunos e equipe encontraram, com código, tela e horário.</p>
+          <button className="detail-save" type="button" onClick={() => { navigateWorkspace("Cofre de erros"); onClose(); }}><Bug /> Abrir cofre de erros</button>
+        </section>}
          <section className="settings-section settings-card appearance-section">
           <div className="settings-section-heading"><div><span>IDENTIDADE VISUAL</span><h3>Aparência</h3></div><small>Preferência deste ambiente</small></div>
           <ThemeSwitcher theme={theme} onChange={onThemeChange} />
