@@ -24,6 +24,8 @@ import { CentralAdminPanel } from "@/components/admin/central-admin-panel";
 import type { ExerciseAnatomyData } from "@/components/workouts/exercise-anatomy-view";
 import { auth, db, functions, storage } from "@/lib/firebase/client";
 import { createSessionClock } from "@/lib/workouts/session-clock";
+import { MAX_COMBO, TRAINING_METHODS, comboAt, comboName, comboStep, toggleCombo, trainingMethod } from "@/lib/workouts/methods";
+import { parseWorkoutProgress, progressForWorkout, type WorkoutProgress } from "@/lib/workouts/session-progress";
 import { nextPendingExercise } from "@/lib/workouts/session-navigation";
 import { exerciseMetricLabels, type ExerciseMetricSource } from "@/lib/workouts/exercise-metrics";
 import { verifiedFemaleGifUrls } from "@/lib/workouts/verified-female-gifs";
@@ -122,24 +124,27 @@ function notificationReadId(userId: string, notificationId: string) {
   return `${userId}-${notificationId}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 140);
 }
 
-function workoutInProgressKey(academyId: string, userId: string) {
-  return `orquestra-fit:${academyId}:workout-in-progress:${userId}`;
-}
-
-type WorkoutProgressSnapshot = { workoutId: string; completedSets: string[]; setValues: Record<string, { load: string; reps: string }>; seconds: number };
-
 function workoutProgressKey(academyId: string, userId: string) {
-  return `${workoutInProgressKey(academyId, userId)}:state`;
+  return `orquestra-fit:${academyId}:workout-in-progress:${userId}:state`;
 }
 
-function readWorkoutProgress(academyId: string, userId: string, workoutId?: string) {
+function workoutExerciseKey(workout?: Pick<WorkoutRecord, "exerciseDetails"> | null) {
+  return (workout?.exerciseDetails ?? []).map((exercise) => exercise.exerciseId).filter(Boolean).join("|");
+}
+
+function readWorkoutProgress(academyId: string, userId: string) {
   try {
-    const raw = window.sessionStorage.getItem(workoutProgressKey(academyId, userId));
-    const value = raw ? JSON.parse(raw) as WorkoutProgressSnapshot : null;
-    return value && (!workoutId || value.workoutId === workoutId) ? value : null;
+    return parseWorkoutProgress(window.localStorage.getItem(workoutProgressKey(academyId, userId)));
   } catch {
     return null;
   }
+}
+
+function writeWorkoutProgress(academyId: string, userId: string, progress: WorkoutProgress | null) {
+  try {
+    if (progress) window.localStorage.setItem(workoutProgressKey(academyId, userId), JSON.stringify(progress));
+    else window.localStorage.removeItem(workoutProgressKey(academyId, userId));
+  } catch { /* aparelho sem espaço ou armazenamento bloqueado: o treino segue na tela */ }
 }
 
 /** Leva o foco ao primeiro campo do formulário ao lado da lista vazia (telas de cadastro). */
@@ -952,6 +957,7 @@ export default function Home() {
   const [sessionOpen, setSessionOpen] = useState(false);
   const [activeWorkout, setActiveWorkout] = useState<WorkoutRecord | null>(null);
   const [activeWorkoutId, setActiveWorkoutId] = useState<string | null>(null);
+  const [resumeWorkoutId, setResumeWorkoutId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canSwitchRole = access.accountType === "developer";
@@ -990,7 +996,9 @@ export default function Home() {
   }, [role, activeTab, sessionOpen]);
 
   useEffect(() => {
-    setActiveWorkoutId(window.sessionStorage.getItem(workoutInProgressKey(access.academyId, access.userId)));
+    const progress = readWorkoutProgress(access.academyId, access.userId);
+    setActiveWorkoutId(progress?.workoutId ?? null);
+    setResumeWorkoutId(progress?.open ? progress.workoutId : null);
   }, [access.academyId, access.userId]);
 
   function announce(message: string) {
@@ -1006,19 +1014,26 @@ export default function Home() {
     if (workout?.isLocked) return;
     setActiveWorkout(workout ?? null);
     setActiveWorkoutId(workout?.id ?? null);
-    if (workout) window.sessionStorage.setItem(workoutInProgressKey(access.academyId, access.userId), workout.id);
+    setResumeWorkoutId(null);
     setSessionOpen(true);
   }
 
   function finishStudentWorkout() {
-    window.sessionStorage.removeItem(workoutInProgressKey(access.academyId, access.userId));
-    window.sessionStorage.removeItem(workoutProgressKey(access.academyId, access.userId));
+    writeWorkoutProgress(access.academyId, access.userId, null);
     setActiveWorkoutId(null);
     setActiveWorkout(null);
     setSessionOpen(false);
   }
 
+  function leaveStudentWorkout() {
+    const progress = readWorkoutProgress(access.academyId, access.userId);
+    if (progress) writeWorkoutProgress(access.academyId, access.userId, { ...progress, open: false });
+    setSessionOpen(false);
+    navigateStudentTab("treinos");
+  }
+
   function navigateStudentTab(tab: StudentTab) {
+    setResumeWorkoutId(null);
     startStudentNavigation(() => setActiveTab(tab));
   }
 
@@ -1044,14 +1059,14 @@ export default function Home() {
           {sessionOpen ? (
             <WorkoutSession
               workout={activeWorkout ?? undefined}
-              onBack={() => { setSessionOpen(false); navigateStudentTab("treinos"); }}
+              onBack={leaveStudentWorkout}
               onCompleted={finishStudentWorkout}
             />
           ) : (
             <>
               <StudentHeader />
               <div className="student-scroll">
-                {activeTab === "inicio" && <StudentHome onStart={startStudentWorkout} onEvolution={() => navigateStudentTab("evolucao")} onViewWorkouts={() => navigateStudentTab("treinos")} />}
+                {activeTab === "inicio" && <StudentHome resumeWorkoutId={resumeWorkoutId} onStart={startStudentWorkout} onEvolution={() => navigateStudentTab("evolucao")} onViewWorkouts={() => navigateStudentTab("treinos")} />}
                 {activeTab === "treinos" && <WorkoutLibrary activeWorkoutId={activeWorkout?.id ?? activeWorkoutId} onStart={startStudentWorkout} />}
                 {activeTab === "evolucao" && <Evolution />}
                 {activeTab === "agenda" && <Agenda />}
@@ -1403,7 +1418,7 @@ function printWorkoutSheet(workout: WorkoutRecord, audienceLabel = "ALUNO", onPr
   onPrintRequested?.(workout);
   const exercises = workout.exerciseDetails ?? [];
   const exerciseRows = exercises.length > 0
-    ? exercises.map((exercise, index) => { const metrics = exerciseMetricLabels(exercise); const reps = exercise.reps ? `${exercise.reps} ${metrics.repsUnit}` : "—"; const load = exercise.load ? `${exercise.load}${metrics.loadUnit ? ` ${metrics.loadUnit}` : ""}` : "—"; return `<tr><td><b>${index + 1}. ${escapePrintText(exercise.name)}</b>${exercise.muscleGroup ? `<small>${escapePrintText(exercise.muscleGroup)}</small>` : ""}</td><td>${escapePrintText(exercise.sets)}</td><td>${escapePrintText(reps)}</td><td>${escapePrintText(load)}</td><td>${escapePrintText(exercise.rest)}s</td></tr>`; }).join("")
+    ? exercises.map((exercise, index) => { const metrics = exerciseMetricLabels(exercise); const reps = exercise.reps ? `${exercise.reps} ${metrics.repsUnit}` : "—"; const load = exercise.load ? `${exercise.load}${metrics.loadUnit ? ` ${metrics.loadUnit}` : ""}` : "—"; const combo = comboAt(exercises, index); const technique = [combo ? `${combo.name} ${combo.position}/${combo.size}` : "", trainingMethod(exercise.method)?.label ?? ""].filter(Boolean).join(" · "); return `<tr><td><b>${index + 1}. ${escapePrintText(exercise.name)}</b>${technique ? `<small><b>${escapePrintText(technique)}</b></small>` : ""}${exercise.muscleGroup ? `<small>${escapePrintText(exercise.muscleGroup)}</small>` : ""}</td><td>${escapePrintText(exercise.sets)}</td><td>${escapePrintText(reps)}</td><td>${escapePrintText(load)}</td><td>${combo && !combo.isLast ? "direto" : `${escapePrintText(exercise.rest)}s`}</td></tr>`; }).join("")
     : `<tr><td colspan="5">Exercícios vinculados: ${workout.exerciseIds.length}</td></tr>`;
   const printedAt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(new Date());
   const printableWorkoutName = displayWorkoutName(workout.name);
@@ -1464,12 +1479,18 @@ function useMemberDisplayName() {
   return name;
 }
 
-function StudentHome({ onStart, onEvolution, onViewWorkouts }: { onStart: (workout?: WorkoutRecord) => void; onEvolution: () => void; onViewWorkouts: () => void }) {
+function StudentHome({ resumeWorkoutId, onStart, onEvolution, onViewWorkouts }: { resumeWorkoutId: string | null; onStart: (workout?: WorkoutRecord) => void; onEvolution: () => void; onViewWorkouts: () => void }) {
   const access = useAccess();
   const memberName = useMemberDisplayName();
   const { workouts, loading } = useStudentPublishedWorkouts();
   const executions = useStudentWorkoutExecutions();
-  const inProgressId = typeof window === "undefined" ? null : window.sessionStorage.getItem(workoutInProgressKey(access.academyId, access.userId));
+  const inProgressId = typeof window === "undefined" ? null : readWorkoutProgress(access.academyId, access.userId)?.workoutId ?? null;
+  // O celular encerrou o app no meio do treino (ligação, mensagem): volta direto para ele.
+  const resumeWorkout = resumeWorkoutId ? workouts.find((item) => item.id === resumeWorkoutId && !item.isLocked) : undefined;
+  useEffect(() => {
+    if (resumeWorkout) onStart(resumeWorkout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumeWorkout?.id]);
   const orderedStudentWorkouts = [...workouts].sort(compareWorkoutsByCode);
   const completedWorkoutIds = new Set(executions.map((execution) => execution.workoutId));
   const workout = orderedStudentWorkouts.find((item) => item.id === inProgressId && !item.isLocked) ?? orderedStudentWorkouts.find((item) => !item.isLocked && !completedWorkoutIds.has(item.id)) ?? orderedStudentWorkouts.find((item) => !item.isLocked);
@@ -2288,7 +2309,7 @@ function MachineQrReader({ exercises, onClose, onSelect }: { exercises: SessionE
 function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRecord; onBack: () => void; onCompleted: () => void }) {
   const access = useAccess();
   const feedback = useFeedback();
-  const persistedProgress = useMemo(() => typeof window === "undefined" ? null : readWorkoutProgress(access.academyId, access.userId, workout?.id), [access.academyId, access.userId, workout?.id]);
+  const persistedProgress = useMemo(() => typeof window === "undefined" ? null : progressForWorkout(readWorkoutProgress(access.academyId, access.userId), workout?.id, workoutExerciseKey(workout)), [access.academyId, access.userId, workout]);
   const [clock] = useState(() => createSessionClock(persistedProgress?.seconds ?? 0));
   const [completedSets, setCompletedSets] = useState<string[]>(() => persistedProgress?.completedSets ?? []);
   const [machineReaderOpen, setMachineReaderOpen] = useState(false);
@@ -2300,13 +2321,13 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
   const [exerciseMedia, setExerciseMedia] = useState<Record<string, Pick<ExerciseRecord, "name" | "gifUrl" | "gifMaleUrl" | "gifFemaleUrl" | "gifMalePath" | "gifFemalePath" | "gifPath" | "gifOptimizedUrl" | "gifOptimizedPath" | "gifMaleOptimizedUrl" | "gifMaleOptimizedPath" | "gifFemaleOptimizedUrl" | "gifFemaleOptimizedPath">>>({});
   const [gifPreparation, setGifPreparation] = useState<Record<string, "loading" | "ready" | "failed">>({});
   const sessionMounted = useRef(true);
-  const [openExerciseIndex, setOpenExerciseIndex] = useState<number | null>(null);
-  const [restTimer, setRestTimer] = useState<{ exerciseIndex: number; total: number; endsAt: number } | null>(null);
+  const [openExerciseIndex, setOpenExerciseIndex] = useState<number | null>(() => persistedProgress?.openIndex ?? null);
+  const [restTimer, setRestTimer] = useState<WorkoutProgress["rest"]>(() => persistedProgress?.rest ?? null);
   const [completionSummary, setCompletionSummary] = useState<WorkoutCompletionSummary | null>(null);
   const closeAnatomy = useCallback(() => setAnatomyExercise(null), []);
   useEffect(() => () => { sessionMounted.current = false; }, []);
-  const exerciseIdsKey = (workout?.exerciseDetails ?? []).map((exercise) => exercise.exerciseId).filter(Boolean).join("|");
-  const exercises = useMemo<SessionExercise[]>(() => workout?.exerciseDetails?.length ? workout.exerciseDetails.map((exercise) => { const currentMedia = exerciseMedia[exercise.exerciseId] ?? {}; const metricMode = exerciseMetricLabels(exercise).mode; const defaults = defaultExerciseDetails(exercise); const merged = { ...exercise, ...currentMedia, name: exercise.name }; const directGif = exerciseGifSource(merged, anatomyProfile); const hasStoredGif = Boolean(merged.gifPath || merged.gifMalePath || merged.gifFemalePath || currentMedia.gifPath); const preparation = gifPreparation[exercise.exerciseId]; const gifLoading = Boolean(db && functions && hasStoredGif && !directGif && !merged.gifOptimizedUrl && !merged.gifMaleOptimizedUrl && !merged.gifFemaleOptimizedUrl && preparation !== "failed"); return { name: exercise.name, group: exercise.muscleGroup || "Treino", secondaryMuscles: exercise.secondaryMuscles, anatomyRegion: exercise.anatomyRegion, bodyRegion: exercise.bodyRegion, instructions: exercise.instructions, videoUrl: exercise.videoUrl, gifUrl: directGif, gifLoading, equipmentName: exercise.equipmentName || equipmentForExercise(exercise.name), machineCode: exercise.machineCode, metricMode, sets: Number(exercise.sets) || Number(defaults.sets) || 1, reps: exercise.reps || defaults.reps, load: exercise.load || defaults.load, rest: `${exercise.rest || defaults.rest} s` }; }) : workoutPlan.map((exercise) => ({ ...exercise, metricMode: exerciseMetricLabels(exercise).mode })), [workout, exerciseMedia, anatomyProfile, gifPreparation]);
+  const exerciseIdsKey = workoutExerciseKey(workout);
+  const exercises = useMemo<SessionExercise[]>(() => workout?.exerciseDetails?.length ? workout.exerciseDetails.map((exercise) => { const currentMedia = exerciseMedia[exercise.exerciseId] ?? {}; const metricMode = exerciseMetricLabels(exercise).mode; const defaults = defaultExerciseDetails(exercise); const merged = { ...exercise, ...currentMedia, name: exercise.name }; const directGif = exerciseGifSource(merged, anatomyProfile); const hasStoredGif = Boolean(merged.gifPath || merged.gifMalePath || merged.gifFemalePath || currentMedia.gifPath); const preparation = gifPreparation[exercise.exerciseId]; const gifLoading = Boolean(db && functions && hasStoredGif && !directGif && !merged.gifOptimizedUrl && !merged.gifMaleOptimizedUrl && !merged.gifFemaleOptimizedUrl && preparation !== "failed"); return { name: exercise.name, comboId: exercise.comboId, method: exercise.method, group: exercise.muscleGroup || "Treino", secondaryMuscles: exercise.secondaryMuscles, anatomyRegion: exercise.anatomyRegion, bodyRegion: exercise.bodyRegion, instructions: exercise.instructions, videoUrl: exercise.videoUrl, gifUrl: directGif, gifLoading, equipmentName: exercise.equipmentName || equipmentForExercise(exercise.name), machineCode: exercise.machineCode, metricMode, sets: Number(exercise.sets) || Number(defaults.sets) || 1, reps: exercise.reps || defaults.reps, load: exercise.load || defaults.load, rest: `${exercise.rest || defaults.rest} s` }; }) : workoutPlan.map((exercise) => ({ ...exercise, metricMode: exerciseMetricLabels(exercise).mode })), [workout, exerciseMedia, anatomyProfile, gifPreparation]);
   const totalSets = exercises.reduce((sum, item) => sum + item.sets, 0);
   const previousExecutions = useStudentWorkoutExecutions();
   const previousSets = useMemo(() => {
@@ -2317,12 +2338,15 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
     if (completionSummary) clock.stop();
   }, [completionSummary, clock]);
   useEffect(() => {
-    if (!workout || completionSummary) return;
-    const persist = () => window.sessionStorage.setItem(workoutProgressKey(access.academyId, access.userId), JSON.stringify({ workoutId: workout.id, completedSets, setValues, seconds: clock.getSeconds() } satisfies WorkoutProgressSnapshot));
+    if (!workout) return;
+    // Treino concluído e registrado: apaga, para não reabrir e gravar duas vezes.
+    if (completionSummary) { writeWorkoutProgress(access.academyId, access.userId, null); return; }
+    const persist = () => writeWorkoutProgress(access.academyId, access.userId, { workoutId: workout.id, exerciseKey: exerciseIdsKey, completedSets, setValues, seconds: clock.getSeconds(), openIndex: openExerciseIndex, rest: restTimer, open: true, savedAt: Date.now() });
     persist();
     const timer = window.setInterval(persist, 5000);
-    return () => window.clearInterval(timer);
-  }, [access.academyId, access.userId, completedSets, completionSummary, setValues, workout, clock]);
+    window.addEventListener("pagehide", persist);
+    return () => { window.clearInterval(timer); window.removeEventListener("pagehide", persist); };
+  }, [access.academyId, access.userId, completedSets, completionSummary, exerciseIdsKey, openExerciseIndex, restTimer, setValues, workout, clock]);
   useEffect(() => {
     const studentId = localStudentId(access.academyId, access.userId);
     const setProfile = (value?: string) => setAnatomyProfile(value === "feminino" ? "feminino" : "masculino");
@@ -2447,8 +2471,13 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
     const completedBefore = Array.from({ length: exercises[exerciseIndex].sets }).filter((_, index) => completedSets.includes(`${exerciseIndex}-${index}`)).length;
     setCompletedSets((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
     if (!done) {
-      startRest(exerciseIndex);
-      if (completedBefore + 1 === exercises[exerciseIndex].sets) {
+      const step = comboStep(exercises, [...completedSets, id], exerciseIndex, setIndex);
+      if (step?.rest === false) setRestTimer(null);
+      else startRest(step?.restFrom ?? exerciseIndex);
+      if (step && step.next !== null) {
+        setOpenExerciseIndex(step.next);
+        scrollToContent(`[data-workout-index="${step.next}"]`, true);
+      } else if (completedBefore + 1 === exercises[exerciseIndex].sets) {
         const nextIndex = nextPendingExercise(exercises, [...completedSets, id], exerciseIndex);
         setOpenExerciseIndex(nextIndex);
         scrollToContent(nextIndex === null ? ".workout-dock-progress button" : `[data-workout-index="${nextIndex}"]`, true);
@@ -3014,7 +3043,7 @@ type BodyRegion = "Membros superiores" | "Tronco anterior" | "Tronco posterior" 
 type ExercisePhase = "Preparação" | "Treino principal" | "Cardio" | "Finalização";
 type ExerciseType = "Força" | "Peso corporal" | "Alongamento" | "Cardio";
 type ExerciseRecord = { id: string; name: string; muscleGroup: string; secondaryMuscles?: string; anatomyRegion?: string; instructions?: string; videoUrl?: string; gifUrl?: string; gifPath?: string; gifMaleUrl?: string; gifMalePath?: string; gifFemaleUrl?: string; gifFemalePath?: string; gifOptimizedUrl?: string; gifOptimizedPath?: string; gifMaleOptimizedUrl?: string; gifMaleOptimizedPath?: string; gifFemaleOptimizedUrl?: string; gifFemaleOptimizedPath?: string; gifMatch?: "exact" | "equivalent"; equipmentName?: string; machineCode?: string; recommendedLevels?: WorkoutLevel[]; bodyRegion?: BodyRegion; phase?: ExercisePhase; exerciseType?: ExerciseType };
-type WorkoutExerciseDetail = { exerciseId: string; name: string; sets: string; reps: string; load: string; rest: string; muscleGroup?: string; secondaryMuscles?: string; anatomyRegion?: string; instructions?: string; videoUrl?: string; gifUrl?: string; gifPath?: string; gifMaleUrl?: string; gifMalePath?: string; gifFemaleUrl?: string; gifFemalePath?: string; gifOptimizedUrl?: string; gifOptimizedPath?: string; gifMaleOptimizedUrl?: string; gifMaleOptimizedPath?: string; gifFemaleOptimizedUrl?: string; gifFemaleOptimizedPath?: string; equipmentName?: string; machineCode?: string; recommendedLevels?: WorkoutLevel[]; bodyRegion?: BodyRegion; phase?: ExercisePhase; exerciseType?: ExerciseType };
+type WorkoutExerciseDetail = { exerciseId: string; name: string; sets: string; reps: string; load: string; rest: string; comboId?: string; method?: string; muscleGroup?: string; secondaryMuscles?: string; anatomyRegion?: string; instructions?: string; videoUrl?: string; gifUrl?: string; gifPath?: string; gifMaleUrl?: string; gifMalePath?: string; gifFemaleUrl?: string; gifFemalePath?: string; gifOptimizedUrl?: string; gifOptimizedPath?: string; gifMaleOptimizedUrl?: string; gifMaleOptimizedPath?: string; gifFemaleOptimizedUrl?: string; gifFemaleOptimizedPath?: string; equipmentName?: string; machineCode?: string; recommendedLevels?: WorkoutLevel[]; bodyRegion?: BodyRegion; phase?: ExercisePhase; exerciseType?: ExerciseType };
 
 type ExerciseMetricMode = "strength" | "cardio" | "timed";
 function defaultExerciseDetails(exercise: ExerciseMetricSource) {
@@ -3050,11 +3079,12 @@ function StudentAcademyWhatsAppCard() {
 }
 
 function estimatedWorkoutDurationLabel(details: WorkoutExerciseDetail[], exerciseCount: number) {
-  const estimatedSeconds = details.length ? details.reduce((total, exercise) => {
+  const estimatedSeconds = details.length ? details.reduce((total, exercise, index) => {
     const metrics = exerciseMetricLabels(exercise);
     const sets = Math.max(1, Number(exercise.sets) || 1);
     const reps = Math.max(0, Number(exercise.reps) || 0);
-    const rest = Math.max(0, Number(exercise.rest) || 60);
+    const combo = comboAt(details, index);
+    const rest = combo && !combo.isLast ? 0 : Math.max(0, Number(exercise.rest) || 60);
     const activeSecondsPerSet = metrics.mode === "cardio" ? reps * 60 : metrics.mode === "timed" ? reps : reps * 4;
     return total + (activeSecondsPerSet * sets) + (Math.max(0, sets - 1) * rest);
   }, 0) : Math.max(1, exerciseCount) * 330;
@@ -3678,8 +3708,8 @@ async function loadMovements() {
   return movementCatalog;
 }
 
-function MovementPicker({ exercises, selected, workoutCode, replacing, onClose, onAdd }: {
-  exercises: ExerciseRecord[]; selected: string[]; workoutCode: string; replacing?: ExerciseRecord;
+function MovementPicker({ exercises, selected, workoutCode, replacing, comboPosition, onClose, onAdd }: {
+  exercises: ExerciseRecord[]; selected: string[]; workoutCode: string; replacing?: ExerciseRecord; comboPosition?: number;
   onClose: () => void; onAdd: (exercise: ExerciseRecord, params: ReturnType<typeof defaultExerciseDetails>) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
@@ -3735,7 +3765,7 @@ function MovementPicker({ exercises, selected, workoutCode, replacing, onClose, 
   }
   const metrics = choice && exerciseMetricLabels(choice.exercise);
   return <dialog ref={modal} aria-label="Adicionar exercício" className="movement-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <header><div><small>Treino {workoutCode}</small><h3>{choice ? "Ajustar exercício" : replacing ? "Substituir " + replacing.name : "Adicionar exercício"}</h3></div>
+    <header><div><small>Treino {workoutCode}{comboPosition ? ` · Combinado, exercício ${comboPosition}` : ""}</small><h3>{choice ? "Ajustar exercício" : replacing ? "Substituir " + replacing.name : comboPosition ? `Escolha o ${comboPosition}º exercício` : "Adicionar exercício"}</h3></div>
       <button type="button" aria-label="Fechar" onClick={onClose}><X /></button></header>
     {choice && metrics ? <>
       <div className="movement-fields">
@@ -3851,24 +3881,26 @@ function useWorkoutExerciseReorder(ids: string[], onReorder: (orderedIds: string
   return { draggedId, dragOverId, handleDragStart, handleDragOver, handleDrop: (event: React.DragEvent<HTMLElement>, exerciseId: string) => { event.preventDefault(); finishDrag(exerciseId); }, handleDragEnd: () => finishDrag(), handleTouchStart, handleTouchMove, handleTouchEnd: () => finishDrag() };
 }
 
-function WorkoutExerciseActionMenu({ exercise, editing, onSwap, onAdjust, onRemove }: { exercise: ExerciseRecord; editing: boolean; onSwap: () => void; onAdjust: () => void; onRemove: () => void }) {
+function WorkoutExerciseActionMenu({ exercise, editing, combo, onSwap, onAdjust, onRemove }: { exercise: ExerciseRecord; editing: boolean; combo: { joined: boolean; full: boolean; onToggle: () => void } | null; onSwap: () => void; onAdjust: () => void; onRemove: () => void }) {
   function closeMenu(event: React.MouseEvent<HTMLButtonElement>) {
     event.currentTarget.closest("details")?.removeAttribute("open");
   }
-  return <details className="workout-exercise-actions-menu"><summary aria-label={`Mais ações para ${exercise.name}`} title="Mais ações"><MoreHorizontal size={18} /></summary><div className="published-actions-popover workout-exercise-actions-popover"><button type="button" onClick={(event) => { closeMenu(event); onAdjust(); }}>{editing ? "Concluir ajuste" : "Ajustar"}</button><button type="button" onClick={(event) => { closeMenu(event); onSwap(); }}><Shuffle size={13} /> Trocar</button><button type="button" className="danger" onClick={(event) => { closeMenu(event); onRemove(); }}>Excluir</button></div></details>;
+  return <details className="workout-exercise-actions-menu" onToggle={(event) => { if (event.currentTarget.open) event.currentTarget.querySelector(".workout-exercise-actions-popover")?.scrollIntoView({ block: "nearest" }); }}><summary aria-label={`Mais ações para ${exercise.name}`} title="Mais ações"><MoreHorizontal size={18} /></summary><div className="published-actions-popover workout-exercise-actions-popover"><button type="button" onClick={(event) => { closeMenu(event); onAdjust(); }}>{editing ? "Concluir ajuste" : "Ajustar e método"}</button>{combo && <button type="button" disabled={combo.full} onClick={(event) => { closeMenu(event); combo.onToggle(); }}>{combo.joined ? "Separar do próximo" : combo.full ? `Máximo de ${MAX_COMBO} combinados` : "Combinar com o próximo"}</button>}<button type="button" onClick={(event) => { closeMenu(event); onSwap(); }}><Shuffle size={13} /> Trocar</button><button type="button" className="danger" onClick={(event) => { closeMenu(event); onRemove(); }}>Excluir</button></div></details>;
 }
 
 function WorkoutExecutionPreviewModal({ exercises, selectedExercises, exerciseDetails, title = "Como a ficha será recebida", onClose, onReorder }: { exercises: ExerciseRecord[]; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">>; title?: string; onClose: () => void; onReorder: (orderedIds: string[]) => void }) {
   const selected = selectedExercises.map((id) => exercises.find((exercise) => exercise.id === id)).filter((exercise): exercise is ExerciseRecord => Boolean(exercise));
   const reorder = useWorkoutExerciseReorder(selectedExercises, onReorder);
-  return <div className="training-preview-backdrop" role="dialog" aria-modal="true" aria-labelledby="workout-preview-title"><section className="training-preview-panel workout-execution-preview-panel"><header><div><span>PRÉVIA DO ALUNO · TREINO EM EXECUÇÃO</span><h2 id="workout-preview-title">{title}</h2><p>Confira a ordem, os GIFs e os parâmetros. Arraste o ícone para reorganizar.</p></div><button type="button" aria-label="Fechar prévia" onClick={onClose}><X /></button></header><div className="workout-execution-preview-list">{selected.map((exercise, index) => { const detail = exerciseDetails[exercise.id]; const preview = exerciseGifSource(exercise); const metrics = exerciseMetricLabels(exercise); const defaults = defaultExerciseDetails(exercise); return <article className={`student-execution-preview-card${reorder.dragOverId === exercise.id ? " is-drag-over" : ""}${reorder.draggedId === exercise.id ? " is-dragging" : ""}`} data-workout-exercise-id={exercise.id} draggable onDragStart={(event) => reorder.handleDragStart(event, exercise.id)} onDragOver={(event) => reorder.handleDragOver(event, exercise.id)} onDrop={(event) => reorder.handleDrop(event, exercise.id)} onDragEnd={reorder.handleDragEnd} key={exercise.id}><div className="student-execution-preview-order"><button type="button" className="student-preview-drag-handle" aria-label={`Arrastar ${exercise.name}`} title="Arraste para mudar a ordem" onTouchStart={(event) => reorder.handleTouchStart(event, exercise.id)} onTouchMove={reorder.handleTouchMove} onTouchEnd={reorder.handleTouchEnd}><GripVertical size={14} /></button><span className="student-execution-preview-index">{String(index + 1).padStart(2, "0")}</span></div><div className="student-execution-preview-media">{preview ? <img src={preview} alt={`Demonstração de ${exercise.name}`} /> : <span>Sem GIF</span>}</div><div className="student-execution-preview-copy"><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup}</small><h3>{exercise.name}</h3><p>{exercise.instructions || "Orientação objetiva será adicionada pelo professor."}</p><div className="student-preview-inline-metrics"><span><b>{detail?.sets ?? defaults.sets}</b> {metrics.sets.toLowerCase()}</span><span><b>{detail?.reps ?? defaults.reps}</b> {metrics.reps.toLowerCase()} ({metrics.repsUnit})</span><span><b>{detail?.load ?? defaults.load}</b> {metrics.load.toLowerCase()}{metrics.loadUnit ? ` (${metrics.loadUnit})` : ""}</span><span><b>{detail?.rest ?? defaults.rest}</b> s {metrics.rest.toLowerCase()}</span></div></div></article>; })}</div><button className="detail-save" type="button" onClick={onClose}>Fechar prévia</button></section></div>;
+  return <div className="training-preview-backdrop" role="dialog" aria-modal="true" aria-labelledby="workout-preview-title"><section className="training-preview-panel workout-execution-preview-panel"><header><div><span>PRÉVIA DO ALUNO · TREINO EM EXECUÇÃO</span><h2 id="workout-preview-title">{title}</h2><p>Confira a ordem, os GIFs e os parâmetros. Arraste o ícone para reorganizar.</p></div><button type="button" aria-label="Fechar prévia" onClick={onClose}><X /></button></header><div className="workout-execution-preview-list">{selected.map((exercise, index) => { const detail = exerciseDetails[exercise.id]; const preview = exerciseGifSource(exercise); const metrics = exerciseMetricLabels(exercise); const defaults = defaultExerciseDetails(exercise); const combo = comboAt(selected.map((item) => exerciseDetails[item.id]), index); const technique = trainingMethod(detail?.method); return <article className={`student-execution-preview-card${reorder.dragOverId === exercise.id ? " is-drag-over" : ""}${reorder.draggedId === exercise.id ? " is-dragging" : ""}`} data-workout-exercise-id={exercise.id} draggable onDragStart={(event) => reorder.handleDragStart(event, exercise.id)} onDragOver={(event) => reorder.handleDragOver(event, exercise.id)} onDrop={(event) => reorder.handleDrop(event, exercise.id)} onDragEnd={reorder.handleDragEnd} key={exercise.id}><div className="student-execution-preview-order"><button type="button" className="student-preview-drag-handle" aria-label={`Arrastar ${exercise.name}`} title="Arraste para mudar a ordem" onTouchStart={(event) => reorder.handleTouchStart(event, exercise.id)} onTouchMove={reorder.handleTouchMove} onTouchEnd={reorder.handleTouchEnd}><GripVertical size={14} /></button><span className="student-execution-preview-index">{String(index + 1).padStart(2, "0")}</span></div><div className="student-execution-preview-media">{preview ? <img src={preview} alt={`Demonstração de ${exercise.name}`} /> : <span>Sem GIF</span>}</div><div className="student-execution-preview-copy"><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup}</small><h3>{exercise.name}</h3>{(combo || technique) && <div className="method-badges">{combo && <b>{combo.name} · {combo.position} de {combo.size}</b>}{technique && <b>{technique.label}</b>}</div>}<p>{exercise.instructions || "Orientação objetiva será adicionada pelo professor."}</p><div className="student-preview-inline-metrics"><span><b>{detail?.sets ?? defaults.sets}</b> {metrics.sets.toLowerCase()}</span><span><b>{detail?.reps ?? defaults.reps}</b> {metrics.reps.toLowerCase()} ({metrics.repsUnit})</span><span><b>{detail?.load ?? defaults.load}</b> {metrics.load.toLowerCase()}{metrics.loadUnit ? ` (${metrics.loadUnit})` : ""}</span>{combo && !combo.isLast ? <span>sem descanso, direto para o próximo</span> : <span><b>{detail?.rest ?? defaults.rest}</b> s {metrics.rest.toLowerCase()}</span>}</div></div></article>; })}</div><button className="detail-save" type="button" onClick={onClose}>Fechar prévia</button></section></div>;
 }
 
-function WorkoutComposition({ exercises, selectedExercises, exerciseDetails, saving, revealKey, onSwap, onPreview, onParameterChange, onRemove, onReorder }: { exercises: ExerciseRecord[]; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">>; saving: boolean; revealKey: number; onSwap: (exercise: ExerciseRecord) => void; onPreview: () => void; onParameterChange: (exerciseId: string, field: "sets" | "reps" | "load" | "rest", value: string) => void; onRemove: (exercise: ExerciseRecord) => void; onReorder: (orderedIds: string[]) => void }) {
+function WorkoutComposition({ exercises, selectedExercises, exerciseDetails, saving, revealKey, onSwap, onPreview, onParameterChange, onMethodChange, onToggleCombo, onRemove, onReorder }: { exercises: ExerciseRecord[]; selectedExercises: string[]; exerciseDetails: Record<string, Omit<WorkoutExerciseDetail, "exerciseId" | "name">>; saving: boolean; revealKey: number; onSwap: (exercise: ExerciseRecord) => void; onPreview: () => void; onParameterChange: (exerciseId: string, field: "sets" | "reps" | "load" | "rest", value: string) => void; onMethodChange: (exerciseId: string, method: string) => void; onToggleCombo: (index: number) => void; onRemove: (exercise: ExerciseRecord) => void; onReorder: (orderedIds: string[]) => void }) {
   const [editingExerciseId, setEditingExerciseId] = useState<string | null>(null);
   const selected = selectedExercises.map((id) => exercises.find((exercise) => exercise.id === id)).filter((exercise): exercise is ExerciseRecord => Boolean(exercise));
   const reorder = useWorkoutExerciseReorder(selectedExercises, onReorder);
-  return <section className="workout-composition" aria-label="Exercícios incluídos no treino"><header><div><small>TREINO EM MONTAGEM</small><strong>{selected.length} {selected.length === 1 ? "exercício adicionado" : "exercícios adicionados"}</strong></div><div className="workout-composition-header-actions"><button className="detail-secondary" type="button" onClick={onPreview} disabled={saving}><Eye size={13} /> Prévia do treino</button></div></header>{!selected.length ? <p>Adicione um exercício para iniciar.</p> : <div className={revealKey ? "assist-reveal" : undefined} key={revealKey}>{selected.map((exercise, index) => { const editing = editingExerciseId === exercise.id; const detail = exerciseDetails[exercise.id]; const metrics = exerciseMetricLabels(exercise); const defaults = defaultExerciseDetails(exercise); const gif = exerciseGifSource(exercise); return <article className={`${editing ? "editing " : ""}${reorder.dragOverId === exercise.id ? "is-drag-over " : ""}${reorder.draggedId === exercise.id ? "is-dragging" : ""}`} data-workout-exercise-id={exercise.id} draggable={!saving} key={exercise.id} style={{ "--i": index } as React.CSSProperties} onDragStart={(event) => reorder.handleDragStart(event, exercise.id)} onDragOver={(event) => reorder.handleDragOver(event, exercise.id)} onDrop={(event) => reorder.handleDrop(event, exercise.id)} onDragEnd={reorder.handleDragEnd}><div className="workout-composition-row"><div className="workout-composition-order"><button type="button" className="workout-exercise-drag-handle" disabled={saving} aria-label={`Arrastar ${exercise.name}`} title="Arraste para mudar a ordem" onTouchStart={(event) => reorder.handleTouchStart(event, exercise.id)} onTouchMove={reorder.handleTouchMove} onTouchEnd={reorder.handleTouchEnd}><GripVertical size={14} /></button><span>{String(index + 1).padStart(2, "0")}</span></div><div className="workout-composition-copy"><strong>{exercise.name}</strong><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup} · {detail?.sets ?? defaults.sets} {metrics.sets.toLowerCase()} × {detail?.reps ?? defaults.reps} {metrics.repsUnit}</small></div><div className="workout-composition-gif" aria-label={gif ? `GIF de ${exercise.name}` : `${exercise.name} sem GIF`}>{gif ? <img loading="lazy" src={gif} alt={`Demonstração de ${exercise.name}`} /> : <span>GIF</span>}</div><div className="workout-composition-actions"><WorkoutExerciseActionMenu exercise={exercise} editing={editing} onSwap={() => onSwap(exercise)} onAdjust={() => setEditingExerciseId(editing ? null : exercise.id)} onRemove={() => onRemove(exercise)} /></div></div>{editing && <div className="workout-inline-parameters"><label>{metrics.sets}<input inputMode="numeric" value={detail?.sets ?? defaults.sets} onChange={(event) => onParameterChange(exercise.id, "sets", event.target.value)} /></label><label>{metrics.reps}<small className="exercise-field-unit">{metrics.repsUnit}</small><input inputMode={metrics.repsInputMode} value={detail?.reps ?? defaults.reps} onChange={(event) => onParameterChange(exercise.id, "reps", event.target.value)} /></label><label>{metrics.load}<small className="exercise-field-unit">{metrics.loadUnit || "sem unidade"}</small><input inputMode={metrics.loadInputMode} value={detail?.load ?? defaults.load} onChange={(event) => onParameterChange(exercise.id, "load", event.target.value)} /></label><label>{metrics.rest}<small className="exercise-field-unit">s</small><input inputMode="numeric" value={detail?.rest ?? defaults.rest} onChange={(event) => onParameterChange(exercise.id, "rest", event.target.value)} /></label></div>}</article>; })}</div>}</section>;
+  return <section className="workout-composition" aria-label="Exercícios incluídos no treino"><header><div><small>TREINO EM MONTAGEM</small><strong>{selected.length} {selected.length === 1 ? "exercício adicionado" : "exercícios adicionados"}</strong></div><div className="workout-composition-header-actions"><button className="detail-secondary" type="button" onClick={onPreview} disabled={saving}><Eye size={13} /> Prévia do treino</button></div></header>{!selected.length ? <p>Adicione um exercício para iniciar.</p> : <div className={revealKey ? "assist-reveal" : undefined} key={revealKey}>{selected.map((exercise, index) => { const editing = editingExerciseId === exercise.id; const detail = exerciseDetails[exercise.id]; const metrics = exerciseMetricLabels(exercise); const defaults = defaultExerciseDetails(exercise); const gif = exerciseGifSource(exercise); const rows = selected.map((item) => exerciseDetails[item.id]); const combo = comboAt(rows, index); const joined = Boolean(combo && !combo.isLast); const nextCombo = comboAt(rows, index + 1); const full = !joined && (combo?.size ?? 1) + (nextCombo?.size ?? 1) > MAX_COMBO; const technique = trainingMethod(detail?.method); const nextDetail = rows[index + 1]; const differentSets = joined && nextDetail && (detail?.sets ?? defaults.sets) !== nextDetail.sets; return <article className={`${editing ? "editing " : ""}${combo ? "in-combo " : ""}${joined ? "combo-continues " : ""}${reorder.dragOverId === exercise.id ? "is-drag-over " : ""}${reorder.draggedId === exercise.id ? "is-dragging" : ""}`} data-workout-exercise-id={exercise.id} draggable={!saving} key={exercise.id} style={{ "--i": index } as React.CSSProperties} onDragStart={(event) => reorder.handleDragStart(event, exercise.id)} onDragOver={(event) => reorder.handleDragOver(event, exercise.id)} onDrop={(event) => reorder.handleDrop(event, exercise.id)} onDragEnd={reorder.handleDragEnd}><div className="workout-composition-row"><div className="workout-composition-order"><button type="button" className="workout-exercise-drag-handle" disabled={saving} aria-label={`Arrastar ${exercise.name}`} title="Arraste para mudar a ordem" onTouchStart={(event) => reorder.handleTouchStart(event, exercise.id)} onTouchMove={reorder.handleTouchMove} onTouchEnd={reorder.handleTouchEnd}><GripVertical size={14} /></button><span>{String(index + 1).padStart(2, "0")}</span></div><div className="workout-composition-copy"><strong>{exercise.name}</strong><small>{exercise.phase ?? "Treino principal"} · {exercise.muscleGroup} · {detail?.sets ?? defaults.sets} {metrics.sets.toLowerCase()} × {detail?.reps ?? defaults.reps} {metrics.repsUnit}</small>{(combo || technique) && <span className="method-badges">{combo && <b>{combo.name} · {combo.position} de {combo.size}</b>}{technique && <b>{technique.label}</b>}</span>}</div><div className="workout-composition-gif" aria-label={gif ? `GIF de ${exercise.name}` : `${exercise.name} sem GIF`}>{gif ? <img loading="lazy" src={gif} alt={`Demonstração de ${exercise.name}`} /> : <span>GIF</span>}</div><div className="workout-composition-actions"><WorkoutExerciseActionMenu exercise={exercise} editing={editing} combo={index < selected.length - 1 ? { joined, full, onToggle: () => onToggleCombo(index) } : null} onSwap={() => onSwap(exercise)} onAdjust={() => setEditingExerciseId(editing ? null : exercise.id)} onRemove={() => onRemove(exercise)} /></div></div>{editing && <div className="workout-inline-parameters"><label>{metrics.sets}<input inputMode="numeric" value={detail?.sets ?? defaults.sets} onChange={(event) => onParameterChange(exercise.id, "sets", event.target.value)} /></label><label>{metrics.reps}<small className="exercise-field-unit">{metrics.repsUnit}</small><input inputMode={metrics.repsInputMode} value={detail?.reps ?? defaults.reps} onChange={(event) => onParameterChange(exercise.id, "reps", event.target.value)} /></label><label>{metrics.load}<small className="exercise-field-unit">{metrics.loadUnit || "sem unidade"}</small><input inputMode={metrics.loadInputMode} value={detail?.load ?? defaults.load} onChange={(event) => onParameterChange(exercise.id, "load", event.target.value)} /></label><label>{metrics.rest}<small className="exercise-field-unit">s</small><input inputMode="numeric" value={detail?.rest ?? defaults.rest} onChange={(event) => onParameterChange(exercise.id, "rest", event.target.value)} /></label><label className="workout-method-field">Método<select value={technique?.id ?? ""} disabled={saving} onChange={(event) => onMethodChange(exercise.id, event.target.value)}><option value="">Tradicional</option>{TRAINING_METHODS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label></div>}
+      {differentSets && <p className="workout-method-hint">Atenção: os exercícios combinados estão com quantidade de séries diferente.</p>}
+    </article>; })}</div>}</section>;
 }
 
 function HoverGifPreview({ src, alt, className, placeholder = "GIF" }: { src?: string; alt: string; className: string; placeholder?: string }) {
@@ -4364,6 +4396,8 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   const [workoutCode, setWorkoutCode] = useState("A");
   const [drafts, setDrafts] = useState<WorkoutRecord[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [comboDraftId, setComboDraftId] = useState<string | null>(null);
+  const comboDraftCount = comboDraftId ? selectedExercises.filter((id) => exerciseDetails[id]?.comboId === comboDraftId).length : 0;
   const [replacing, setReplacing] = useState<ExerciseRecord>();
   const [customExercises, setCustomExercises] = useState<ExerciseRecord[]>([]);
   const [gallery, setGallery] = useState<GalleryWorkout[]>([]);
@@ -4391,7 +4425,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
 
   function restoreDetails(details: WorkoutExerciseDetail[]) {
     setCustomExercises(details.map((d) => ({ ...d, id: d.exerciseId, muscleGroup: d.muscleGroup ?? "" })));
-    setExerciseDetails(Object.fromEntries(details.map((d) => [d.exerciseId, { sets: d.sets, reps: d.reps, load: d.load, rest: d.rest }])));
+    setExerciseDetails(Object.fromEntries(details.map((d) => [d.exerciseId, { sets: d.sets, reps: d.reps, load: d.load, rest: d.rest, comboId: d.comboId, method: d.method }])));
   }
 
   function loadSavedWorkout(item: GalleryWorkout) {
@@ -4452,6 +4486,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   });
   const codeWorkout = (value: string) => drafts.find((row) => normalizeWorkoutCode(row.workoutCode, row.name) === value) ?? studentWeek.find((row) => normalizeWorkoutCode(row.workoutCode, row.name) === value);
   function resetDay() {
+    setComboDraftId(null);
     setCategory(""); setFromGallery(false); setGalleryOpen(false); setCustomExercises([]); setSelectedExercises([]); setExerciseDetails({}); setEditingWorkoutId(null); setEditingGalleryId(null);
     setWorkoutName("Treino A"); setWorkoutLevel("Fundação"); setWorkoutCode("A"); setBuilderStep(0);
   }
@@ -4792,6 +4827,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   }
 
   function swapExercise(exercise: ExerciseRecord) {
+    setComboDraftId(null);
     setReplacing(exercise);
     setPickerOpen(true);
   }
@@ -4804,7 +4840,26 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   function updateExerciseParameter(exerciseId: string, field: "sets" | "reps" | "load" | "rest", value: string) {
     const exercise = availableExercises.find((item) => item.id === exerciseId);
     const defaults = exercise ? defaultExerciseDetails(exercise) : { sets: "3", reps: "10", load: "0", rest: "60" };
-    setExerciseDetails((current) => ({ ...current, [exerciseId]: { sets: current[exerciseId]?.sets ?? defaults.sets, reps: current[exerciseId]?.reps ?? defaults.reps, load: current[exerciseId]?.load ?? defaults.load, rest: current[exerciseId]?.rest ?? defaults.rest, [field]: value } }));
+    setExerciseDetails((current) => ({ ...current, [exerciseId]: { ...current[exerciseId], sets: current[exerciseId]?.sets ?? defaults.sets, reps: current[exerciseId]?.reps ?? defaults.reps, load: current[exerciseId]?.load ?? defaults.load, rest: current[exerciseId]?.rest ?? defaults.rest, [field]: value } }));
+  }
+
+  function updateExerciseMethod(exerciseId: string, method: string) {
+    const exercise = availableExercises.find((item) => item.id === exerciseId);
+    if (!exercise) return;
+    setExerciseDetails((current) => ({ ...current, [exerciseId]: { ...defaultExerciseDetails(exercise), ...current[exerciseId], method: method || undefined } }));
+  }
+
+  function toggleExerciseCombo(index: number) {
+    const comboIds = toggleCombo(selectedExercises.map((id) => exerciseDetails[id]), index, () => crypto.randomUUID());
+    if (!comboIds) return;
+    setExerciseDetails((current) => {
+      const next = { ...current };
+      selectedExercises.forEach((id, position) => {
+        const exercise = availableExercises.find((item) => item.id === id);
+        if (exercise) next[id] = { ...defaultExerciseDetails(exercise), ...current[id], comboId: comboIds[position] };
+      });
+      return next;
+    });
   }
 
   async function createWorkout(action: "week" | "gallery" | "both" | "send") {
@@ -4859,7 +4914,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   }
 
   function previewWorkout(workout: WorkoutRecord) {
-    setWorkoutPreview({ workoutId: workout.id, snapshots: workout.exerciseDetails?.map((detail) => ({ ...detail, id: detail.exerciseId, muscleGroup: detail.muscleGroup ?? "" })), title: displayWorkoutName(workout.name), selectedExercises: workout.exerciseIds, exerciseDetails: Object.fromEntries((workout.exerciseDetails ?? []).map((detail) => [detail.exerciseId, { sets: detail.sets, reps: detail.reps, load: detail.load, rest: detail.rest }])) });
+    setWorkoutPreview({ workoutId: workout.id, snapshots: workout.exerciseDetails?.map((detail) => ({ ...detail, id: detail.exerciseId, muscleGroup: detail.muscleGroup ?? "" })), title: displayWorkoutName(workout.name), selectedExercises: workout.exerciseIds, exerciseDetails: Object.fromEntries((workout.exerciseDetails ?? []).map((detail) => [detail.exerciseId, { sets: detail.sets, reps: detail.reps, load: detail.load, rest: detail.rest, comboId: detail.comboId, method: detail.method }])) });
   }
 
   async function reorderPublishedWorkoutExercises(workoutId: string, orderedIds: string[]) {
@@ -5009,11 +5064,15 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
               <label>Identificação do treino<select value={workoutCode} disabled={!!editingWorkoutId} onChange={(e) => { setWorkoutCode(e.target.value); if (!workoutName || /^Treino [A-Z]$/.test(workoutName)) setWorkoutName(`Treino ${e.target.value}`); }}>
                 {workoutCodeOptions.map((value) => <option key={value} value={value}>Treino {value}</option>)}
               </select><small>O aluno pode executar este treino em qualquer dia.</small></label>
-              <button className="detail-save add-exercise-trigger" type="button" onClick={() => setPickerOpen(true)}><Plus size={16} /> Adicionar exercício</button>
             </div>
+            {comboDraftId && comboDraftCount > 0 && !pickerOpen
+              ? <div className="exercise-kind" role="status"><strong>{comboName(comboDraftCount)} com {comboDraftCount} exercícios</strong><p>Quer juntar mais um neste combinado?</p>
+                <div><button type="button" onClick={() => setPickerOpen(true)}><span>Juntar mais um</span><small>Até {MAX_COMBO} exercícios</small></button><button type="button" className="is-primary" onClick={() => setComboDraftId(null)}><span>Pronto</span><small>Fechar o combinado</small></button></div></div>
+              : <div className="exercise-kind"><strong>{selectedExercises.length ? "Como será o próximo exercício?" : "Como será o primeiro exercício?"}</strong>
+                <div><button type="button" onClick={() => { setComboDraftId(null); setPickerOpen(true); }}><span><Plus size={16} aria-hidden="true" /> Normal</span><small>Um exercício, com descanso entre as séries</small></button><button type="button" onClick={() => { setComboDraftId(crypto.randomUUID()); setPickerOpen(true); }}><span><Plus size={16} aria-hidden="true" /> Combinado</span><small>2 a {MAX_COMBO} seguidos, descanso só no fim (bi-set, tri-set)</small></button></div></div>}
             {studentId && <strong>{students.find((s) => s.id === studentId)?.name}</strong>}
             {fromGallery && <small>{editingGalleryId ? "Você está editando o modelo original da galeria." : "Você está editando uma cópia. O modelo da galeria permanece igual."}</small>}
-            <WorkoutComposition exercises={availableExercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={0} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onRemove={toggleExercise} onReorder={reorderSelectedExercises} />
+            <WorkoutComposition exercises={availableExercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={0} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onMethodChange={updateExerciseMethod} onToggleCombo={toggleExerciseCombo} onRemove={toggleExercise} onReorder={reorderSelectedExercises} />
 
             <div className="training-actions builder-nav"><button className="modal-secondary icon-back-button" type="button" aria-label="Voltar para identificação" title="Voltar" onClick={() => setBuilderStep(0)}><ArrowLeft size={18} /></button><button className="detail-save" type="button" onClick={() => { if (!selectedExercises.length) { onFeedback("Adicione ao menos um exercício."); return; } setBuilderStep(2); }}>Continuar · {selectedExercises.length} {selectedExercises.length === 1 ? "exercício" : "exercícios"}</button></div>
           </div>}
@@ -5049,17 +5108,27 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} onPrintWorkout={recordPrintedAttendance} /><PublishedWorkoutGallery gallery={gallery} onEdit={editSavedWorkout} onRemove={removeGalleryWorkout} /></div>}
     {editingExerciseId && <button className="gif-catalog-launcher" type="button" onClick={() => setGifCatalogOpen(true)}>Escolher GIF do catálogo</button>}
     <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} links={links} editingId={editingExerciseId} onClose={() => { setGifCatalogOpen(false); }} onSelect={chooseGifFromCatalog} />
-    {pickerOpen && <MovementPicker exercises={exercises} workoutCode={workoutCode} selected={selectedExercises} replacing={replacing} onClose={() => { setReplacing(undefined); setPickerOpen(false); }} onAdd={(exercise, params) => {
+    {pickerOpen && <MovementPicker key={comboDraftId ? `${comboDraftId}-${comboDraftCount}` : "single"} exercises={exercises} workoutCode={workoutCode} selected={selectedExercises} replacing={replacing} comboPosition={comboDraftId && !replacing ? comboDraftCount + 1 : undefined} onClose={() => {
+      if (comboDraftId && !replacing && comboDraftCount < 2) { if (comboDraftCount === 1) onFeedback("Ficou só um exercício: ele entrou como normal."); setComboDraftId(null); }
+      setReplacing(undefined); setPickerOpen(false);
+    }} onAdd={(exercise, params) => {
       setCustomExercises((rows) => [exercise, ...rows.filter((row) => row.id !== exercise.id)]);
-      setSelectedExercises((ids) => replacing ? ids.map((id) => id === replacing.id ? exercise.id : id) : [...ids, exercise.id]);
+      const comboId = replacing ? undefined : comboDraftId ?? undefined;
+      // O combinado fica junto mesmo se a lista foi reorganizada no meio da montagem.
+      const lastMember = comboId ? selectedExercises.findLastIndex((id) => exerciseDetails[id]?.comboId === comboId) : -1;
+      setSelectedExercises((ids) => replacing ? ids.map((id) => id === replacing.id ? exercise.id : id) : lastMember < 0 ? [...ids, exercise.id] : [...ids.slice(0, lastMember + 1), exercise.id, ...ids.slice(lastMember + 1)]);
       setExerciseDetails((current) => {
-        const next = { ...current, [exercise.id]: params };
+        const replaced = replacing ? current[replacing.id] : undefined;
+        const next = { ...current, [exercise.id]: { ...params, comboId: replaced?.comboId ?? comboId, method: replaced?.method } };
         if (replacing) delete next[replacing.id];
         return next;
       });
       setReplacing(undefined);
       if (!category) setCategory(exercise.muscleGroup);
       if (!workoutName || /^Treino [A-Z]$/.test(workoutName)) setWorkoutName(`Treino ${workoutCode}`);
+      // Primeiro do combinado: a escolha do segundo abre em seguida.
+      if (comboId && comboDraftCount === 0) return;
+      if (comboId && comboDraftCount + 1 >= MAX_COMBO) setComboDraftId(null);
       setPickerOpen(false);
     }} />}
     {exercisePreview && <ExercisePreviewModal exercise={exercisePreview.exercise} detail={exercisePreview.detail} onClose={() => setExercisePreview(null)} />}

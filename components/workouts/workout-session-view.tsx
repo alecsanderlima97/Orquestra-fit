@@ -1,6 +1,7 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { comboAt, trainingMethod } from "@/lib/workouts/methods";
 import type { SessionClock } from "@/lib/workouts/session-clock";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Clock3, Dumbbell, Maximize2, Minus, PersonStanding, Play, Plus, QrCode, Trophy, X } from "lucide-react";
 
@@ -17,6 +18,8 @@ export type WorkoutSessionExercise = {
   equipmentName?: string;
   instructions?: string;
   metricMode?: "strength" | "cardio" | "timed";
+  comboId?: string;
+  method?: string;
 };
 
 type Props = {
@@ -181,6 +184,54 @@ function MetricStepper({
   </div>;
 }
 
+/** Combinado: cartões lado a lado. Desliza com o dedo, pelas letras ou sozinho ao concluir a série. */
+function ComboCarousel({ name, start, labels, done, openIndex, onOpen, children }: { name: string; start: number; labels: string[]; done: boolean[]; openIndex: number | null; onOpen: Props["onOpen"]; children: ReactElement[] }) {
+  const track = useRef<HTMLDivElement>(null);
+  const settle = useRef<number | undefined>(undefined);
+  const [visible, setVisible] = useState(0);
+  const active = openIndex !== null && openIndex >= start && openIndex < start + labels.length ? openIndex - start : null;
+  const slideTo = (position: number) => {
+    const card = track.current?.children[position] as HTMLElement | undefined;
+    if (!track.current || !card) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    track.current.scrollTo({ left: card.offsetLeft - track.current.offsetLeft, behavior: reduced ? "auto" : "smooth" });
+  };
+  useEffect(() => { if (active !== null) slideTo(active); }, [active]);
+  useEffect(() => () => window.clearTimeout(settle.current), []);
+  function handleScroll() {
+    window.clearTimeout(settle.current);
+    settle.current = window.setTimeout(() => {
+      const element = track.current;
+      if (!element) return;
+      const distances = Array.from(element.children, (card) => Math.abs((card as HTMLElement).offsetLeft - element.offsetLeft - element.scrollLeft));
+      // O último cartão pode não encostar na borda esquerda: no fim da trilha, ele é o visível.
+      const atEnd = element.scrollLeft > 0 && element.scrollLeft + element.clientWidth >= element.scrollWidth - 2;
+      const position = atEnd ? distances.length - 1 : distances.indexOf(Math.min(...distances));
+      setVisible(position);
+      if (active !== null && position !== active) onOpen(start + position);
+    }, 140);
+  }
+  return <div className="workout-combo-group" role="group" aria-label={`${name}: ${labels.join(" e ")}`}>
+    <header><p><strong>{name}</strong> Faça os {labels.length} seguidos e descanse no fim.</p>
+      <div className="workout-combo-letters">{labels.map((label, position) => <button key={`${position}-${label}`} type="button" className={done[position] ? "is-done" : undefined} aria-current={position === visible} aria-label={`Ir para ${label}${done[position] ? ", concluído" : ""}`} onClick={() => { slideTo(position); if (active !== null) onOpen(start + position); }}>{done[position] ? <Check size={15} aria-hidden="true" /> : String.fromCharCode(65 + position)}</button>)}</div>
+    </header>
+    <div className="workout-combo-track" ref={track} onScroll={handleScroll}>{children}</div>
+  </div>;
+}
+
+function groupCombos(exercises: WorkoutSessionExercise[], cards: ReactElement[], completed: Set<string>, openIndex: number | null, onOpen: Props["onOpen"]) {
+  return cards.flatMap((card, index) => {
+    const combo = comboAt(exercises, index);
+    if (!combo) return [card];
+    if (index !== combo.start) return [];
+    const members = exercises.slice(combo.start, combo.end + 1);
+    return [<ComboCarousel key={`combo-${index}`} name={combo.name} start={combo.start} labels={members.map((item) => item.name)} openIndex={openIndex} onOpen={onOpen}
+      done={members.map((item, position) => Array.from({ length: item.sets }).every((_, set) => completed.has(`${combo.start + position}-${set}`)))}>
+      {cards.slice(combo.start, combo.end + 1)}
+    </ComboCarousel>];
+  });
+}
+
 export function WorkoutSessionView(props: Props) {
   const { exercises, completedSets, openIndex, restTimer } = props;
   const completedSetLookup = useMemo(() => new Set(completedSets), [completedSets]);
@@ -210,8 +261,10 @@ export function WorkoutSessionView(props: Props) {
 
     <section className="workout-exercise-list" aria-label="Exercícios do treino">
       <div className="workout-list-heading"><h2>Seus exercícios</h2><span>Toque para abrir</span></div>
-      {exercises.map((exercise, index) => {
-        const isOpen = openIndex === index;
+      {groupCombos(exercises, exercises.map((exercise, index) => {
+        const combo = comboAt(exercises, index);
+        // No combinado os cartões abrem juntos: ao deslizar, o próximo já está pronto para marcar.
+        const isOpen = combo ? openIndex !== null && openIndex >= combo.start && openIndex <= combo.end : openIndex === index;
         let completed = 0;
         for (let set = 0; set < exercise.sets; set += 1) {
           if (completedSetLookup.has(`${index}-${set}`)) completed += 1;
@@ -227,6 +280,7 @@ export function WorkoutSessionView(props: Props) {
             ? { sets: "Séries", reps: "Tempo", load: "Intensidade", repsUnit: "s", loadUnit: "" }
             : { sets: "Séries", reps: "Repetições", load: "Carga", repsUnit: "rep.", loadUnit: "kg" };
         const panelId = `workout-exercise-${index}`;
+        const technique = trainingMethod(exercise.method);
         if (isComplete && !isOpen) return <article className="workout-exercise is-complete is-collapsed" data-workout-index={index} key={`${index}-${exercise.name}`}>
           <button className="workout-exercise-complete-summary" type="button" aria-expanded="false" aria-controls={panelId} onClick={() => props.onOpen(index)}>
             <span className="workout-complete-icon"><Check size={17} /></span>
@@ -238,9 +292,11 @@ export function WorkoutSessionView(props: Props) {
           <button className="workout-exercise-toggle" type="button" aria-expanded={isOpen} aria-controls={panelId} onClick={() => props.onOpen(isOpen ? null : index)}>
             <span className="workout-exercise-meta"><span className="workout-exercise-number">{isComplete ? <Check size={15} /> : String(index + 1).padStart(2, "0")}</span><span>{exercise.group}</span><span className="workout-exercise-state">{isComplete ? "Concluído" : completed ? `${completed}/${exercise.sets} feitas` : isOpen ? "Em foco" : ""}</span></span>
             <span className="workout-exercise-name">{exercise.name}</span>
+            {technique && <span className="method-badges"><b>{technique.label}</b></span>}
             <span className="workout-exercise-bottom"><span className="workout-exercise-prescription">{exercise.sets} {metricLabels.sets.toLocaleLowerCase("pt-BR")} <span aria-hidden="true">×</span> {exercise.reps} {metricLabels.repsUnit}</span><span className="workout-exercise-action">{isOpen ? "Recolher" : isComplete ? "Rever" : completed ? "Continuar" : "Iniciar"}{isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span></span>
           </button>
           {isOpen && <div className="workout-exercise-content" id={panelId}>
+            {technique && <p className="workout-method-hint"><strong>{technique.label}:</strong> {technique.hint}</p>}
             {exercise.gifLoading ? <MovementDemoPlaceholder /> : exercise.gifUrl && <MovementDemo src={exercise.gifUrl} name={exercise.name} />}
             <div className="workout-detail-actions">
               {exercise.equipmentName && <span className="workout-equipment"><Dumbbell size={15} aria-hidden="true" />{exercise.equipmentName}</span>}
@@ -263,10 +319,10 @@ export function WorkoutSessionView(props: Props) {
                 </button>
               </div>;
             })}
-            <button type="button" className={`workout-rest${isResting ? " is-running" : ""}`} onClick={() => isResting ? props.onStopRest() : props.onRest(index)}><Clock3 size={18} /><span>{activeRest ? <>Descanso · <RestCountdown endsAt={activeRest.endsAt} /></> : `Descanso de ${exercise.rest}`}</span><strong>{isResting ? "Encerrar" : "Iniciar"}</strong></button>
+            {combo && !combo.isLast ? <p className="workout-combo-next">Sem descanso: siga direto para <strong>{exercises[index + 1].name}</strong>.</p> : <button type="button" className={`workout-rest${isResting ? " is-running" : ""}`} onClick={() => isResting ? props.onStopRest() : props.onRest(index)}><Clock3 size={18} /><span>{activeRest ? <>Descanso · <RestCountdown endsAt={activeRest.endsAt} /></> : `Descanso de ${exercise.rest}`}</span><strong>{isResting ? "Encerrar" : "Iniciar"}</strong></button>}
           </div>}
         </article>;
-      })}
+      }), completedSetLookup, openIndex, props.onOpen)}
     </section>
     <footer className={`workout-dock${allDone ? " is-ready" : ""}`}>
       {restTimer && !allDone && <div className="workout-dock-rest" aria-label="Descanso em andamento">
