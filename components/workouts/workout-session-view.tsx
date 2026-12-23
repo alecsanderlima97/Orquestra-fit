@@ -184,16 +184,51 @@ function MetricStepper({
   </div>;
 }
 
-/** Junta os cartões do mesmo combinado numa moldura só, com uma única explicação. */
-function groupCombos(exercises: WorkoutSessionExercise[], cards: ReactElement[]) {
+/** Combinado: cartões lado a lado. Desliza com o dedo, pelas letras ou sozinho ao concluir a série. */
+function ComboCarousel({ name, start, labels, done, openIndex, onOpen, children }: { name: string; start: number; labels: string[]; done: boolean[]; openIndex: number | null; onOpen: Props["onOpen"]; children: ReactElement[] }) {
+  const track = useRef<HTMLDivElement>(null);
+  const settle = useRef<number | undefined>(undefined);
+  const [visible, setVisible] = useState(0);
+  const active = openIndex !== null && openIndex >= start && openIndex < start + labels.length ? openIndex - start : null;
+  const slideTo = (position: number) => {
+    const card = track.current?.children[position] as HTMLElement | undefined;
+    if (!track.current || !card) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    track.current.scrollTo({ left: card.offsetLeft - track.current.offsetLeft, behavior: reduced ? "auto" : "smooth" });
+  };
+  useEffect(() => { if (active !== null) slideTo(active); }, [active]);
+  useEffect(() => () => window.clearTimeout(settle.current), []);
+  function handleScroll() {
+    window.clearTimeout(settle.current);
+    settle.current = window.setTimeout(() => {
+      const element = track.current;
+      if (!element) return;
+      const distances = Array.from(element.children, (card) => Math.abs((card as HTMLElement).offsetLeft - element.offsetLeft - element.scrollLeft));
+      // O último cartão pode não encostar na borda esquerda: no fim da trilha, ele é o visível.
+      const atEnd = element.scrollLeft > 0 && element.scrollLeft + element.clientWidth >= element.scrollWidth - 2;
+      const position = atEnd ? distances.length - 1 : distances.indexOf(Math.min(...distances));
+      setVisible(position);
+      if (active !== null && position !== active) onOpen(start + position);
+    }, 140);
+  }
+  return <div className="workout-combo-group" role="group" aria-label={`${name}: ${labels.join(" e ")}`}>
+    <header><p><strong>{name}</strong> Faça os {labels.length} seguidos e descanse no fim.</p>
+      <div className="workout-combo-letters">{labels.map((label, position) => <button key={`${position}-${label}`} type="button" className={done[position] ? "is-done" : undefined} aria-current={position === visible} aria-label={`Ir para ${label}${done[position] ? ", concluído" : ""}`} onClick={() => { slideTo(position); if (active !== null) onOpen(start + position); }}>{done[position] ? <Check size={15} aria-hidden="true" /> : String.fromCharCode(65 + position)}</button>)}</div>
+    </header>
+    <div className="workout-combo-track" ref={track} onScroll={handleScroll}>{children}</div>
+  </div>;
+}
+
+function groupCombos(exercises: WorkoutSessionExercise[], cards: ReactElement[], completed: Set<string>, openIndex: number | null, onOpen: Props["onOpen"]) {
   return cards.flatMap((card, index) => {
     const combo = comboAt(exercises, index);
     if (!combo) return [card];
     if (index !== combo.start) return [];
-    return [<div className="workout-combo-group" role="group" aria-label={`${combo.name} com ${combo.size} exercícios`} key={`combo-${index}`}>
-      <p><strong>{combo.name}</strong> Faça os {combo.size} seguidos e descanse no fim.</p>
+    const members = exercises.slice(combo.start, combo.end + 1);
+    return [<ComboCarousel key={`combo-${index}`} name={combo.name} start={combo.start} labels={members.map((item) => item.name)} openIndex={openIndex} onOpen={onOpen}
+      done={members.map((item, position) => Array.from({ length: item.sets }).every((_, set) => completed.has(`${combo.start + position}-${set}`)))}>
       {cards.slice(combo.start, combo.end + 1)}
-    </div>];
+    </ComboCarousel>];
   });
 }
 
@@ -227,7 +262,9 @@ export function WorkoutSessionView(props: Props) {
     <section className="workout-exercise-list" aria-label="Exercícios do treino">
       <div className="workout-list-heading"><h2>Seus exercícios</h2><span>Toque para abrir</span></div>
       {groupCombos(exercises, exercises.map((exercise, index) => {
-        const isOpen = openIndex === index;
+        const combo = comboAt(exercises, index);
+        // No combinado os cartões abrem juntos: ao deslizar, o próximo já está pronto para marcar.
+        const isOpen = combo ? openIndex !== null && openIndex >= combo.start && openIndex <= combo.end : openIndex === index;
         let completed = 0;
         for (let set = 0; set < exercise.sets; set += 1) {
           if (completedSetLookup.has(`${index}-${set}`)) completed += 1;
@@ -243,7 +280,6 @@ export function WorkoutSessionView(props: Props) {
             ? { sets: "Séries", reps: "Tempo", load: "Intensidade", repsUnit: "s", loadUnit: "" }
             : { sets: "Séries", reps: "Repetições", load: "Carga", repsUnit: "rep.", loadUnit: "kg" };
         const panelId = `workout-exercise-${index}`;
-        const combo = comboAt(exercises, index);
         const technique = trainingMethod(exercise.method);
         if (isComplete && !isOpen) return <article className="workout-exercise is-complete is-collapsed" data-workout-index={index} key={`${index}-${exercise.name}`}>
           <button className="workout-exercise-complete-summary" type="button" aria-expanded="false" aria-controls={panelId} onClick={() => props.onOpen(index)}>
@@ -286,7 +322,7 @@ export function WorkoutSessionView(props: Props) {
             {combo && !combo.isLast ? <p className="workout-combo-next">Sem descanso: siga direto para <strong>{exercises[index + 1].name}</strong>.</p> : <button type="button" className={`workout-rest${isResting ? " is-running" : ""}`} onClick={() => isResting ? props.onStopRest() : props.onRest(index)}><Clock3 size={18} /><span>{activeRest ? <>Descanso · <RestCountdown endsAt={activeRest.endsAt} /></> : `Descanso de ${exercise.rest}`}</span><strong>{isResting ? "Encerrar" : "Iniciar"}</strong></button>}
           </div>}
         </article>;
-      }))}
+      }), completedSetLookup, openIndex, props.onOpen)}
     </section>
     <footer className={`workout-dock${allDone ? " is-ready" : ""}`}>
       {restTimer && !allDone && <div className="workout-dock-rest" aria-label="Descanso em andamento">

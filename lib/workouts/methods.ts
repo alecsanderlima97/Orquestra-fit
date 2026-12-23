@@ -9,6 +9,7 @@ export type MethodFields = { comboId?: string; method?: string };
 export const TRAINING_METHODS = [
   { id: "drop-set", label: "Drop-set", hint: "Chegou no limite? Baixe a carga e continue sem descansar." },
   { id: "rest-pause", label: "Rest-pause", hint: "Chegou no limite? Pause poucos segundos e faça mais repetições com a mesma carga." },
+  { id: "cluster-set", label: "Cluster set", hint: "Divida a série em blocos curtos, com pausas de poucos segundos entre eles." },
   { id: "piramide-crescente", label: "Pirâmide crescente", hint: "A cada série, aumente a carga e diminua as repetições." },
   { id: "piramide-decrescente", label: "Pirâmide decrescente", hint: "A cada série, diminua a carga e aumente as repetições." },
   { id: "isometria", label: "Isometria", hint: "Segure parado no ponto de maior esforço pelo tempo indicado pelo professor." },

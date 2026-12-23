@@ -7413,7 +7413,16 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 .workout-composition .workout-exercise-actions-popover button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 42px; font-size: 13px !important; white-space: nowrap; }
 /* Espaço para o menu abrir inteiro dentro da lista, sem ser cortado. */
 .workout-composition > div:has(.workout-exercise-actions-menu[open]) { padding-bottom: 190px; }
-.workout-combo-group { display: grid; gap: 8px; padding: 10px; border: 1px solid #c79a5b; border-radius: 20px; background: rgba(29, 22, 14, .92); }
-.workout-combo-group > p { margin: 0; padding: 2px 6px; color: #f4e6d2; font-size: 13px; line-height: 1.4; }
-.workout-combo-group > p strong { margin-right: 4px; color: #ffdca6; }
-.workout-combo-group .workout-exercise { margin: 0; }
+.workout-combo-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 0 12px 12px; border: 1px solid #c79a5b; border-radius: 20px; background: rgba(29, 22, 14, .92); overflow: hidden; }
+.workout-combo-group > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-right: 12px; }
+.workout-combo-group > header p { margin: 0; color: #f4e6d2; font-size: 13px; line-height: 1.4; }
+.workout-combo-group > header p strong { display: block; color: #ffdca6; font-size: 15px; }
+.workout-combo-letters { display: flex; flex: 0 0 auto; gap: 6px; }
+.workout-combo-letters button { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid #7a5c38; border-radius: 50%; background: transparent; color: #ffdca6; font: 700 15px/1 system-ui, sans-serif; }
+.workout-combo-letters button[aria-current="true"] { border-color: #ffdca6; background: #d9a55f; color: #1a1208; }
+.workout-combo-letters button.is-done { border-color: #4f9a6a; background: #17402a; color: #d6ffe4; }
+.workout-combo-letters button.is-done[aria-current="true"] { box-shadow: 0 0 0 2px #ffdca6; }
+.workout-combo-track { display: flex; align-items: flex-start; gap: 10px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; padding-right: 12px; }
+.workout-combo-track::-webkit-scrollbar { display: none; }
+.workout-flow .workout-combo-track .workout-exercise { flex: 0 0 calc(100% - 26px); min-width: 0; margin: 0; scroll-snap-align: start; content-visibility: visible; }
+@media (min-width: 900px) { .workout-flow .workout-combo-track .workout-exercise { flex-basis: calc(50% - 11px); } }
