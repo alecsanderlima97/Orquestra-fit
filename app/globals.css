@@ -7237,3 +7237,12 @@ main.auth-page::before {
 }
 main.auth-page > * { position: relative; z-index: 1; }
 main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle { position: fixed; z-index: 30; }
+
+/* Aviso informativo de mensalidade da Orquestra.cs para a gestão (não bloqueia). */
+.academy-subscription-notice { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 16px; padding: 12px 14px; border: 1px solid rgba(240, 190, 90, .5); border-radius: 12px; background: rgba(70, 50, 15, .45); color: #f7e7c4; font-size: 13px; line-height: 1.45; }
+.academy-subscription-notice svg { flex: none; margin-top: 1px; color: #f0be5a; }
+.academy-subscription-notice p { margin: 0; }
+.academy-subscription-notice.overdue { border-color: rgba(240, 130, 110, .55); background: rgba(80, 25, 22, .5); color: #fbdcd6; }
+.academy-subscription-notice.overdue svg { color: #f0826e; }
+[data-theme="ferro"] .academy-subscription-notice { background: #fbf1dc; color: #4f3a10; }
+[data-theme="ferro"] .academy-subscription-notice.overdue { background: #fbe3df; color: #5c1f17; }

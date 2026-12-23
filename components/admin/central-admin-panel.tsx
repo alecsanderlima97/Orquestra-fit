@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useAccess } from "@/components/auth/access-context";
 import { db, functions } from "@/lib/firebase/client";
+import { normalizeToleranceDays, saoPauloToday, subscriptionSituation } from "@/lib/billing/subscription-status";
 
 type CentralAdminPanelProps = {
   onFeedback: (message: string) => void;
@@ -25,6 +26,7 @@ type AcademyRecord = {
   status?: string | null;
   billingStatus?: string | null;
   billingDueDate?: string | null;
+  billingToleranceDays?: number | null;
   monthlyAmount?: number | null;
   createdAt?: unknown;
   contactPhone?: string | null;
@@ -141,20 +143,15 @@ function statusTone(value?: string | null) {
   return value === "past_due" || value === "suspended" || value === "archived" ? "warning" : "active";
 }
 
-function daysToDue(value?: string | null) {
-  if (!value) return null;
-  const due = new Date(`${value}T12:00:00`);
-  if (Number.isNaN(due.getTime())) return null;
-  return Math.ceil((due.getTime() - Date.now()) / 86_400_000);
-}
-
 function calculatedStatus(academy: AcademyRecord) {
   if (academy.billingStatus === "past_due") return { label: "Em atraso", tone: "warning" };
   if (academy.billingStatus === "suspended") return { label: "Suspensa", tone: "danger" };
-  const days = daysToDue(academy.billingDueDate);
-  if (days === null) return { label: "Sem vencimento", tone: "neutral" };
-  if (days < 0) return { label: `Vencida há ${Math.abs(days)} dia(s)`, tone: "danger" };
-  return { label: `Em dia: vence em ${days} dia(s)`, tone: "active" };
+  // Só informativo: o vencimento mais a tolerância não bloqueia o cliente.
+  const situation = subscriptionSituation(academy.billingDueDate, academy.billingToleranceDays, saoPauloToday());
+  if (situation.kind === "none") return { label: "Sem vencimento", tone: "neutral" };
+  if (situation.kind === "current") return { label: `Em dia: vence em ${situation.daysToDue} dia(s)`, tone: "active" };
+  if (situation.kind === "grace") return { label: `Vencida há ${situation.daysLate} dia(s) · tolerância até ${dateLabel(situation.graceEndsOn)}`, tone: "warning" };
+  return { label: `Prazo encerrado: vencida há ${situation.daysLate} dia(s)`, tone: "danger" };
 }
 
 function emptyForm(): AcademyForm {
@@ -172,6 +169,7 @@ function academyToForm(academy: AcademyRecord): AcademyForm {
     ...emptyForm(), name: academy.name, ownerEmail: academy.ownerEmail ?? "", plan: ORQUESTRA_PLAN_NAME,
     status: academy.billingStatus === "past_due" || academy.billingStatus === "suspended" ? academy.billingStatus : "active",
     monthlyAmount: ORQUESTRA_PLAN_PRICE.toFixed(2).replace(".", ","), billingDueDate: academy.billingDueDate ?? "",
+    billingToleranceDays: String(normalizeToleranceDays(academy.billingToleranceDays)),
     contactPhone: academy.contactPhone ?? "", commercialEmail: academy.commercialEmail ?? "", taxId: academy.taxId ?? "",
     legalName: academy.legalName ?? "", tradeName: academy.tradeName ?? "", zip: address.zip ?? "", street: address.street ?? "",
     number: address.number ?? "", complement: address.complement ?? "", neighborhood: address.neighborhood ?? "", city: address.city ?? "",
@@ -248,6 +246,7 @@ export function CentralAdminPanel({ onFeedback, onClose, fullScreen = true }: Ce
         return {
           id: item.id, name: String(data.name ?? "Academia sem nome"), ownerEmail: data.ownerEmail ?? null, plan: ORQUESTRA_PLAN_NAME,
           status: data.status ?? "active", billingStatus: data.billingStatus ?? data.status ?? "active", billingDueDate: data.billingDueDate ?? null,
+          billingToleranceDays: typeof data.billingToleranceDays === "number" ? data.billingToleranceDays : null,
           monthlyAmount: ORQUESTRA_PLAN_PRICE, createdAt: data.createdAt, contactPhone: data.contactPhone ?? null,
           commercialEmail: data.commercialEmail ?? null, taxId: data.taxId ?? null, legalName: data.legalName ?? null,
           tradeName: data.tradeName ?? null, address: data.address ?? null,
@@ -272,7 +271,8 @@ export function CentralAdminPanel({ onFeedback, onClose, fullScreen = true }: Ce
     const firestore = db;
     let disposed = false;
     const unsubscribers = academies.map((academy) => onSnapshot(collection(firestore, "academies", academy.id, "members"), (snapshot) => {
-      const listedMembers = snapshot.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<AcademyMember, "id">) }));
+      // A conta de desenvolvedor (quem provisionou o cliente) não é equipe da academia: fica fora das contagens e da lista.
+      const listedMembers = snapshot.docs.filter((item) => item.id !== access.userId).map((item) => ({ id: item.id, ...(item.data() as Omit<AcademyMember, "id">) }));
       setMembersByAcademy((current) => ({ ...current, [academy.id]: listedMembers }));
       void Promise.all(listedMembers.map(async (member) => {
         if (member.email && member.displayName && member.lastAccessAt) return member;
@@ -297,7 +297,7 @@ export function CentralAdminPanel({ onFeedback, onClose, fullScreen = true }: Ce
       });
     }, () => undefined));
     return () => { disposed = true; unsubscribers.forEach((unsubscribe) => unsubscribe()); };
-  }, [access.accountType, academies]);
+  }, [access.accountType, access.userId, academies]);
 
   function moveColumn(target: CentralAdminColumnKey) {
     if (!draggedColumn || draggedColumn === target) return;
