@@ -191,6 +191,7 @@ export function WorkoutSessionView(props: Props) {
     }
     return sum;
   }, 0);
+  const allDone = totalSets > 0 && doneSets >= totalSets;
   const progress = totalSets ? Math.round(doneSets / totalSets * 100) : 0;
 
   return <div className="workout-flow">
@@ -267,16 +268,16 @@ export function WorkoutSessionView(props: Props) {
         </article>;
       })}
     </section>
-    <footer className="workout-dock">
-      {restTimer && <div className="workout-dock-rest" aria-label="Descanso em andamento">
+    <footer className={`workout-dock${allDone ? " is-ready" : ""}`}>
+      {restTimer && !allDone && <div className="workout-dock-rest" aria-label="Descanso em andamento">
         <RestRing endsAt={restTimer.endsAt} total={restTimer.total} />
         <div><strong>Descanso</strong><small role="timer" aria-live="off">Restam <RestCountdown endsAt={restTimer.endsAt} /> · vibra no fim</small></div>
         <button type="button" onClick={props.onStopRest}>Pular</button>
       </div>}
       <div className="workout-dock-progress">
         <div className="workout-progress" role="progressbar" aria-label="Progresso do treino" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span style={{ width: `${progress}%` }} /></div>
-        <small>{doneSets} de {totalSets} séries</small>
-        <button type="button" disabled={!totalSets || doneSets < totalSets || props.saving} title={doneSets < totalSets ? "Marque as séries realizadas para concluir." : undefined} onClick={props.onFinish}><Trophy size={17} />{props.saving ? "Salvando…" : "Concluir"}</button>
+        <small role="status">{allDone ? "Tudo feito! Falta só concluir." : `${doneSets} de ${totalSets} séries`}</small>
+        <button type="button" disabled={!allDone || props.saving} title={!allDone ? "Marque as séries realizadas para concluir." : undefined} onClick={props.onFinish}><Trophy size={allDone ? 24 : 17} />{props.saving ? "Salvando…" : allDone ? "Concluir treino" : "Concluir"}</button>
       </div>
     </footer>
   </div>;

@@ -7319,17 +7319,18 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
   .workout-celebration-energy-fill { transition: none; }
 }
 
-/* "Ver treinos" e treino em execução: mesmo fundo, com a foto da academia levemente desfocada
-   e apagada, cards escuros e neon leve na cor do tema (--bronze-400). A tela inicial não muda.
-   Origem: public/branding/treino-fundo-desfocado.webp, versão reduzida e desfocada de
+/* "Ver treinos" e treino em execução: a foto do login, nítida e fixa na tela (aparece inteira
+   mesmo com a lista rolando), com cards escuros e neon leve na cor do tema. A tela inicial não muda.
+   Origem: public/branding/treino-fundo.webp, conversão para WebP, sem desfoque, de
    public/branding/orquestra-fit-login-bg-gym.png (a mesma foto do login). */
 @property --student-glow { syntax: "<percentage>"; inherits: false; initial-value: 6%; }
-.v3-page .student-app:is(.session-active, :has(.workouts-view)) {
+.v3-page .student-app:is(.session-active, :has(.workouts-view))::before {
+  content: ""; position: fixed; inset: 0; z-index: 0; width: min(100%, 480px); margin: 0 auto; pointer-events: none;
   background:
-    linear-gradient(180deg, color-mix(in srgb, var(--iron-950, #080808) 30%, transparent), color-mix(in srgb, var(--iron-950, #080808) 62%, transparent) 40%, color-mix(in srgb, var(--iron-950, #080808) 85%, transparent)),
-    url('/branding/treino-fundo-desfocado.webp') center top / cover no-repeat !important;
-  background-color: var(--iron-950, #080808) !important;
+    linear-gradient(180deg, rgba(4, 7, 8, .12), rgba(4, 7, 8, .38)),
+    url('/branding/treino-fundo.webp') center center / cover no-repeat;
 }
+.v3-page .student-app:is(.session-active, :has(.workouts-view)) :is(.student-scroll, .workout-flow) { position: relative; z-index: 1; }
 .v3-page .student-app:is(.session-active, :has(.workouts-view)) :is(.student-scroll, .student-view, .workout-flow) { background: transparent !important; }
 .v3-page .student-app :is(.workout-flow .workout-overview, .workout-flow .workout-exercise, .workouts-view .workout-library-card, .workouts-view .student-workout-toolbar, .workouts-view .program-summary) {
   border-color: color-mix(in srgb, var(--bronze-400) 14%, var(--line, #2b2b2b)) !important;
@@ -7341,13 +7342,30 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 }
 @keyframes student-glow { 0%, 100% { --student-glow: 4%; } 50% { --student-glow: 12%; } }
 
-/* Card "Próximo treino" da tela inicial: o logo da academia ocupa o card todo, sem moldura. */
-.v3-page .student-app .home-view .today-workout .workout-art { inset: 0; background: transparent !important; }
-.v3-page .student-app .home-view .today-workout .workout-art img {
-  object-fit: contain; object-position: right center;
-  -webkit-mask-image: radial-gradient(ellipse 70% 75% at 78% 50%, #000 35%, transparent 75%);
-  mask-image: radial-gradient(ellipse 70% 75% at 78% 50%, #000 35%, transparent 75%);
+/* Card "Próximo treino" da tela inicial: a marca da academia abre o card, nítida e com as cores originais.
+   O fundo preto da imagem some no card com "lighten"; o texto e os botões vêm logo abaixo. */
+.v3-page .student-app .home-view .today-workout { padding-top: 226px; }
+.v3-page .student-app .home-view .today-workout::before { display: none; }
+.v3-page .student-app .home-view .today-workout .workout-art {
+  inset: 0 0 auto; height: 238px; display: block; opacity: 1; background: transparent !important;
+  filter: none !important; mix-blend-mode: lighten;
 }
+.v3-page .student-app .home-view .today-workout .workout-art img {
+  width: 100%; height: 100%; object-fit: contain; object-position: center top; opacity: 1; transform: none;
+  filter: brightness(1.25) contrast(1.05) !important;
+  -webkit-mask-image: linear-gradient(#000 84%, transparent 90%);
+  mask-image: linear-gradient(#000 84%, transparent 90%);
+}
+.v3-page .student-app .home-view .today-workout .workout-copy button { margin-top: 12px; }
+
+/* Abrir um exercício: o card acende na cor do tema e o conteúdo desce. */
+.v3-page .workout-flow .workout-exercise.is-open { animation: workout-card-open .7s ease-out both; }
+.v3-page .workout-flow .workout-exercise-content { animation: workout-content-open .42s cubic-bezier(.2, .8, .25, 1) both; }
+@keyframes workout-card-open {
+  0% { transform: scale(.97); }
+  35% { transform: scale(1.012); border-color: var(--bronze-300); filter: brightness(1.35); }
+}
+@keyframes workout-content-open { from { opacity: 0; transform: translateY(-16px); } }
 
 /* Abrir um treino: a tela entra subindo suavemente e os exercícios aparecem em sequência. */
 .v3-page .workout-flow { animation: workout-open-in .38s cubic-bezier(.2, .8, .25, 1) both; }
@@ -7363,5 +7381,5 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 
 @media (prefers-reduced-motion: reduce) {
   .v3-page .student-app.session-active .workout-flow .workout-overview { animation: none; --student-glow: 8%; }
-  .v3-page .workout-flow, .v3-page .workout-flow .workout-exercise { animation: none; }
+  .v3-page .workout-flow, .v3-page .workout-flow .workout-exercise, .v3-page .workout-flow .workout-exercise.is-open, .v3-page .workout-flow .workout-exercise-content { animation: none; }
 }

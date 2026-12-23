@@ -2495,6 +2495,12 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
       setCompletionSummary(summary);
       return;
     }
+    // Gestão e professor veem a área do aluno só como prévia: as regras do banco
+    // aceitam execução apenas do próprio aluno, então mostramos o final sem gravar.
+    if (access.role !== "student") {
+      setCompletionSummary({ ...summary, preview: true });
+      return;
+    }
     setSaving(true);
     try {
       await addDoc(collection(db, "academies", access.academyId, "workoutExecutions"), {
@@ -2582,6 +2588,10 @@ function WorkoutCompletionSummary({ workoutId, name, summary, onClose }: { worko
       feedback("Escolha uma nota de 1 a 5 estrelas para salvar sua avaliação.");
       return;
     }
+    if (summary.preview) {
+      feedback("Modo de visualização: a avaliação não é gravada.");
+      return;
+    }
     const trimmedComment = comment.trim();
     if (trimmedComment.length > 800) {
       feedback("O comentário pode ter no máximo 800 caracteres.");
@@ -2606,13 +2616,13 @@ function WorkoutCompletionSummary({ workoutId, name, summary, onClose }: { worko
   }
   if (stage === "celebrate") {
     const weekGoal = Math.max(1, Math.min(5, publishedWorkouts.filter((item) => !item.isLocked).length || 4));
-    return <WorkoutCelebration firstName={firstName(profile?.name || profile?.displayName || access.user.displayName, access.user.email)} workoutName={displayWorkoutName(name)} durationLabel={formatWorkoutDuration(summary.durationSeconds)} completedSets={summary.completedSets} weekDoneBefore={summary.weekDoneBefore ?? 0} weekGoal={weekGoal} streakDays={summary.streakDays ?? 0} onShare={() => setStage("share")} onContinue={() => setStage("summary")} />;
+    return <WorkoutCelebration firstName={firstName(profile?.name || profile?.displayName || access.user.displayName, access.user.email)} workoutName={displayWorkoutName(name)} durationLabel={formatWorkoutDuration(summary.durationSeconds)} completedSets={summary.completedSets} weekDoneBefore={summary.weekDoneBefore ?? 0} weekGoal={weekGoal} streakDays={summary.streakDays ?? 0} preview={summary.preview} onShare={() => setStage("share")} onContinue={() => setStage("summary")} />;
   }
   if (stage === "share") return <WorkoutShareCard workoutName={displayWorkoutName(name)} studentName={studentName} profilePhoto={profilePhoto} summary={summary} onClose={() => setStage("summary")} />;
   return <div className="workout-completion-backdrop" role="dialog" aria-modal="true" aria-labelledby="workout-completion-title">
-    <section className="workout-completion-card"><div className="workout-completion-mark"><Trophy size={25} /></div><small>CONQUISTA REGISTRADA</small><h2 id="workout-completion-title">Treino concluído</h2><p>{displayWorkoutName(name)} foi salvo no seu progresso pessoal.</p>
+    <section className="workout-completion-card"><div className="workout-completion-mark"><Trophy size={25} /></div><small>{summary.preview ? "MODO DE VISUALIZAÇÃO" : "CONQUISTA REGISTRADA"}</small><h2 id="workout-completion-title">Treino concluído</h2><p>{summary.preview ? `${displayWorkoutName(name)} não foi gravado: só o aluno registra treino.` : `${displayWorkoutName(name)} foi salvo no seu progresso pessoal.`}</p>
       <div className="workout-completion-metrics"><div><Clock3 size={17} /><small>Tempo total</small><strong>{formatWorkoutDuration(summary.durationSeconds)}</strong></div><div><Activity size={17} /><small>Séries concluídas</small><strong>{summary.completedSets}</strong></div>{summary.totalVolume > 0 && <div><Dumbbell size={17} /><small>Volume total</small><strong>{summary.totalVolume.toLocaleString("pt-BR")} kg</strong></div>}{typeof summary.calories === "number" && summary.calories > 0 && <div><Flame size={17} /><small>Calorias estimadas</small><strong>{summary.calories} kcal</strong></div>}{summary.maxLoad > 0 && <div><Dumbbell size={17} /><small>{summary.maxMetricLabel ?? "Maior carga"}</small><strong>{summary.maxLoad}{summary.maxMetricUnit ? ` ${summary.maxMetricUnit}` : " kg"}</strong></div>}</div>
-      <p className="workout-completion-note">{summary.completedSets} de {summary.totalSets} séries registradas. Este resultado aparecerá em <b>Sua evolução</b>.</p>{summary.comparison && <div className="workout-completion-comparison"><small>COMPARAÇÃO COM O ÚLTIMO TREINO</small>{summary.comparison.volumeDelta !== undefined && <span>{summary.comparison.volumeDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.volumeDelta).toLocaleString("pt-BR")} kg de volume</span>}{summary.comparison.maxLoadDelta !== undefined && <span>{summary.comparison.maxLoadDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.maxLoadDelta)} kg na maior carga</span>}{summary.comparison.repsDelta !== undefined && <span>{summary.comparison.repsDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.repsDelta)} repetições máximas</span>}{summary.comparison.durationDelta !== 0 && <span>{summary.comparison.durationDelta > 0 ? "+" : "−"}{formatWorkoutDuration(Math.abs(summary.comparison.durationDelta))} de duração</span>}</div>}{feedbackSaved ? <p className="workout-feedback-saved"><Check size={15} /> Avaliação registrada no seu histórico.</p> : <div className="workout-feedback"><div><small>COMO FOI ESTE TREINO?</small><span>Sua avaliação ajuda a acompanhar sua evolução.</span></div><div className="workout-rating" aria-label="Avalie este treino de 1 a 5 estrelas">{[1, 2, 3, 4, 5].map((value) => <button key={value} type="button" className={value <= rating ? "is-selected" : ""} aria-label={`${value} ${value === 1 ? "estrela" : "estrelas"}`} onClick={() => setRating(value)}>★</button>)}</div><textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={800} placeholder="Comentário opcional sobre o treino" /><button type="button" className="workout-feedback-save" onClick={() => void saveFeedback()} disabled={savingFeedback}>{savingFeedback ? "Salvando..." : "Salvar avaliação"}</button></div>}<div className="workout-completion-actions"><button type="button" className="workout-share-open" onClick={() => setStage("share")}><Share2 />Compartilhar conquista</button><button type="button" className="detail-save" onClick={onClose}>Voltar para meus treinos</button></div>
+      <p className="workout-completion-note">{summary.completedSets} de {summary.totalSets} séries {summary.preview ? "marcadas na prévia." : <>registradas. Este resultado aparecerá em <b>Sua evolução</b>.</>}</p>{summary.comparison && <div className="workout-completion-comparison"><small>COMPARAÇÃO COM O ÚLTIMO TREINO</small>{summary.comparison.volumeDelta !== undefined && <span>{summary.comparison.volumeDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.volumeDelta).toLocaleString("pt-BR")} kg de volume</span>}{summary.comparison.maxLoadDelta !== undefined && <span>{summary.comparison.maxLoadDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.maxLoadDelta)} kg na maior carga</span>}{summary.comparison.repsDelta !== undefined && <span>{summary.comparison.repsDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.repsDelta)} repetições máximas</span>}{summary.comparison.durationDelta !== 0 && <span>{summary.comparison.durationDelta > 0 ? "+" : "−"}{formatWorkoutDuration(Math.abs(summary.comparison.durationDelta))} de duração</span>}</div>}{feedbackSaved ? <p className="workout-feedback-saved"><Check size={15} /> Avaliação registrada no seu histórico.</p> : <div className="workout-feedback"><div><small>COMO FOI ESTE TREINO?</small><span>Sua avaliação ajuda a acompanhar sua evolução.</span></div><div className="workout-rating" aria-label="Avalie este treino de 1 a 5 estrelas">{[1, 2, 3, 4, 5].map((value) => <button key={value} type="button" className={value <= rating ? "is-selected" : ""} aria-label={`${value} ${value === 1 ? "estrela" : "estrelas"}`} onClick={() => setRating(value)}>★</button>)}</div><textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={800} placeholder="Comentário opcional sobre o treino" /><button type="button" className="workout-feedback-save" onClick={() => void saveFeedback()} disabled={savingFeedback}>{savingFeedback ? "Salvando..." : "Salvar avaliação"}</button></div>}<div className="workout-completion-actions"><button type="button" className="workout-share-open" onClick={() => setStage("share")}><Share2 />Compartilhar conquista</button><button type="button" className="detail-save" onClick={onClose}>Voltar para meus treinos</button></div>
     </section>
   </div>;
 }
@@ -3134,7 +3144,7 @@ function estimateWorkoutCalories(weightKg: number | null, durationSeconds: numbe
 }
 
 type WorkoutSummaryComparison = { durationDelta: number; volumeDelta?: number; maxLoadDelta?: number; repsDelta?: number };
-type WorkoutCompletionSummary = { durationSeconds: number; exerciseCount: number; calories?: number; totalVolume: number; maxLoad: number; maxReps: number; comparison?: WorkoutSummaryComparison; maxMetricLabel?: string; maxMetricUnit?: string; completedSets: number; totalSets: number; weekDoneBefore?: number; streakDays?: number };
+type WorkoutCompletionSummary = { durationSeconds: number; exerciseCount: number; calories?: number; totalVolume: number; maxLoad: number; maxReps: number; comparison?: WorkoutSummaryComparison; maxMetricLabel?: string; maxMetricUnit?: string; completedSets: number; totalSets: number; weekDoneBefore?: number; streakDays?: number; preview?: boolean };
 
 type ChargeViewStatus = "paid" | "overdue" | "dueSoon" | "pending";
 

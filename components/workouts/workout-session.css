@@ -276,4 +276,15 @@
 .workout-dock-progress small { color: #c3ccd0; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .workout-dock-progress > button { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px; border: 1px solid var(--bronze-300, #e5bb83); border-radius: 12px; background: linear-gradient(110deg, #c29a42, #e0bf67); color: #211a0c; font-size: 13px; font-weight: 750; }
 .workout-dock-progress > button:disabled { border-color: #2d383d; background: #1c2428; color: #8e9da3; }
+
+/* Última série marcada: o rodapé vira um chamado para concluir (sem isso o aluno saía sem salvar). */
+.workout-dock.is-ready .workout-dock-progress { flex-wrap: wrap; gap: 10px 12px; padding: 14px; border-color: #f5c46b; box-shadow: 0 -12px 44px rgba(245, 196, 107, .3); animation: workout-ready-rise .45s cubic-bezier(.2, .8, .25, 1) both; }
+.workout-dock.is-ready .workout-dock-progress small { color: #ffe2a3; font-size: 14px; font-weight: 700; }
+.workout-flow .workout-dock.is-ready .workout-dock-progress > button { position: relative; overflow: hidden; justify-content: center; gap: 10px; width: 100%; min-height: 62px; border: 0; border-radius: 16px; background: linear-gradient(135deg, #fff0c4, #f5c46b 55%, #e0a83f); color: #1a1408; font-size: 19px; font-weight: 850; box-shadow: 0 0 0 2px rgba(255, 226, 163, .55), 0 0 30px rgba(245, 196, 107, .6); }
+.workout-flow .workout-dock.is-ready .workout-dock-progress > button:not(:disabled) { animation: workout-ready-glow 1.5s ease-in-out infinite; }
+.workout-dock.is-ready .workout-dock-progress > button::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, .75) 50%, transparent 65%); transform: translateX(-100%); animation: workout-ready-shine 2.4s ease-in-out infinite; pointer-events: none; }
+.workout-dock.is-ready .workout-dock-progress > button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+@keyframes workout-ready-rise { from { transform: translateY(26px); opacity: 0; } }
+@keyframes workout-ready-glow { 50% { box-shadow: 0 0 0 3px rgba(255, 226, 163, .85), 0 0 46px rgba(245, 196, 107, .9); } }
+@keyframes workout-ready-shine { 55%, 100% { transform: translateX(100%); } }
 .workout-list-heading > span, .workout-exercise-prescription { color: #b9c4c8; }
