@@ -1511,6 +1511,11 @@ function StudentHome({ onStart, onEvolution, onViewWorkouts }: { onStart: (worko
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/dama-de-ferro.jpeg" alt="" />
         </div>
+        {!loading && !workout && <>
+          {/* Alongamento da biblioteca de GIFs do sistema, recortado sem fundo: faz parte do card enquanto o treino é preparado. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="workout-prep-figure" src="/branding/treino-em-preparacao.webp" alt="" aria-hidden="true" />
+        </>}
         <span className="steel-number">01</span>
       </article>
 
