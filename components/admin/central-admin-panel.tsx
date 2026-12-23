@@ -28,6 +28,9 @@ type AcademyRecord = {
   billingStatus?: string | null;
   billingDueDate?: string | null;
   billingToleranceDays?: number | null;
+  startDate?: string | null;
+  paymentMethod?: string | null;
+  internalNotes?: string | null;
   monthlyAmount?: number | null;
   createdAt?: unknown;
   contactPhone?: string | null;
@@ -114,6 +117,12 @@ const navigation = [["Admin Orquestra", ShieldCheck]] as const;
 function firestoreDate(value: unknown) {
   if (!value) return null;
   if (value instanceof Date) return value;
+  // Datas só com dia (AAAA-MM-DD) são do calendário, não um instante em UTC:
+  // sem isso, 2027-01-01 aparece como 31/12/2026 no horário de Brasília.
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split("-").map(Number);
+    return new Date(year, month - 1, day, 12);
+  }
   if (typeof value === "string" || typeof value === "number") {
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? null : date;
@@ -172,10 +181,11 @@ function academyToForm(academy: AcademyRecord): AcademyForm {
     status: academy.billingStatus === "past_due" || academy.billingStatus === "suspended" ? academy.billingStatus : "active",
     monthlyAmount: ORQUESTRA_PLAN_PRICE.toFixed(2).replace(".", ","), billingDueDate: academy.billingDueDate ?? "",
     billingToleranceDays: String(normalizeToleranceDays(academy.billingToleranceDays)),
+    startDate: academy.startDate ?? "", paymentMethod: academy.paymentMethod || "Pix",
     contactPhone: academy.contactPhone ?? "", commercialEmail: academy.commercialEmail ?? "", taxId: academy.taxId ?? "",
     legalName: academy.legalName ?? "", tradeName: academy.tradeName ?? "", zip: address.zip ?? "", street: address.street ?? "",
     number: address.number ?? "", complement: address.complement ?? "", neighborhood: address.neighborhood ?? "", city: address.city ?? "",
-    state: address.state ?? "", notes: "",
+    state: address.state ?? "", notes: academy.internalNotes ?? "",
   };
 }
 
@@ -271,6 +281,9 @@ export function CentralAdminPanel({ onFeedback, onClose, fullScreen = true }: Ce
           id: item.id, name: String(data.name ?? "Academia sem nome"), ownerEmail: data.ownerEmail ?? null, plan: ORQUESTRA_PLAN_NAME,
           status: data.status ?? "active", billingStatus: data.billingStatus ?? data.status ?? "active", billingDueDate: data.billingDueDate ?? null,
           billingToleranceDays: typeof data.billingToleranceDays === "number" ? data.billingToleranceDays : null,
+          startDate: typeof data.startDate === "string" ? data.startDate : null,
+          paymentMethod: typeof data.paymentMethod === "string" ? data.paymentMethod : null,
+          internalNotes: typeof data.internalNotes === "string" ? data.internalNotes : null,
           monthlyAmount: ORQUESTRA_PLAN_PRICE, createdAt: data.createdAt, contactPhone: data.contactPhone ?? null,
           commercialEmail: data.commercialEmail ?? null, taxId: data.taxId ?? null, legalName: data.legalName ?? null,
           tradeName: data.tradeName ?? null, address: data.address ?? null,
@@ -420,9 +433,11 @@ export function CentralAdminPanel({ onFeedback, onClose, fullScreen = true }: Ce
           billingStatus: form.status, status: form.status === "suspended" ? "suspended" : "active", monthlyAmount: ORQUESTRA_PLAN_PRICE,
           billingDueDate: form.billingDueDate || null, billingToleranceDays: Number(form.billingToleranceDays) || 5, contactPhone: form.contactPhone.trim() || null,
           commercialEmail: form.commercialEmail.trim() || null, taxId: form.taxId.trim() || null, legalName: form.legalName.trim() || null,
-          tradeName: form.tradeName.trim() || null, address, updatedAt: serverTimestamp(), updatedBy: access.userId,
+          tradeName: form.tradeName.trim() || null, address, startDate: form.startDate || null, paymentMethod: form.paymentMethod || null,
+          internalNotes: form.notes.trim().slice(0, 1000) || null, updatedAt: serverTimestamp(), updatedBy: access.userId,
         });
-        if (functions) await httpsCallable(functions, "recordAuditEvent")({ academyId: selectedId, action: "central_admin_customer_update", details: null });
+        // A auditoria é registrada à parte: se ela falhar, o cadastro já foi salvo e não deve aparecer como erro.
+        if (functions) void httpsCallable(functions, "recordAuditEvent")({ academyId: selectedId, action: "academy_billing_update", details: null }).catch(() => undefined);
         onFeedback("Cadastro do cliente atualizado.");
       } else {
         const academyRef = doc(collection(db, "academies"));
@@ -435,7 +450,8 @@ export function CentralAdminPanel({ onFeedback, onClose, fullScreen = true }: Ce
           environment: "production", demoData: false, plan: ORQUESTRA_PLAN_NAME, status: "active", billingStatus: form.status,
           monthlyAmount: ORQUESTRA_PLAN_PRICE, billingDueDate: form.billingDueDate || null, billingToleranceDays: Number(form.billingToleranceDays) || 5,
           contactPhone: form.contactPhone.trim() || null, commercialEmail: form.commercialEmail.trim() || null, taxId: form.taxId.trim() || null,
-          legalName: form.legalName.trim() || null, tradeName: form.tradeName.trim() || null, address, provisionedBy: access.userId, createdAt: serverTimestamp(),
+          legalName: form.legalName.trim() || null, tradeName: form.tradeName.trim() || null, address, startDate: form.startDate || null,
+          paymentMethod: form.paymentMethod || null, internalNotes: form.notes.trim().slice(0, 1000) || null, provisionedBy: access.userId, createdAt: serverTimestamp(),
         });
         batch.set(codeRef, { academyId: academyRef.id, role: "admin", academyName: form.name.trim(), invitedEmail: form.ownerEmail.trim() || null, active: true, createdBy: access.userId, createdAt: serverTimestamp() });
         await batch.commit();
