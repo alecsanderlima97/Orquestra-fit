@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { comboAt, trainingMethod } from "@/lib/workouts/methods";
 import type { SessionClock } from "@/lib/workouts/session-clock";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Clock3, Dumbbell, Maximize2, Minus, PersonStanding, Play, Plus, QrCode, Trophy, X } from "lucide-react";
@@ -184,6 +184,19 @@ function MetricStepper({
   </div>;
 }
 
+/** Junta os cartões do mesmo combinado numa moldura só, com uma única explicação. */
+function groupCombos(exercises: WorkoutSessionExercise[], cards: ReactElement[]) {
+  return cards.flatMap((card, index) => {
+    const combo = comboAt(exercises, index);
+    if (!combo) return [card];
+    if (index !== combo.start) return [];
+    return [<div className="workout-combo-group" role="group" aria-label={`${combo.name} com ${combo.size} exercícios`} key={`combo-${index}`}>
+      <p><strong>{combo.name}</strong> Faça os {combo.size} seguidos e descanse no fim.</p>
+      {cards.slice(combo.start, combo.end + 1)}
+    </div>];
+  });
+}
+
 export function WorkoutSessionView(props: Props) {
   const { exercises, completedSets, openIndex, restTimer } = props;
   const completedSetLookup = useMemo(() => new Set(completedSets), [completedSets]);
@@ -213,7 +226,7 @@ export function WorkoutSessionView(props: Props) {
 
     <section className="workout-exercise-list" aria-label="Exercícios do treino">
       <div className="workout-list-heading"><h2>Seus exercícios</h2><span>Toque para abrir</span></div>
-      {exercises.map((exercise, index) => {
+      {groupCombos(exercises, exercises.map((exercise, index) => {
         const isOpen = openIndex === index;
         let completed = 0;
         for (let set = 0; set < exercise.sets; set += 1) {
@@ -232,23 +245,21 @@ export function WorkoutSessionView(props: Props) {
         const panelId = `workout-exercise-${index}`;
         const combo = comboAt(exercises, index);
         const technique = trainingMethod(exercise.method);
-        const comboClass = combo ? ` in-combo${combo.isLast ? "" : " combo-continues"}` : "";
-        if (isComplete && !isOpen) return <article className={`workout-exercise is-complete is-collapsed${comboClass}`} data-workout-index={index} key={`${index}-${exercise.name}`}>
+        if (isComplete && !isOpen) return <article className="workout-exercise is-complete is-collapsed" data-workout-index={index} key={`${index}-${exercise.name}`}>
           <button className="workout-exercise-complete-summary" type="button" aria-expanded="false" aria-controls={panelId} onClick={() => props.onOpen(index)}>
             <span className="workout-complete-icon"><Check size={17} /></span>
             <span><small>EXERCÍCIO CONCLUÍDO</small><strong>{exercise.name}</strong></span>
             <ChevronRight size={18} aria-hidden="true" />
           </button>
         </article>;
-        return <article className={`workout-exercise ${isOpen ? "is-open" : "is-closed"}${isComplete ? " is-complete" : ""}${comboClass}`} data-workout-index={index} key={`${index}-${exercise.name}`}>
+        return <article className={`workout-exercise ${isOpen ? "is-open" : "is-closed"}${isComplete ? " is-complete" : ""}`} data-workout-index={index} key={`${index}-${exercise.name}`}>
           <button className="workout-exercise-toggle" type="button" aria-expanded={isOpen} aria-controls={panelId} onClick={() => props.onOpen(isOpen ? null : index)}>
             <span className="workout-exercise-meta"><span className="workout-exercise-number">{isComplete ? <Check size={15} /> : String(index + 1).padStart(2, "0")}</span><span>{exercise.group}</span><span className="workout-exercise-state">{isComplete ? "Concluído" : completed ? `${completed}/${exercise.sets} feitas` : isOpen ? "Em foco" : ""}</span></span>
             <span className="workout-exercise-name">{exercise.name}</span>
-            {(combo || technique) && <span className="method-badges">{combo && <b>{combo.name} · {combo.position} de {combo.size}</b>}{technique && <b>{technique.label}</b>}</span>}
+            {technique && <span className="method-badges"><b>{technique.label}</b></span>}
             <span className="workout-exercise-bottom"><span className="workout-exercise-prescription">{exercise.sets} {metricLabels.sets.toLocaleLowerCase("pt-BR")} <span aria-hidden="true">×</span> {exercise.reps} {metricLabels.repsUnit}</span><span className="workout-exercise-action">{isOpen ? "Recolher" : isComplete ? "Rever" : completed ? "Continuar" : "Iniciar"}{isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span></span>
           </button>
           {isOpen && <div className="workout-exercise-content" id={panelId}>
-            {combo && <p className="workout-method-hint"><strong>{combo.name}:</strong> faça uma série de cada exercício, um seguido do outro. O descanso é só no fim da volta.</p>}
             {technique && <p className="workout-method-hint"><strong>{technique.label}:</strong> {technique.hint}</p>}
             {exercise.gifLoading ? <MovementDemoPlaceholder /> : exercise.gifUrl && <MovementDemo src={exercise.gifUrl} name={exercise.name} />}
             <div className="workout-detail-actions">
@@ -275,7 +286,7 @@ export function WorkoutSessionView(props: Props) {
             {combo && !combo.isLast ? <p className="workout-combo-next">Sem descanso: siga direto para <strong>{exercises[index + 1].name}</strong>.</p> : <button type="button" className={`workout-rest${isResting ? " is-running" : ""}`} onClick={() => isResting ? props.onStopRest() : props.onRest(index)}><Clock3 size={18} /><span>{activeRest ? <>Descanso · <RestCountdown endsAt={activeRest.endsAt} /></> : `Descanso de ${exercise.rest}`}</span><strong>{isResting ? "Encerrar" : "Iniciar"}</strong></button>}
           </div>}
         </article>;
-      })}
+      }))}
     </section>
     <footer className={`workout-dock${allDone ? " is-ready" : ""}`}>
       {restTimer && !allDone && <div className="workout-dock-rest" aria-label="Descanso em andamento">

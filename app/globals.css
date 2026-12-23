@@ -7404,13 +7404,16 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 /* Métodos de treino: combinados (bi-set, tri-set) e técnicas */
 .method-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 .method-badges > b { padding: 4px 9px; border: 1px solid #c79a5b; border-radius: 999px; background: #2a1d10; color: #ffdca6; font: 700 11px/1.2 system-ui, sans-serif; letter-spacing: .02em; }
-.workout-method-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
-.workout-method-row label { display: flex; align-items: center; gap: 8px; color: var(--steel-300); font-size: 12px; }
-.workout-method-row select { min-height: 40px; padding: 0 10px; border: 1px solid #4b3930; border-radius: 8px; background: #0b0f10; color: #f4efe8; font-size: 13px; }
-.workout-composition article .workout-combo-toggle { min-height: 40px; padding: 0 12px; color: #ffdca6; font-size: 12px; font-weight: 700; }
-.workout-composition article .workout-combo-toggle[aria-pressed="true"] { border-color: #c79a5b; background: #2a1d10; }
-.workout-composition article .workout-combo-toggle:disabled { opacity: .5; cursor: not-allowed; }
-.workout-composition article.in-combo, .workout-flow .workout-exercise.in-combo { box-shadow: inset 4px 0 0 #c79a5b; }
+.workout-composition article.in-combo { box-shadow: inset 4px 0 0 #c79a5b; }
 .workout-composition article.combo-continues { border-bottom-style: dashed; }
 .workout-method-hint, .workout-combo-next { margin: 8px 0; padding: 10px 12px; border-left: 3px solid #c79a5b; border-radius: 8px; background: #1d160e; color: #f4e6d2; font-size: 13px; line-height: 1.45; }
-@media (max-width: 480px) { .workout-method-row > * { flex: 1 1 100%; } .workout-method-row select { flex: 1; } }
+.workout-inline-parameters .workout-method-field { grid-column: 1 / -1; }
+.workout-inline-parameters .workout-method-field select { width: 100%; min-height: 44px; padding: 0 10px; border: 1px solid #4b3930; border-radius: 8px; background: #0b0f10; color: #f4efe8; font-size: 14px; }
+.workout-exercise-actions-popover { width: max-content; max-width: 240px; }
+.workout-composition .workout-exercise-actions-popover button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 42px; font-size: 13px !important; white-space: nowrap; }
+/* Espaço para o menu abrir inteiro dentro da lista, sem ser cortado. */
+.workout-composition > div:has(.workout-exercise-actions-menu[open]) { padding-bottom: 190px; }
+.workout-combo-group { display: grid; gap: 8px; padding: 10px; border: 1px solid #c79a5b; border-radius: 20px; background: rgba(29, 22, 14, .92); }
+.workout-combo-group > p { margin: 0; padding: 2px 6px; color: #f4e6d2; font-size: 13px; line-height: 1.4; }
+.workout-combo-group > p strong { margin-right: 4px; color: #ffdca6; }
+.workout-combo-group .workout-exercise { margin: 0; }
