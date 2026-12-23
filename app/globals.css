@@ -7327,7 +7327,7 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 .v3-page .student-app:is(.session-active, :has(.workouts-view))::before {
   content: ""; position: fixed; inset: 0; z-index: 0; width: min(100%, 480px); margin: 0 auto; pointer-events: none;
   background:
-    linear-gradient(180deg, rgba(4, 7, 8, .12), rgba(4, 7, 8, .38)),
+    linear-gradient(180deg, rgba(4, 7, 8, .66), rgba(4, 7, 8, .6) 45%, rgba(4, 7, 8, .7)),
     url('/branding/treino-fundo.webp') center center / cover no-repeat;
 }
 .v3-page .student-app:is(.session-active, :has(.workouts-view)) :is(.student-scroll, .workout-flow) { position: relative; z-index: 1; }
@@ -7341,6 +7341,14 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
   animation: student-glow 5s ease-in-out infinite;
 }
 @keyframes student-glow { 0%, 100% { --student-glow: 4%; } 50% { --student-glow: 12%; } }
+
+/* Busca e textos soltos sobre a foto: fundo sólido e cor clara para não se misturarem com a imagem. */
+.v3-page .student-app .workouts-view .workspace-search {
+  width: 100%; margin: 0 0 24px; min-height: 48px; border: 1px solid #4a5054 !important; border-radius: 14px; background: #121416 !important; box-shadow: none !important;
+}
+.v3-page .student-app .workouts-view .workspace-search :is(svg, input) { color: #f1eee8 !important; }
+.v3-page .student-app .workouts-view .workspace-search input::placeholder { color: #b9bfc3 !important; opacity: 1; }
+.v3-page .student-app .workouts-view .page-title p, .v3-page .student-app .workout-list-heading span { color: #dcdfe1 !important; }
 
 /* Card "Próximo treino" da tela inicial: a marca da academia abre o card, nítida e com as cores originais.
    O fundo preto da imagem some no card com "lighten"; o texto e os botões vêm logo abaixo. */
