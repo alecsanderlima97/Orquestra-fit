@@ -7358,8 +7358,3 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
   .v3-page .workout-flow, .v3-page .workout-flow .workout-exercise { animation: none; }
 }
 
-/* "Treino em preparação": bíceps puxando peso em loop, na cor do tema. */
-.prep-curl { display: inline-grid; place-items: center; width: 1em; height: 1em; margin-left: .15em; vertical-align: -.08em; color: var(--bronze-400); }
-.prep-curl svg { width: 100%; height: 100%; transform-origin: 30% 80%; animation: prep-curl 1.4s ease-in-out infinite; }
-@keyframes prep-curl { 0%, 100% { transform: rotate(0deg) scale(1); } 45% { transform: rotate(-14deg) scale(1.12); } 60% { transform: rotate(-10deg) scale(1.08); } }
-@media (prefers-reduced-motion: reduce) { .prep-curl svg { animation: none; } }

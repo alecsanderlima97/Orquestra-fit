@@ -10,7 +10,7 @@ import { EmailAuthProvider, reauthenticateWithCredential, signOut, updatePasswor
 import { httpsCallable } from "firebase/functions";
 import { addDoc, arrayUnion, collection, deleteDoc, doc, documentId, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
 import { getDownloadURL, ref as storageRef, uploadBytes } from "firebase/storage";
-import { BicepsFlexed,
+import {
   Activity, ArrowLeft, ArrowRight, ArrowUp, Banknote, BarChart3, Bell, CalendarDays, Camera, Check, Footprints,
   ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardList, Clock3, Dumbbell, Flame, Gauge,
   House, LayoutDashboard, LockKeyhole, Menu, MoreHorizontal, Palette, Play, Plus, Printer, Search, Settings,
@@ -1463,11 +1463,6 @@ function useMemberDisplayName() {
   return name;
 }
 
-/** Bíceps "puxando peso" em loop: indica que o treino está sendo preparado. */
-function PrepCurlIcon() {
-  return <span className="prep-curl" role="img" aria-label="Preparando"><BicepsFlexed aria-hidden="true" /></span>;
-}
-
 function StudentHome({ onStart, onEvolution, onViewWorkouts }: { onStart: (workout?: WorkoutRecord) => void; onEvolution: () => void; onViewWorkouts: () => void }) {
   const access = useAccess();
   const memberName = useMemberDisplayName();
@@ -1503,7 +1498,7 @@ function StudentHome({ onStart, onEvolution, onViewWorkouts }: { onStart: (worko
         <div className="workout-copy">
           <div className="eyebrow"><span /> PRÓXIMO TREINO</div>
           <small className="today-workout-program">{workout ? `Treino ${normalizeWorkoutCode(workout.workoutCode, workout.name)}` : "Sua sequência atual"}</small>
-          <h2>{loading ? "Carregando seu treino" : workout ? displayWorkoutCardName(workout.name) : <>Treino em preparação <PrepCurlIcon /></>}</h2>
+          <h2>{loading ? "Carregando seu treino" : workout ? displayWorkoutCardName(workout.name) : "Treino em preparação"}</h2>
           {loading ? <p>Buscando suas fichas disponíveis.</p> : workout ? (workout.focusLabel && workout.focusLabel.trim().toLowerCase() !== displayWorkoutCardName(workout.name).trim().toLowerCase() ? <p>{workout.focusLabel}</p> : null) : <p>Assim que o professor liberar, ele aparece aqui. Enquanto isso, confira sua agenda e sua evolução.</p>}
           <div className="workout-meta">
             <span><Dumbbell size={16} /> {workout ? `${exerciseCount} exercícios` : "Aguardando"}</span>
