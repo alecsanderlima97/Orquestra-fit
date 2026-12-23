@@ -7400,3 +7400,17 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 .v3-page .list-order select { min-height: 44px; padding: 0 12px; border: 1px solid #3e4243; border-radius: 10px; background: #090c0d; color: #f4efe8; font-size: 14px; }
 .v3-page .charges-panel .list-order { padding: 0 16px; }
 @media (max-width: 560px) { .v3-page .list-order select { flex: 1; min-width: 0; } }
+
+/* Métodos de treino: combinados (bi-set, tri-set) e técnicas */
+.method-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.method-badges > b { padding: 4px 9px; border: 1px solid #c79a5b; border-radius: 999px; background: #2a1d10; color: #ffdca6; font: 700 11px/1.2 system-ui, sans-serif; letter-spacing: .02em; }
+.workout-method-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.workout-method-row label { display: flex; align-items: center; gap: 8px; color: var(--steel-300); font-size: 12px; }
+.workout-method-row select { min-height: 40px; padding: 0 10px; border: 1px solid #4b3930; border-radius: 8px; background: #0b0f10; color: #f4efe8; font-size: 13px; }
+.workout-composition article .workout-combo-toggle { min-height: 40px; padding: 0 12px; color: #ffdca6; font-size: 12px; font-weight: 700; }
+.workout-composition article .workout-combo-toggle[aria-pressed="true"] { border-color: #c79a5b; background: #2a1d10; }
+.workout-composition article .workout-combo-toggle:disabled { opacity: .5; cursor: not-allowed; }
+.workout-composition article.in-combo, .workout-flow .workout-exercise.in-combo { box-shadow: inset 4px 0 0 #c79a5b; }
+.workout-composition article.combo-continues { border-bottom-style: dashed; }
+.workout-method-hint, .workout-combo-next { margin: 8px 0; padding: 10px 12px; border-left: 3px solid #c79a5b; border-radius: 8px; background: #1d160e; color: #f4e6d2; font-size: 13px; line-height: 1.45; }
+@media (max-width: 480px) { .workout-method-row > * { flex: 1 1 100%; } .workout-method-row select { flex: 1; } }
