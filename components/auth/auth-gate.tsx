@@ -11,6 +11,7 @@ import { AccessProvider } from "./access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
 import { legacyUsername, normalizeUsername } from "@/lib/auth/username";
 import { cpfAuthEmail, isCpfDigits, normalizeCpfInput } from "@/lib/auth/cpf";
+import { reportClientError } from "@/lib/errors/report-client-error";
 import { withErrorReference } from "@/lib/errors/presentation";
 import { httpsCallable } from "firebase/functions";
 
@@ -62,6 +63,7 @@ export function AuthGate({ children }: AuthGateProps) {
         if (!mounted) return;
         console.error("Não foi possível concluir o retorno do provedor de acesso.", error);
         const code = (error as { code?: string }).code;
+        if (code) reportClientError("login", code);
         setRedirectError(withErrorReference(code === "auth/unauthorized-domain"
           ? "Este endereço ainda não foi autorizado no Firebase. Adicione o domínio aos domínios autorizados."
           : "O provedor não conseguiu concluir o acesso. Tente novamente.", error));
@@ -211,6 +213,7 @@ function LoginPanel({ initialStatus }: { initialStatus?: string | null }) {
           : mode === "cpf" && code === "auth/invalid-credential"
             ? "Já existe uma ativação por CPF. Use a senha criada anteriormente ou peça à gestão para redefinir o acesso."
             : authenticationMessage(code, mode === "signup");
+      if (code) reportClientError("login", code);
       setStatus(withErrorReference(message, error));
     } finally {
       setSubmitting(false);

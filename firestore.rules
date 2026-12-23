@@ -405,7 +405,7 @@ service cloud.firestore {
     }
 
     match /academies/{academyId}/errorVault/{errorId} {
-      allow read: if isAdmin(academyId);
+      allow read: if isDeveloper() || isAdmin(academyId);
       allow create: if belongsToAcademy(academyId) &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.keys().hasOnly(['code', 'summary', 'category', 'role', 'userId', 'screen', 'createdAt']) &&
@@ -434,6 +434,21 @@ service cloud.firestore {
         'anamneses', 'financialCategories', 'financialExpenses', 'financialSales',
         'stockCategories', 'stockItems', 'stockMovements'
       ];
+    }
+
+    // Falhas do app para a Central do desenvolvedor. Escritas só pela Cloud Function reportClientError.
+    match /platformErrors/{errorId} {
+      allow read: if isDeveloper();
+      allow write: if false;
+    }
+
+    match /platformLoginErrors/{dateKey} {
+      allow read: if isDeveloper();
+      allow write: if false;
+    }
+
+    match /platformErrorRate/{limiterId} {
+      allow read, write: if false;
     }
 
     match /auditLogs/{logId} {

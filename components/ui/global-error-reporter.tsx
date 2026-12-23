@@ -2,6 +2,7 @@
 
 import { ReactNode, useEffect, useState } from "react";
 import { errorReference } from "@/lib/errors/presentation";
+import { reportClientError } from "@/lib/errors/report-client-error";
 
 export function GlobalErrorReporter({ children }: { children: ReactNode }) {
   const [incident, setIncident] = useState<string | null>(null);
@@ -9,6 +10,7 @@ export function GlobalErrorReporter({ children }: { children: ReactNode }) {
   useEffect(() => {
     const report = (error: unknown) => {
       const code = errorReference(error);
+      reportClientError("unhandled", code);
       setIncident(code);
     };
     const onError = (event: ErrorEvent) => report(event.error);

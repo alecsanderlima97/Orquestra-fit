@@ -14,6 +14,7 @@ import { chargeHasActivity, registrationCoversCycle, decidePendingPlanCharges } 
 import { isPaymentMethod, planInstallments, planPartialPayment } from "./charge-payments.js";
 import { applyDiscount, normalizeDiscount } from "./discount.js";
 import { duplicateStudentCpf, normalizeStudentCpf } from "./student-cpf.js";
+import { CLIENT_ERROR_HOURLY_LIMIT, loginCounterField, sanitizeClientError } from "./client-errors.js";
 
 initializeApp({ storageBucket: "orquestra-fit.firebasestorage.app" });
 
@@ -286,6 +287,57 @@ export const recordAuditEvent = onCall({ region }, async (request) => {
     action,
     label,
     details,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  return { ok: true };
+});
+
+/**
+ * Registra uma falha do app para a Central do desenvolvedor. Usuário, papel e
+ * academia vêm da sessão e do banco, nunca do navegador. Falhas de login (sem
+ * sessão) viram só contadores diários por código. Limite por hora contra abuso.
+ */
+export const reportClientError = onCall({ region }, async (request) => {
+  const report = sanitizeClientError(request.data);
+  if (!report) return { ok: false };
+  const now = new Date();
+  const hourKey = now.toISOString().slice(0, 13);
+  const dateKey = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(now);
+  const uid = request.auth?.uid ?? null;
+  const ip = typeof request.rawRequest?.ip === "string" ? request.rawRequest.ip : "unknown";
+  const limiterId = uid ? `uid_${uid}_${hourKey}` : `ip_${createHash("sha256").update(ip).digest("hex").slice(0, 24)}_${hourKey}`;
+  const limiterRef = firestore.doc(`platformErrorRate/${limiterId}`);
+  const allowed = await firestore.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(limiterRef);
+    const count = Number(snapshot.data()?.count ?? 0);
+    if (count >= CLIENT_ERROR_HOURLY_LIMIT) return false;
+    transaction.set(limiterRef, { count: count + 1, hourKey, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return true;
+  });
+  if (!allowed) return { ok: false };
+
+  if (!uid || report.kind === "login") {
+    if (report.kind !== "login") return { ok: false };
+    await firestore.doc(`platformLoginErrors/${dateKey}`).set({
+      dateKey,
+      total: FieldValue.increment(1),
+      [`counts.${loginCounterField(report.code)}`]: FieldValue.increment(1),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return { ok: true };
+  }
+
+  const userSnapshot = await firestore.doc(`users/${uid}`).get();
+  const userData = userSnapshot.data() ?? {};
+  const academyId = typeof userData.activeAcademyId === "string" && userData.activeAcademyId ? userData.activeAcademyId : null;
+  const membership = academyId ? (await firestore.doc(`academies/${academyId}/members/${uid}`).get()).data() : undefined;
+  const role = userData.accountType === "developer" ? "developer" : typeof membership?.role === "string" ? membership.role : "unknown";
+  await firestore.collection("platformErrors").add({
+    ...report,
+    academyId: membership ? academyId : null,
+    userId: uid,
+    role,
+    dateKey,
     createdAt: FieldValue.serverTimestamp(),
   });
   return { ok: true };
