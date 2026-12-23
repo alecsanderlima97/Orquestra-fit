@@ -1499,7 +1499,7 @@ function StudentHome({ onStart, onEvolution, onViewWorkouts }: { onStart: (worko
           <div className="eyebrow"><span /> PRÓXIMO TREINO</div>
           <small className="today-workout-program">{workout ? `Treino ${normalizeWorkoutCode(workout.workoutCode, workout.name)}` : "Sua sequência atual"}</small>
           <h2>{loading ? "Carregando seu treino" : workout ? displayWorkoutCardName(workout.name) : "Treino em preparação"}</h2>
-          {loading ? <p>Buscando suas fichas disponíveis.</p> : workout ? (workout.focusLabel && workout.focusLabel.trim().toLowerCase() !== displayWorkoutCardName(workout.name).trim().toLowerCase() ? <p>{workout.focusLabel}</p> : null) : <p>Assim que o professor liberar, ele aparece aqui. Enquanto isso, confira sua agenda e sua evolução.</p>}
+          {loading ? <p>Buscando suas fichas disponíveis.</p> : workout ? (workout.focusLabel && workout.focusLabel.trim().toLowerCase() !== displayWorkoutCardName(workout.name).trim().toLowerCase() ? <p>{workout.focusLabel}</p> : null) : <p>Seu professor está montando seu treino.</p>}
           <div className="workout-meta">
             <span><Dumbbell size={16} /> {workout ? `${exerciseCount} exercícios` : "Aguardando"}</span>
             <span><Activity size={16} /> {workout ? `${totalSets || "—"} séries` : "Sem séries"}</span>
@@ -1749,7 +1749,7 @@ function WorkoutLibrary({ onStart, activeWorkoutId }: { onStart: (workout?: Work
   const visibleWorkouts = useMemo(() => orderedWorkouts.filter((workout) => (levelFilter === "Todos" || (workout.level ?? "Fundação") === levelFilter) && matchesSearch(workoutSearch, workout.name, workout.level, `Treino ${workoutCodes.get(workout.id)}`)), [levelFilter, orderedWorkouts, workoutCodes, workoutSearch]);
   const nextWorkoutId = orderedWorkouts.find((workout) => !workout.isLocked && !executionsByWorkout.has(workout.id))?.id ?? orderedWorkouts.find((workout) => !workout.isLocked)?.id;
   return (
-    <div className="student-view">
+    <div className="student-view workouts-view">
       <PageIntro kicker="MEU PROGRAMA ATUAL" title="Seus treinos" copy="Comece pelo treino recomendado e escolha outra ficha quando precisar." />
       <label className="workspace-search"><Search /><input type="search" aria-label="Buscar treino" placeholder="Buscar treino ou programa…" value={workoutSearch} onChange={(event) => setWorkoutSearch(event.target.value)} /></label><div className="student-workout-toolbar"><div><small>PROGRAMA ATUAL</small><strong>{currentProgram}</strong><span>{publishedWorkouts.filter((workout) => (workout.level ?? "Fundação") === currentProgram && !workout.isLocked).length} treino(s) liberado(s)</span></div><label>Filtrar por programa<select value={levelFilter} onChange={(event) => setLevelFilter(event.target.value as "Todos" | WorkoutLevel)}><option value="Todos">Todos os programas</option><option>Fundação</option><option>Evolução</option><option>Performance</option><option>Elite</option></select></label></div>
       <div className="program-summary">
