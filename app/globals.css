@@ -7395,3 +7395,8 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 /* Aviso ao corrigir o CPF: informa, não bloqueia. */
 .v3-page .cpf-change-notice { display: block; margin-top: 6px; padding: 10px 12px; border-left: 3px solid #e0a83a; border-radius: 8px; background: #2a2113; color: #ffe2a8 !important; font-size: 13px; line-height: 1.45; letter-spacing: 0; text-transform: none; }
 .v3-page .cpf-change-notice:empty { display: none; }
+
+.v3-page .list-order { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin: 0 0 12px; color: var(--steel-300); font-size: 13px; }
+.v3-page .list-order select { min-height: 44px; padding: 0 12px; border: 1px solid #3e4243; border-radius: 10px; background: #090c0d; color: #f4efe8; font-size: 14px; }
+.v3-page .charges-panel .list-order { padding: 0 16px; }
+@media (max-width: 560px) { .v3-page .list-order select { flex: 1; min-width: 0; } }

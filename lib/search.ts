@@ -33,8 +33,3 @@ export function matchesSearch(query: string, ...values: unknown[]): boolean {
     text.includes(term) || words.some((word) => fuzzyTokenMatch(term, word)) || (/[0-9]/.test(term) && compact.some((value) => value.includes(term.replace(/[^a-z0-9]/g, ""))))
   );
 }
-
-/** Ordem alfabética em português (ignora acento e maiúscula), sem alterar a lista original. */
-export function sortByName<T extends { name: string }>(items: readonly T[]): T[] {
-  return [...items].sort((first, second) => first.name.trim().localeCompare(second.name.trim(), "pt-BR", { sensitivity: "base" }));
-}

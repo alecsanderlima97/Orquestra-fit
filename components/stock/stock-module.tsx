@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { sortByName, sortText } from "@/lib/ordering";
 import { matchesSearch } from "@/lib/search";
 import {
   addDoc,
@@ -245,9 +246,9 @@ export function StockModule({
   const machines = items.filter((item) => item.kind === "machine");
   const internalItems = items.filter((item) => item.kind === "internal");
   const lowStock = products.filter((item) => item.quantity <= item.minimum);
-  const visibleItems = items.filter((item) => (categoryFilter === "Todas" || (item.category || "Sem categoria") === categoryFilter) && matchesSearch(search, item.name, item.category, item.supplier, item.barcode, item.brand, item.model, item.serialNumber));
-  const posProducts = products.filter((item) => matchesSearch(posSearch, item.name, item.category, item.barcode));
-  const eligibleStudents = [...students].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  const visibleItems = sortByName(items.filter((item) => (categoryFilter === "Todas" || (item.category || "Sem categoria") === categoryFilter) && matchesSearch(search, item.name, item.category, item.supplier, item.barcode, item.brand, item.model, item.serialNumber)));
+  const posProducts = sortByName(products.filter((item) => matchesSearch(posSearch, item.name, item.category, item.barcode)));
+  const eligibleStudents = sortByName(students);
   const posLines = Object.entries(posCart).map(([id, quantity]) => {
     const item = products.find((product) => product.id === id);
     return item ? { item, quantity, lineTotal: Number(item.salePrice || 0) * quantity } : null;
@@ -808,7 +809,7 @@ export function StockModule({
               onChange={(event) => setCategory(event.target.value)}
             >
               <option value="">Sem categoria</option>
-              {categories.map((item) => (
+              {sortText(categories).map((item) => (
                 <option key={item}>{item}</option>
               ))}
             </select>
@@ -944,7 +945,7 @@ export function StockModule({
               onChange={(event) => setCategoryFilter(event.target.value)}
             >
               <option>Todas</option>
-              {categories.map((item) => (
+              {sortText(categories).map((item) => (
                 <option key={item}>{item}</option>
               ))}
             </select>
