@@ -7280,3 +7280,41 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 .central-admin-member-filter button { min-height: 32px; border: 1px solid #cfe3dc; border-radius: 16px; padding: 0 12px; background: #fff; color: #3d6068; font-size: 11px; font-weight: 700; cursor: pointer; }
 .central-admin-member-filter button[aria-pressed="true"] { border-color: #27a26c; background: #d3f7e8; color: #1d6b4c; }
 .central-admin-member-filter button:focus-visible { outline: 2px solid #1d7f93; outline-offset: 2px; }
+
+/* Comemoração ao concluir treino: fogos, missão cumprida e energia da semana. */
+.workout-celebration { position: fixed; inset: 0; z-index: 90; display: grid; place-items: end center; padding: 16px; background: radial-gradient(120% 70% at 50% 0%, rgba(214, 168, 90, .22), rgba(6, 8, 8, .94) 60%); animation: celebration-fade .3s ease-out; }
+.workout-celebration-fireworks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.workout-celebration-sheet { position: relative; width: min(100%, 440px); margin-bottom: max(8px, env(safe-area-inset-bottom)); padding: 30px 22px 22px; border: 1px solid rgba(245, 196, 107, .35); border-radius: 26px; background: #111312; color: #f4f1ea; text-align: center; box-shadow: 0 -10px 60px rgba(245, 196, 107, .18); animation: celebration-rise .55s cubic-bezier(.2, .9, .25, 1.15); }
+.workout-celebration-badge { display: grid; place-items: center; width: 74px; height: 74px; margin: -66px auto 12px; border-radius: 50%; background: linear-gradient(160deg, #ffe2a3, #d6a14c); color: #1a1408; box-shadow: 0 0 0 6px #111312, 0 0 34px rgba(245, 196, 107, .55); animation: celebration-pop .7s .15s both cubic-bezier(.2, 1.4, .4, 1); }
+.workout-celebration-badge svg { width: 34px; height: 34px; }
+.workout-celebration-sheet > small { display: block; color: #f5c46b; font-weight: 800; letter-spacing: .22em; font-size: 12px; }
+.workout-celebration-sheet h2 { margin: 6px 0 4px; font-size: clamp(26px, 7vw, 32px); line-height: 1.1; }
+.workout-celebration-sheet > p { margin: 0 0 18px; color: #b9b4a9; font-size: 14px; }
+.workout-celebration-energy { display: grid; gap: 8px; padding: 14px; border-radius: 18px; background: #181b19; border: 1px solid #262a27; text-align: left; }
+.workout-celebration-energy-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: #d9d4ca; }
+.workout-celebration-energy-head span { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.workout-celebration-energy-head svg { width: 16px; height: 16px; color: #f5c46b; }
+.workout-celebration-energy-head strong { color: #f5c46b; font-size: 15px; }
+.workout-celebration-energy-track { position: relative; height: 14px; border-radius: 999px; background: #0b0d0c; overflow: hidden; box-shadow: inset 0 1px 3px rgba(0, 0, 0, .6); }
+.workout-celebration-energy-fill { position: relative; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #3fae6f, #5fd38d 55%, #f5c46b); box-shadow: 0 0 16px rgba(95, 211, 141, .65); transition: width 1.4s cubic-bezier(.25, .9, .3, 1); overflow: hidden; }
+.workout-celebration-energy-fill::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, .55) 45%, transparent 70%); transform: translateX(-100%); animation: celebration-energy 1.6s 1s ease-in-out 2; }
+.workout-celebration-energy-note { font-size: 13px; color: #b9b4a9; }
+.workout-celebration-streak { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: #ff9d6b; }
+.workout-celebration-streak svg { width: 15px; height: 15px; }
+.workout-celebration-share { display: flex; align-items: center; gap: 14px; width: 100%; margin-top: 16px; padding: 16px 18px; border: 0; border-radius: 18px; background: linear-gradient(135deg, #ffe2a3, #d6a14c); color: #1a1408; text-align: left; cursor: pointer; box-shadow: 0 10px 30px rgba(214, 161, 76, .35); animation: celebration-pulse 2.2s 1.6s ease-in-out infinite; }
+.workout-celebration-share svg { flex: none; width: 26px; height: 26px; }
+.workout-celebration-share span { display: grid; gap: 2px; }
+.workout-celebration-share strong { font-size: 17px; }
+.workout-celebration-share small { font-size: 13px; color: #3a2c10; }
+.workout-celebration-share:focus-visible, .workout-celebration-continue:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.workout-celebration-continue { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 48px; margin-top: 8px; border: 0; background: none; color: #d9d4ca; font-weight: 700; font-size: 15px; cursor: pointer; }
+.workout-celebration-continue svg { width: 18px; height: 18px; }
+@keyframes celebration-fade { from { opacity: 0; } }
+@keyframes celebration-rise { from { transform: translateY(40px) scale(.96); opacity: 0; } }
+@keyframes celebration-pop { from { transform: scale(.3); opacity: 0; } }
+@keyframes celebration-energy { to { transform: translateX(100%); } }
+@keyframes celebration-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.025); } }
+@media (prefers-reduced-motion: reduce) {
+  .workout-celebration, .workout-celebration-sheet, .workout-celebration-badge, .workout-celebration-share, .workout-celebration-energy-fill::after { animation: none; }
+  .workout-celebration-energy-fill { transition: none; }
+}
