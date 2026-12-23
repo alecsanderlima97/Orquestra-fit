@@ -2495,6 +2495,12 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
       setCompletionSummary(summary);
       return;
     }
+    // Gestão e professor veem a área do aluno só como prévia: as regras do banco
+    // aceitam execução apenas do próprio aluno, então mostramos o final sem gravar.
+    if (access.role !== "student") {
+      setCompletionSummary({ ...summary, preview: true });
+      return;
+    }
     setSaving(true);
     try {
       await addDoc(collection(db, "academies", access.academyId, "workoutExecutions"), {
@@ -2582,6 +2588,10 @@ function WorkoutCompletionSummary({ workoutId, name, summary, onClose }: { worko
       feedback("Escolha uma nota de 1 a 5 estrelas para salvar sua avaliação.");
       return;
     }
+    if (summary.preview) {
+      feedback("Modo de visualização: a avaliação não é gravada.");
+      return;
+    }
     const trimmedComment = comment.trim();
     if (trimmedComment.length > 800) {
       feedback("O comentário pode ter no máximo 800 caracteres.");
@@ -2606,13 +2616,13 @@ function WorkoutCompletionSummary({ workoutId, name, summary, onClose }: { worko
   }
   if (stage === "celebrate") {
     const weekGoal = Math.max(1, Math.min(5, publishedWorkouts.filter((item) => !item.isLocked).length || 4));
-    return <WorkoutCelebration firstName={firstName(profile?.name || profile?.displayName || access.user.displayName, access.user.email)} workoutName={displayWorkoutName(name)} durationLabel={formatWorkoutDuration(summary.durationSeconds)} completedSets={summary.completedSets} weekDoneBefore={summary.weekDoneBefore ?? 0} weekGoal={weekGoal} streakDays={summary.streakDays ?? 0} onShare={() => setStage("share")} onContinue={() => setStage("summary")} />;
+    return <WorkoutCelebration firstName={firstName(profile?.name || profile?.displayName || access.user.displayName, access.user.email)} workoutName={displayWorkoutName(name)} durationLabel={formatWorkoutDuration(summary.durationSeconds)} completedSets={summary.completedSets} weekDoneBefore={summary.weekDoneBefore ?? 0} weekGoal={weekGoal} streakDays={summary.streakDays ?? 0} preview={summary.preview} onShare={() => setStage("share")} onContinue={() => setStage("summary")} />;
   }
   if (stage === "share") return <WorkoutShareCard workoutName={displayWorkoutName(name)} studentName={studentName} profilePhoto={profilePhoto} summary={summary} onClose={() => setStage("summary")} />;
   return <div className="workout-completion-backdrop" role="dialog" aria-modal="true" aria-labelledby="workout-completion-title">
-    <section className="workout-completion-card"><div className="workout-completion-mark"><Trophy size={25} /></div><small>CONQUISTA REGISTRADA</small><h2 id="workout-completion-title">Treino concluído</h2><p>{displayWorkoutName(name)} foi salvo no seu progresso pessoal.</p>
+    <section className="workout-completion-card"><div className="workout-completion-mark"><Trophy size={25} /></div><small>{summary.preview ? "MODO DE VISUALIZAÇÃO" : "CONQUISTA REGISTRADA"}</small><h2 id="workout-completion-title">Treino concluído</h2><p>{summary.preview ? `${displayWorkoutName(name)} não foi gravado: só o aluno registra treino.` : `${displayWorkoutName(name)} foi salvo no seu progresso pessoal.`}</p>
       <div className="workout-completion-metrics"><div><Clock3 size={17} /><small>Tempo total</small><strong>{formatWorkoutDuration(summary.durationSeconds)}</strong></div><div><Activity size={17} /><small>Séries concluídas</small><strong>{summary.completedSets}</strong></div>{summary.totalVolume > 0 && <div><Dumbbell size={17} /><small>Volume total</small><strong>{summary.totalVolume.toLocaleString("pt-BR")} kg</strong></div>}{typeof summary.calories === "number" && summary.calories > 0 && <div><Flame size={17} /><small>Calorias estimadas</small><strong>{summary.calories} kcal</strong></div>}{summary.maxLoad > 0 && <div><Dumbbell size={17} /><small>{summary.maxMetricLabel ?? "Maior carga"}</small><strong>{summary.maxLoad}{summary.maxMetricUnit ? ` ${summary.maxMetricUnit}` : " kg"}</strong></div>}</div>
-      <p className="workout-completion-note">{summary.completedSets} de {summary.totalSets} séries registradas. Este resultado aparecerá em <b>Sua evolução</b>.</p>{summary.comparison && <div className="workout-completion-comparison"><small>COMPARAÇÃO COM O ÚLTIMO TREINO</small>{summary.comparison.volumeDelta !== undefined && <span>{summary.comparison.volumeDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.volumeDelta).toLocaleString("pt-BR")} kg de volume</span>}{summary.comparison.maxLoadDelta !== undefined && <span>{summary.comparison.maxLoadDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.maxLoadDelta)} kg na maior carga</span>}{summary.comparison.repsDelta !== undefined && <span>{summary.comparison.repsDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.repsDelta)} repetições máximas</span>}{summary.comparison.durationDelta !== 0 && <span>{summary.comparison.durationDelta > 0 ? "+" : "−"}{formatWorkoutDuration(Math.abs(summary.comparison.durationDelta))} de duração</span>}</div>}{feedbackSaved ? <p className="workout-feedback-saved"><Check size={15} /> Avaliação registrada no seu histórico.</p> : <div className="workout-feedback"><div><small>COMO FOI ESTE TREINO?</small><span>Sua avaliação ajuda a acompanhar sua evolução.</span></div><div className="workout-rating" aria-label="Avalie este treino de 1 a 5 estrelas">{[1, 2, 3, 4, 5].map((value) => <button key={value} type="button" className={value <= rating ? "is-selected" : ""} aria-label={`${value} ${value === 1 ? "estrela" : "estrelas"}`} onClick={() => setRating(value)}>★</button>)}</div><textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={800} placeholder="Comentário opcional sobre o treino" /><button type="button" className="workout-feedback-save" onClick={() => void saveFeedback()} disabled={savingFeedback}>{savingFeedback ? "Salvando..." : "Salvar avaliação"}</button></div>}<div className="workout-completion-actions"><button type="button" className="workout-share-open" onClick={() => setStage("share")}><Share2 />Compartilhar conquista</button><button type="button" className="detail-save" onClick={onClose}>Voltar para meus treinos</button></div>
+      <p className="workout-completion-note">{summary.completedSets} de {summary.totalSets} séries {summary.preview ? "marcadas na prévia." : <>registradas. Este resultado aparecerá em <b>Sua evolução</b>.</>}</p>{summary.comparison && <div className="workout-completion-comparison"><small>COMPARAÇÃO COM O ÚLTIMO TREINO</small>{summary.comparison.volumeDelta !== undefined && <span>{summary.comparison.volumeDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.volumeDelta).toLocaleString("pt-BR")} kg de volume</span>}{summary.comparison.maxLoadDelta !== undefined && <span>{summary.comparison.maxLoadDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.maxLoadDelta)} kg na maior carga</span>}{summary.comparison.repsDelta !== undefined && <span>{summary.comparison.repsDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.repsDelta)} repetições máximas</span>}{summary.comparison.durationDelta !== 0 && <span>{summary.comparison.durationDelta > 0 ? "+" : "−"}{formatWorkoutDuration(Math.abs(summary.comparison.durationDelta))} de duração</span>}</div>}{feedbackSaved ? <p className="workout-feedback-saved"><Check size={15} /> Avaliação registrada no seu histórico.</p> : <div className="workout-feedback"><div><small>COMO FOI ESTE TREINO?</small><span>Sua avaliação ajuda a acompanhar sua evolução.</span></div><div className="workout-rating" aria-label="Avalie este treino de 1 a 5 estrelas">{[1, 2, 3, 4, 5].map((value) => <button key={value} type="button" className={value <= rating ? "is-selected" : ""} aria-label={`${value} ${value === 1 ? "estrela" : "estrelas"}`} onClick={() => setRating(value)}>★</button>)}</div><textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={800} placeholder="Comentário opcional sobre o treino" /><button type="button" className="workout-feedback-save" onClick={() => void saveFeedback()} disabled={savingFeedback}>{savingFeedback ? "Salvando..." : "Salvar avaliação"}</button></div>}<div className="workout-completion-actions"><button type="button" className="workout-share-open" onClick={() => setStage("share")}><Share2 />Compartilhar conquista</button><button type="button" className="detail-save" onClick={onClose}>Voltar para meus treinos</button></div>
     </section>
   </div>;
 }
@@ -3134,7 +3144,7 @@ function estimateWorkoutCalories(weightKg: number | null, durationSeconds: numbe
 }
 
 type WorkoutSummaryComparison = { durationDelta: number; volumeDelta?: number; maxLoadDelta?: number; repsDelta?: number };
-type WorkoutCompletionSummary = { durationSeconds: number; exerciseCount: number; calories?: number; totalVolume: number; maxLoad: number; maxReps: number; comparison?: WorkoutSummaryComparison; maxMetricLabel?: string; maxMetricUnit?: string; completedSets: number; totalSets: number; weekDoneBefore?: number; streakDays?: number };
+type WorkoutCompletionSummary = { durationSeconds: number; exerciseCount: number; calories?: number; totalVolume: number; maxLoad: number; maxReps: number; comparison?: WorkoutSummaryComparison; maxMetricLabel?: string; maxMetricUnit?: string; completedSets: number; totalSets: number; weekDoneBefore?: number; streakDays?: number; preview?: boolean };
 
 type ChargeViewStatus = "paid" | "overdue" | "dueSoon" | "pending";
 
@@ -5894,6 +5904,15 @@ function invalidDateField(fields: Array<[label: string, value: string | null | u
   }
   return null;
 }
+// Campo de data apagado ou incompleto chega vazio: sem este aviso a tela dizia
+// "atualizado" e o cadastro ficava com a data antiga.
+function missingDateField(fields: Array<[label: string, value: string, required: boolean]>) {
+  const missing = fields.find(([, value, required]) => required && !value);
+  return missing ? `Preencha a data completa em "${missing[0]}". Nada foi salvo ainda.` : null;
+}
+function planDatesProblem(start: string, end: string) {
+  return start && end && end < start ? `O vencimento (${formatDate(end)}) está antes do início do plano (${formatDate(start)}). Ajuste também o início. Nada foi salvo ainda.` : null;
+}
 function enrollmentPayload(value: EnrollmentForm, monthly: number) {
   const registrationFee = value.chargeFee ? Number(value.fee.replace(",", ".")) : 0;
   const parts = (rows: EnrollmentForm["monthlyMethods"], status: string, total: number) => {
@@ -5917,8 +5936,8 @@ function enrollmentError(value: EnrollmentForm, monthly: number) {
 }
 function PlanDateFields({ start, end, interval, onStartChange, onEndChange }: { start: string; end: string; interval?: string | null; onStartChange: (value: string) => void; onEndChange: (value: string) => void }) {
   return <div className="plan-date-fields">
-    <label>Início do plano<input type="date" value={start} onChange={(event) => onStartChange(event.target.value)} /></label>
-    <label>Fim do plano / vencimento<input type="date" value={end} min={start || undefined} onChange={(event) => onEndChange(event.target.value)} /></label>
+    <label>Início do plano<input type="date" value={start} max="2100-12-31" onChange={(event) => onStartChange(event.target.value)} /></label>
+    <label>Fim do plano / vencimento<input type="date" value={end} max="2100-12-31" onChange={(event) => onEndChange(event.target.value)} /></label>
     <small>O fim é calculado pela periodicidade ({planIntervalMonths(interval)} {planIntervalMonths(interval) === 1 ? "mês" : "meses"}) e pode ser alterado manualmente.</small>
   </div>;
 }
@@ -6041,7 +6060,9 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
     if (form.discountType && !discount) { onFeedback("Informe o valor do desconto ou escolha Sem desconto."); return; }
     const problem = enrollmentError(billing, monthly);
     if (problem) { onFeedback(problem); return; }
-    const dateProblem = invalidDateField([["Data de nascimento", form.birthDate], ["Início do plano", form.planStartedAt], ["Fim do plano", form.planEndsAt]]);
+    const dateProblem = missingDateField([["Data de nascimento", form.birthDate, Boolean(item.birthDate)], ["Início do plano", form.planStartedAt, Boolean(form.planId)], ["Fim do plano / vencimento", form.planEndsAt, Boolean(form.planId)]])
+      ?? invalidDateField([["Data de nascimento", form.birthDate], ["Início do plano", form.planStartedAt], ["Fim do plano / vencimento", form.planEndsAt]])
+      ?? planDatesProblem(form.planId ? form.planStartedAt : "", form.planEndsAt);
     if (dateProblem) { onFeedback(dateProblem); return; }
     if (!functions) { onFeedback("Edição disponível apenas com a academia conectada."); return; }
     setSaving(true);
@@ -6606,7 +6627,9 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     if (billingProblem) { onFeedback(billingProblem); return; }
 
     if (editDiscountType && !nextDiscount) { onFeedback("Informe o valor do desconto ou escolha Sem desconto."); return; }
-    const dateProblem = invalidDateField([["Data de nascimento", editBirthDate], ["Início do plano", editStart], ["Vencimento", editDue]]);
+    const dateProblem = missingDateField([["Data de nascimento", editBirthDate, Boolean(selectedStudent.birthDate)], ["Início do plano", editStart, Boolean(editPlan)], ["Fim do plano / vencimento", editDue, Boolean(editPlan)]])
+      ?? invalidDateField([["Data de nascimento", editBirthDate], ["Início do plano", editStart], ["Fim do plano / vencimento", editDue]])
+      ?? planDatesProblem(editPlan ? editStart : "", editDue);
     if (dateProblem) { onFeedback(dateProblem); return; }
     if (!db) {
       const nextStudents = students.map((student) => student.id === selectedStudent.id ? { ...student, name: capitalizeName(editName.trim()), email: editEmail.trim() || null, username: editLoginMethod === "username" ? normalizedLoginUsername : null, loginMethod: editLoginMethod, loginIdentifier: editLoginMethod === "username" ? normalizedLoginUsername : editLoginEmail.trim().toLowerCase(), phone: editPhone.trim() || null, cpf: editCpf.trim() || null, birthDate: editBirthDate || null, plan: selectedBillingPlan?.name ?? selectedStudent.plan, planStartedAt: editStart || null, planEndsAt: editDue || null, initialDueDate: editDue || null, nextBillingDate: editDue || null, ...planChanges, discountType: nextDiscount?.type ?? null, discountValue: nextDiscount?.value ?? 0, teacherId: editTeacherId || null, anatomyProfile: editAnatomyProfile, controlIdAccessUnlimited: editControlIdAccessUnlimited } : student);
@@ -6626,7 +6649,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
         birthDate: editBirthDate || null,
       };
       if (!functions) throw new Error("Serviço financeiro indisponível.");
-      const saved = await httpsCallable<Record<string, unknown>, { planDifference?: number }>(functions, "updatePendingStudent")({
+      const saved = await httpsCallable<Record<string, unknown>, { planDifference?: number; planEndsAt?: string | null; dueDateMoved?: boolean; nameSynced?: boolean }>(functions, "updatePendingStudent")({
         ...personalData, academyId: access.academyId, ...(selectedStudent.pendingActivation ? { codeId: selectedStudent.activationCodeId ?? selectedStudent.id, loginMethod: editLoginMethod, username: editLoginMethod === "username" ? normalizedLoginUsername : null, loginEmail: editLoginMethod === "username" ? null : editLoginEmail.trim().toLowerCase() } : { studentId: selectedStudent.id }), teacherId: editTeacherId || null, anatomyProfile: editAnatomyProfile,
         planId: selectedBillingPlan?.id ?? selectedStudent.planId ?? null, planStartedAt: editStart || null, planEndsAt: editDue || null, firstDueDate: editDue || null,
         discountType: nextDiscount?.type ?? null, discountValue: nextDiscount?.value ?? 0,
@@ -6646,7 +6669,12 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
 
       void recordAuditEvent({ academyId: access.academyId, userId: access.userId, userName: access.user.displayName, userEmail: access.user.email, role: access.role, action: "student_updated", label: "Cadastro de aluno atualizado", details: selectedStudent.name });
       const planDifference = Number(saved.data?.planDifference ?? 0);
-      onFeedback(planDifference > 0 ? `Plano trocado. Diferença de ${moneyBRL(planDifference)} lançada no Financeiro.` : "Dados do aluno atualizados.");
+      // Só confirma a data que o servidor devolveu como gravada.
+      const savedDue = saved.data?.planEndsAt;
+      if (editPlan && savedDue !== undefined && savedDue !== editDue) throw new Error("O vencimento não foi gravado. Tente salvar novamente.");
+      const dueNote = editPlan && savedDue ? ` Vencimento: ${formatDate(savedDue)}${saved.data?.dueDateMoved ? ", mensalidade em aberto atualizada no Financeiro" : ""}.` : "";
+      const nameNote = saved.data?.nameSynced === false ? " O nome ainda pode aparecer antigo em treinos e presenças." : "";
+      onFeedback((planDifference > 0 ? `Plano trocado. Diferença de ${moneyBRL(planDifference)} lançada no Financeiro.` : "Dados do aluno atualizados.") + dueNote + nameNote);
     } catch (error) {
       onFeedback(withErrorReference(error instanceof Error ? error.message : "Não foi possível atualizar este aluno.", error));
 
@@ -6927,7 +6955,8 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
   const pendingCharges = orderedCharges.filter((charge) => charge.status !== "paid");
   const registrationCharge = orderedCharges.find(isRegistrationCharge);
   const entryDate = selectedStudent?.planStartedAt ?? selectedStudent?.joinedAt ?? orderedCharges[0]?.dueDate;
-  const nextDue = pendingCharges[0] ?? orderedCharges[orderedCharges.length - 1];
+  // Tudo pago: o próximo vencimento é o do cadastro, não o do último recibo.
+  const nextDueDate = pendingCharges[0]?.dueDate ?? selectedStudent?.nextBillingDate ?? selectedStudent?.planEndsAt ?? orderedCharges[orderedCharges.length - 1]?.dueDate;
   const financialStatus = pendingCharges.length === 0 && orderedCharges.length > 0 ? "Pagamentos em dia" : pendingCharges.some((charge) => chargeViewStatus(charge) === "overdue") ? "Há vencimento atrasado" : pendingCharges.length > 0 ? "Há cobrança pendente" : "Sem lançamentos";
 
   return (
@@ -6972,7 +7001,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
             <div className="student-profile-sections"><section><span>PROGRAMA ATUAL</span>{studentWorkouts.length > 0 ? studentWorkouts.slice(0, 3).map((workout) => <div className="student-profile-row" key={workout.id}><div><strong>{displayWorkoutName(workout.name)}</strong><small>{workout.exerciseIds.length} exercícios · publicado para o aluno</small></div><em>Ativo</em></div>) : <p className="student-profile-empty">Nenhum treino publicado ainda.</p>}</section><section><span>EVOLUÇÃO FÍSICA</span>{studentAssessments.length > 0 ? <div className="student-profile-metrics"><div><small>Peso atual</small><strong>{studentAssessments[0].weight} kg</strong></div><div><small>Altura</small><strong>{studentAssessments[0].height} cm</strong></div><div><small>Bíceps</small><strong>{studentAssessments[0].biceps ? `${studentAssessments[0].biceps} cm` : "Não informado"}</strong></div><div><small>Gordura</small><strong>{studentAssessments[0].bodyFat ? `${studentAssessments[0].bodyFat}%` : "Não informado"}</strong></div></div> : <p className="student-profile-empty">Nenhuma avaliação física registrada.</p>}</section><section><span>FINANCEIRO</span>{studentCharges.length > 0 ? <div className="student-profile-row"><div><strong>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Há cobrança pendente" : "Pagamentos em dia"}</strong><small>{studentCharges.length} cobrança(s) · próxima: {formatDate(studentCharges[0].dueDate)}</small></div><em>{studentCharges.filter((charge) => charge.status !== "paid").length > 0 ? "Acompanhar" : "Regular"}</em></div> : <p className="student-profile-empty">Nenhuma cobrança registrada.</p>}</section></div>
             {activationCodeCard}
             <div className="student-profile-actions"><button type="button" onClick={() => onNavigate("Treinos", selectedStudent.id)}><Dumbbell size={15} /> Montar treino</button><button type="button" onClick={() => onNavigate("Avaliações", selectedStudent.id)}><Activity size={15} /> Nova avaliação</button>{access.role === "admin" && <><button type="button" className={financialOpen ? "is-open" : ""} onClick={() => setFinancialOpen((current) => !current)}><WalletCards size={15} /> {financialOpen ? "Ocultar financeiro" : "Ver financeiro"}</button><details className="student-more-options"><summary><MoreHorizontal size={15} /> Mais opções</summary><div className="published-actions-popover"><button type="button" onClick={() => void syncStudentWithControlId()} disabled={syncingControlId}><ShieldCheck size={15} /> {syncingControlId ? "Enfileirando…" : "Sincronizar catraca"}</button>{!selectedStudent.controlIdUserId && <button type="button" onClick={() => void linkExistingControlIdStudent()} disabled={syncingControlId}><ShieldCheck size={15} /> Vincular ID existente</button>}</div></details></>}</div>
-            {access.role === "admin" && financialOpen && <section className="student-finance-inline"><header><div><span>CONDIÇÃO FINANCEIRA</span><strong>Resumo de {selectedStudent.name}</strong><small>Visão exclusiva deste cadastro; nenhuma navegação para o financeiro geral.</small></div><WalletCards /></header><div className="student-finance-grid"><div><small>Mês de entrada</small><strong>{formatMonth(entryDate)}</strong></div><div><small>Plano atual</small><strong>{selectedStudent.plan || "Sem plano"}</strong></div><div><small>Início do plano</small><strong>{selectedStudent.planStartedAt ? formatDate(selectedStudent.planStartedAt) : "Não informado"}</strong></div><div><small>Fim do plano</small><strong>{selectedStudent.planEndsAt ? formatDate(selectedStudent.planEndsAt) : nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Inscrição</small><strong>{registrationCharge ? registrationCharge.status === "paid" ? "Paga" : "Pendente" : "Não lançada"}</strong></div><div><small>Próximo vencimento</small><strong>{nextDue ? formatDate(nextDue.dueDate) : "Não informado"}</strong></div><div><small>Status</small><strong className={financialStatus === "Pagamentos em dia" ? "finance-ok" : financialStatus === "Há vencimento atrasado" ? "finance-alert" : ""}>{financialStatus}</strong></div><div><small>Total já pago</small><strong className="finance-ok">{moneyBRL(orderedCharges.filter((charge) => charge.status === "paid").reduce((sum, charge) => sum + charge.amount, 0) + studentSales.reduce((sum, sale) => sum + sale.amount, 0))}</strong></div></div>{orderedCharges.length + studentSales.length > 0 ? <><h4 className="student-finance-history-title">Histórico · {orderedCharges.length + studentSales.length} {orderedCharges.length + studentSales.length === 1 ? "lançamento" : "lançamentos"}</h4><div className="student-finance-history">{[...orderedCharges.map((charge) => ({ id: charge.id, date: charge.dueDate, title: charge.planName, kind: isRegistrationCharge(charge) ? "Inscrição" : charge.chargeType === "service" ? "Compra / serviço" : "Mensalidade", amount: charge.amount, paid: charge.status === "paid", method: charge.status === "paid" ? chargePaymentLabel(charge) : null })), ...studentSales.map((sale) => ({ id: `sale-${sale.id}`, date: sale.date, title: sale.description, kind: "Compra no balcão", amount: sale.amount, paid: true, method: sale.paymentMethod ? paymentMethodLabel(sale.paymentMethod as PaymentMethod) : null }))].sort((a, b) => b.date.localeCompare(a.date)).map((entry) => <div key={entry.id}><span><strong>{entry.title}</strong><small>{entry.kind} · {entry.date ? formatDate(entry.date) : "sem data"}{entry.method ? ` · ${entry.method}` : ""}</small></span><b>{moneyBRL(entry.amount)}</b><em className={entry.paid ? "finance-paid" : "finance-pending"}>{entry.paid ? "Paga" : "Pendente"}</em></div>)}</div></> : <p className="student-finance-empty">Nenhuma cobrança foi lançada para este aluno. Gere a inscrição ou a mensalidade no financeiro para acompanhar aqui.</p>}</section>}
+            {access.role === "admin" && financialOpen && <section className="student-finance-inline"><header><div><span>CONDIÇÃO FINANCEIRA</span><strong>Resumo de {selectedStudent.name}</strong><small>Visão exclusiva deste cadastro; nenhuma navegação para o financeiro geral.</small></div><WalletCards /></header><div className="student-finance-grid"><div><small>Mês de entrada</small><strong>{formatMonth(entryDate)}</strong></div><div><small>Plano atual</small><strong>{selectedStudent.plan || "Sem plano"}</strong></div><div><small>Início do plano</small><strong>{selectedStudent.planStartedAt ? formatDate(selectedStudent.planStartedAt) : "Não informado"}</strong></div><div><small>Fim do plano</small><strong>{selectedStudent.planEndsAt ? formatDate(selectedStudent.planEndsAt) : nextDueDate ? formatDate(nextDueDate) : "Não informado"}</strong></div><div><small>Inscrição</small><strong>{registrationCharge ? registrationCharge.status === "paid" ? "Paga" : "Pendente" : "Não lançada"}</strong></div><div><small>Próximo vencimento</small><strong>{nextDueDate ? formatDate(nextDueDate) : "Não informado"}</strong></div><div><small>Status</small><strong className={financialStatus === "Pagamentos em dia" ? "finance-ok" : financialStatus === "Há vencimento atrasado" ? "finance-alert" : ""}>{financialStatus}</strong></div><div><small>Total já pago</small><strong className="finance-ok">{moneyBRL(orderedCharges.filter((charge) => charge.status === "paid").reduce((sum, charge) => sum + charge.amount, 0) + studentSales.reduce((sum, sale) => sum + sale.amount, 0))}</strong></div></div>{orderedCharges.length + studentSales.length > 0 ? <><h4 className="student-finance-history-title">Histórico · {orderedCharges.length + studentSales.length} {orderedCharges.length + studentSales.length === 1 ? "lançamento" : "lançamentos"}</h4><div className="student-finance-history">{[...orderedCharges.map((charge) => ({ id: charge.id, date: charge.dueDate, title: charge.planName, kind: isRegistrationCharge(charge) ? "Inscrição" : charge.chargeType === "service" ? "Compra / serviço" : "Mensalidade", amount: charge.amount, paid: charge.status === "paid", method: charge.status === "paid" ? chargePaymentLabel(charge) : null })), ...studentSales.map((sale) => ({ id: `sale-${sale.id}`, date: sale.date, title: sale.description, kind: "Compra no balcão", amount: sale.amount, paid: true, method: sale.paymentMethod ? paymentMethodLabel(sale.paymentMethod as PaymentMethod) : null }))].sort((a, b) => b.date.localeCompare(a.date)).map((entry) => <div key={entry.id}><span><strong>{entry.title}</strong><small>{entry.kind} · {entry.date ? formatDate(entry.date) : "sem data"}{entry.method ? ` · ${entry.method}` : ""}</small></span><b>{moneyBRL(entry.amount)}</b><em className={entry.paid ? "finance-paid" : "finance-pending"}>{entry.paid ? "Paga" : "Pendente"}</em></div>)}</div></> : <p className="student-finance-empty">Nenhuma cobrança foi lançada para este aluno. Gere a inscrição ou a mensalidade no financeiro para acompanhar aqui.</p>}</section>}
             {canAccessStudentMessages && <StudentMessagesPanel messages={studentMessages} body={messageBody} sending={sendingMessage} onBodyChange={setMessageBody} onSend={sendInternalMessage} />}
             {canAccessStudentMessages && <StudentWhatsAppPanel student={selectedStudent} onFeedback={onFeedback} />}
             {access.role === "admin" && <StudentAnamnesisPanel student={selectedStudent} onFeedback={onFeedback} />}

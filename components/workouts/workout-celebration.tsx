@@ -12,6 +12,8 @@ type Props = {
   weekDoneBefore: number;
   weekGoal: number;
   streakDays: number;
+  /** Gestão/professor vendo a área do aluno: nada foi gravado. */
+  preview?: boolean;
   onShare: () => void;
   onContinue: () => void;
 };
@@ -80,7 +82,7 @@ function useFireworks(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
   }, [canvasRef]);
 }
 
-export function WorkoutCelebration({ firstName, workoutName, durationLabel, completedSets, weekDoneBefore, weekGoal, streakDays, onShare, onContinue }: Props) {
+export function WorkoutCelebration({ firstName, workoutName, durationLabel, completedSets, weekDoneBefore, weekGoal, streakDays, preview = false, onShare, onContinue }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const shareRef = useRef<HTMLButtonElement>(null);
   useFireworks(canvasRef);
@@ -115,7 +117,7 @@ export function WorkoutCelebration({ firstName, workoutName, durationLabel, comp
           <div className="workout-celebration-energy-fill" style={{ width: `${percent}%` }} />
         </div>
         <span className="workout-celebration-energy-note">
-          {goalReached ? "Meta da semana batida! Sua evolução foi atualizada." : `+1 treino na sua evolução. Faltam ${goal - done} para a meta da semana.`}
+          {preview ? "Modo de visualização: este treino não foi gravado." : goalReached ? "Meta da semana batida! Sua evolução foi atualizada." : `+1 treino na sua evolução. Faltam ${goal - done} para a meta da semana.`}
         </span>
         {streakDays > 1 && <span className="workout-celebration-streak"><Flame aria-hidden="true" /> {streakDays} dias seguidos treinando</span>}
       </div>
