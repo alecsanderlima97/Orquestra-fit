@@ -7318,3 +7318,61 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
   .workout-celebration, .workout-celebration-sheet, .workout-celebration-badge, .workout-celebration-share, .workout-celebration-energy-fill::after { animation: none; }
   .workout-celebration-energy-fill { transition: none; }
 }
+
+/* "Ver treinos" e treino em execução: mesmo fundo, com a foto da academia levemente desfocada
+   e apagada, cards escuros e neon leve na cor do tema (--bronze-400). A tela inicial não muda.
+   Origem: public/branding/treino-fundo-desfocado.webp, versão reduzida e desfocada de
+   public/branding/orquestra-fit-login-bg-gym.png (a mesma foto do login). */
+@property --student-glow { syntax: "<percentage>"; inherits: false; initial-value: 6%; }
+.v3-page .student-app:is(.session-active, :has(.workouts-view)) {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--iron-950, #080808) 30%, transparent), color-mix(in srgb, var(--iron-950, #080808) 62%, transparent) 40%, color-mix(in srgb, var(--iron-950, #080808) 85%, transparent)),
+    url('/branding/treino-fundo-desfocado.webp') center top / cover no-repeat !important;
+  background-color: var(--iron-950, #080808) !important;
+}
+.v3-page .student-app:is(.session-active, :has(.workouts-view)) :is(.student-scroll, .student-view, .workout-flow) { background: transparent !important; }
+.v3-page .student-app :is(.workout-flow .workout-overview, .workout-flow .workout-exercise, .workouts-view .workout-library-card, .workouts-view .student-workout-toolbar, .workouts-view .program-summary) {
+  border-color: color-mix(in srgb, var(--bronze-400) 14%, var(--line, #2b2b2b)) !important;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--bronze-400) 7%, transparent) !important;
+}
+.v3-page .student-app.session-active .workout-flow .workout-overview {
+  box-shadow: 0 0 16px color-mix(in srgb, var(--bronze-400) var(--student-glow), transparent) !important;
+  animation: student-glow 5s ease-in-out infinite;
+}
+@keyframes student-glow { 0%, 100% { --student-glow: 4%; } 50% { --student-glow: 12%; } }
+
+/* Card "Próximo treino" da tela inicial: o logo da academia ocupa o card todo, sem moldura. */
+.v3-page .student-app .home-view .today-workout .workout-art { inset: 0; background: transparent !important; }
+.v3-page .student-app .home-view .today-workout .workout-art img {
+  object-fit: contain; object-position: right center;
+  -webkit-mask-image: radial-gradient(ellipse 70% 75% at 78% 50%, #000 35%, transparent 75%);
+  mask-image: radial-gradient(ellipse 70% 75% at 78% 50%, #000 35%, transparent 75%);
+}
+
+/* Abrir um treino: a tela entra subindo suavemente e os exercícios aparecem em sequência. */
+.v3-page .workout-flow { animation: workout-open-in .38s cubic-bezier(.2, .8, .25, 1) both; }
+.v3-page .workout-flow .workout-exercise { animation: workout-item-in .4s ease-out both; }
+.v3-page .workout-flow .workout-exercise:nth-child(2) { animation-delay: .05s; }
+.v3-page .workout-flow .workout-exercise:nth-child(3) { animation-delay: .1s; }
+.v3-page .workout-flow .workout-exercise:nth-child(4) { animation-delay: .15s; }
+.v3-page .workout-flow .workout-exercise:nth-child(5) { animation-delay: .2s; }
+.v3-page .workout-flow .workout-exercise:nth-child(n+6) { animation-delay: .25s; }
+.v3-page .student-workout-actions > button:active, .v3-page .workout-library-card:active { transform: scale(.98); transition: transform .12s; }
+@keyframes workout-open-in { from { opacity: 0; transform: translateY(18px) scale(.985); } }
+@keyframes workout-item-in { from { opacity: 0; transform: translateY(10px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-page .student-app.session-active .workout-flow .workout-overview { animation: none; --student-glow: 8%; }
+  .v3-page .workout-flow, .v3-page .workout-flow .workout-exercise { animation: none; }
+}
+
+
+/* "Treino em preparação": a silhueta se alongando fica no fundo do card, atrás do texto.
+   Origem: GIF "Stick Side Bend Stretch (female)" da biblioteca de exercícios do próprio sistema, recortado sem o fundo branco. */
+.today-workout .workout-prep-figure {
+  position: absolute; z-index: 2; right: -18px; top: 64px; height: 210px; width: auto; max-width: none;
+  opacity: .42; pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 35%);
+  mask-image: linear-gradient(90deg, transparent, #000 35%);
+}
+@media (prefers-reduced-motion: reduce) { .today-workout .workout-prep-figure { display: none; } }
