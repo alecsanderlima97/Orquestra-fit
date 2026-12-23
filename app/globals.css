@@ -7413,7 +7413,7 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 .workout-composition .workout-exercise-actions-popover button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 42px; font-size: 13px !important; white-space: nowrap; }
 /* Espaço para o menu abrir inteiro dentro da lista, sem ser cortado. */
 .workout-composition > div:has(.workout-exercise-actions-menu[open]) { padding-bottom: 190px; }
-.workout-combo-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 0 12px 12px; border: 1px solid #c79a5b; border-radius: 20px; background: rgba(29, 22, 14, .92); overflow: hidden; }
+.workout-combo-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-inline: -8px; padding: 12px 0 10px 8px; border: 1px solid #c79a5b; border-radius: 20px; background: rgba(29, 22, 14, .92); overflow: hidden; }
 .workout-combo-group > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-right: 12px; }
 .workout-combo-group > header p { margin: 0; color: #f4e6d2; font-size: 13px; line-height: 1.4; }
 .workout-combo-group > header p strong { display: block; color: #ffdca6; font-size: 15px; }
@@ -7424,5 +7424,26 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 .workout-combo-letters button.is-done[aria-current="true"] { box-shadow: 0 0 0 2px #ffdca6; }
 .workout-combo-track { display: flex; align-items: flex-start; gap: 10px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; padding-right: 12px; }
 .workout-combo-track::-webkit-scrollbar { display: none; }
-.workout-flow .workout-combo-track .workout-exercise { flex: 0 0 calc(100% - 26px); min-width: 0; margin: 0; scroll-snap-align: start; content-visibility: visible; }
-@media (min-width: 900px) { .workout-flow .workout-combo-track .workout-exercise { flex-basis: calc(50% - 11px); } }
+.workout-flow .workout-combo-track .workout-exercise { flex: 0 0 calc(100% - 20px); min-width: 0; margin: 0; scroll-snap-align: start; content-visibility: visible; }
+/* O cartão do combinado é mais estreito: devolve espaço para peso e repetições caberem. */
+.v3-page .workout-combo-track .workout-exercise-content { margin-inline: 8px; }
+.workout-combo-track .workout-exercise-toggle { padding: 14px 12px; }
+/* Carga com decimal (102,5) precisa de mais espaço que repetições. */
+.v3-page .workout-flow :is(.workout-set-labels, .workout-set) { grid-template-columns: 22px minmax(0, 1.25fr) minmax(0, 1fr) 48px; gap: 5px; }
+.v3-page .workout-flow .workout-combo-track .workout-stepper { grid-template-columns: 27px minmax(0, 1fr) 27px; }
+.v3-page .workout-flow .workout-combo-track .workout-stepper button { width: 27px; }
+@media (max-width: 380px) {
+  .v3-page .workout-flow .workout-stepper { grid-template-columns: 26px minmax(0, 1fr) 26px; }
+  .v3-page .workout-flow .workout-stepper button { width: 26px; }
+  .v3-page .workout-flow .workout-stepper input { font-size: 15px; }
+}
+.exercise-kind { display: grid; gap: 10px; padding: 14px; border: 1px solid #5a4630; border-radius: 14px; background: #14100b; }
+.exercise-kind > strong { color: #f4efe8; font-size: 16px; }
+.exercise-kind > p { margin: 0; color: #d8cfc2; font-size: 13px; }
+.exercise-kind > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.exercise-kind button { display: grid; align-content: start; gap: 6px; min-height: 84px; padding: 12px; border: 1px solid #c79a5b; border-radius: 12px; background: #2a1d10; color: #ffdca6; text-align: left; }
+.exercise-kind button span { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 700; }
+.exercise-kind button small { color: #e6d6bf; font-size: 12px; line-height: 1.35; letter-spacing: 0; }
+.exercise-kind button.is-primary { background: #d9a55f; color: #1a1208; }
+.exercise-kind button.is-primary small { color: #2c1f0f; }
+.exercise-kind button:focus-visible { outline: 2px solid #ffdca6; outline-offset: 2px; }

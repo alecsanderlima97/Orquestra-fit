@@ -24,7 +24,7 @@ import { CentralAdminPanel } from "@/components/admin/central-admin-panel";
 import type { ExerciseAnatomyData } from "@/components/workouts/exercise-anatomy-view";
 import { auth, db, functions, storage } from "@/lib/firebase/client";
 import { createSessionClock } from "@/lib/workouts/session-clock";
-import { MAX_COMBO, TRAINING_METHODS, comboAt, comboStep, toggleCombo, trainingMethod } from "@/lib/workouts/methods";
+import { MAX_COMBO, TRAINING_METHODS, comboAt, comboName, comboStep, toggleCombo, trainingMethod } from "@/lib/workouts/methods";
 import { parseWorkoutProgress, progressForWorkout, type WorkoutProgress } from "@/lib/workouts/session-progress";
 import { nextPendingExercise } from "@/lib/workouts/session-navigation";
 import { exerciseMetricLabels, type ExerciseMetricSource } from "@/lib/workouts/exercise-metrics";
@@ -3708,8 +3708,8 @@ async function loadMovements() {
   return movementCatalog;
 }
 
-function MovementPicker({ exercises, selected, workoutCode, replacing, onClose, onAdd }: {
-  exercises: ExerciseRecord[]; selected: string[]; workoutCode: string; replacing?: ExerciseRecord;
+function MovementPicker({ exercises, selected, workoutCode, replacing, comboPosition, onClose, onAdd }: {
+  exercises: ExerciseRecord[]; selected: string[]; workoutCode: string; replacing?: ExerciseRecord; comboPosition?: number;
   onClose: () => void; onAdd: (exercise: ExerciseRecord, params: ReturnType<typeof defaultExerciseDetails>) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
@@ -3765,7 +3765,7 @@ function MovementPicker({ exercises, selected, workoutCode, replacing, onClose, 
   }
   const metrics = choice && exerciseMetricLabels(choice.exercise);
   return <dialog ref={modal} aria-label="Adicionar exercício" className="movement-dialog" onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <header><div><small>Treino {workoutCode}</small><h3>{choice ? "Ajustar exercício" : replacing ? "Substituir " + replacing.name : "Adicionar exercício"}</h3></div>
+    <header><div><small>Treino {workoutCode}{comboPosition ? ` · Combinado, exercício ${comboPosition}` : ""}</small><h3>{choice ? "Ajustar exercício" : replacing ? "Substituir " + replacing.name : comboPosition ? `Escolha o ${comboPosition}º exercício` : "Adicionar exercício"}</h3></div>
       <button type="button" aria-label="Fechar" onClick={onClose}><X /></button></header>
     {choice && metrics ? <>
       <div className="movement-fields">
@@ -4396,6 +4396,8 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   const [workoutCode, setWorkoutCode] = useState("A");
   const [drafts, setDrafts] = useState<WorkoutRecord[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [comboDraftId, setComboDraftId] = useState<string | null>(null);
+  const comboDraftCount = comboDraftId ? selectedExercises.filter((id) => exerciseDetails[id]?.comboId === comboDraftId).length : 0;
   const [replacing, setReplacing] = useState<ExerciseRecord>();
   const [customExercises, setCustomExercises] = useState<ExerciseRecord[]>([]);
   const [gallery, setGallery] = useState<GalleryWorkout[]>([]);
@@ -4484,6 +4486,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   });
   const codeWorkout = (value: string) => drafts.find((row) => normalizeWorkoutCode(row.workoutCode, row.name) === value) ?? studentWeek.find((row) => normalizeWorkoutCode(row.workoutCode, row.name) === value);
   function resetDay() {
+    setComboDraftId(null);
     setCategory(""); setFromGallery(false); setGalleryOpen(false); setCustomExercises([]); setSelectedExercises([]); setExerciseDetails({}); setEditingWorkoutId(null); setEditingGalleryId(null);
     setWorkoutName("Treino A"); setWorkoutLevel("Fundação"); setWorkoutCode("A"); setBuilderStep(0);
   }
@@ -4824,6 +4827,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
   }
 
   function swapExercise(exercise: ExerciseRecord) {
+    setComboDraftId(null);
     setReplacing(exercise);
     setPickerOpen(true);
   }
@@ -5060,8 +5064,12 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
               <label>Identificação do treino<select value={workoutCode} disabled={!!editingWorkoutId} onChange={(e) => { setWorkoutCode(e.target.value); if (!workoutName || /^Treino [A-Z]$/.test(workoutName)) setWorkoutName(`Treino ${e.target.value}`); }}>
                 {workoutCodeOptions.map((value) => <option key={value} value={value}>Treino {value}</option>)}
               </select><small>O aluno pode executar este treino em qualquer dia.</small></label>
-              <button className="detail-save add-exercise-trigger" type="button" onClick={() => setPickerOpen(true)}><Plus size={16} /> Adicionar exercício</button>
             </div>
+            {comboDraftId && comboDraftCount > 0 && !pickerOpen
+              ? <div className="exercise-kind" role="status"><strong>{comboName(comboDraftCount)} com {comboDraftCount} exercícios</strong><p>Quer juntar mais um neste combinado?</p>
+                <div><button type="button" onClick={() => setPickerOpen(true)}><span>Juntar mais um</span><small>Até {MAX_COMBO} exercícios</small></button><button type="button" className="is-primary" onClick={() => setComboDraftId(null)}><span>Pronto</span><small>Fechar o combinado</small></button></div></div>
+              : <div className="exercise-kind"><strong>{selectedExercises.length ? "Como será o próximo exercício?" : "Como será o primeiro exercício?"}</strong>
+                <div><button type="button" onClick={() => { setComboDraftId(null); setPickerOpen(true); }}><span><Plus size={16} aria-hidden="true" /> Normal</span><small>Um exercício, com descanso entre as séries</small></button><button type="button" onClick={() => { setComboDraftId(crypto.randomUUID()); setPickerOpen(true); }}><span><Plus size={16} aria-hidden="true" /> Combinado</span><small>2 a {MAX_COMBO} seguidos, descanso só no fim (bi-set, tri-set)</small></button></div></div>}
             {studentId && <strong>{students.find((s) => s.id === studentId)?.name}</strong>}
             {fromGallery && <small>{editingGalleryId ? "Você está editando o modelo original da galeria." : "Você está editando uma cópia. O modelo da galeria permanece igual."}</small>}
             <WorkoutComposition exercises={availableExercises} selectedExercises={selectedExercises} exerciseDetails={exerciseDetails} saving={saving} revealKey={0} onSwap={swapExercise} onPreview={() => { if (!selectedExercises.length) { onFeedback("Adicione um exercício para abrir a prévia."); return; } setWorkoutPreview({ title: workoutName.trim() || "Treino em montagem", selectedExercises: [...selectedExercises], exerciseDetails: { ...exerciseDetails } }); }} onParameterChange={updateExerciseParameter} onMethodChange={updateExerciseMethod} onToggleCombo={toggleExerciseCombo} onRemove={toggleExercise} onReorder={reorderSelectedExercises} />
@@ -5100,18 +5108,27 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     }} onRemoveWorkout={(row) => { if (drafts.some((draft) => draft.id === row.id)) onFeedback("Descarte o rascunho antes de excluir."); else void removeWorkout(row); }} onPreviewWorkout={previewWorkout} onPrintWorkout={recordPrintedAttendance} /><PublishedWorkoutGallery gallery={gallery} onEdit={editSavedWorkout} onRemove={removeGalleryWorkout} /></div>}
     {editingExerciseId && <button className="gif-catalog-launcher" type="button" onClick={() => setGifCatalogOpen(true)}>Escolher GIF do catálogo</button>}
     <GifCatalogPicker open={gifCatalogOpen} initialQuery={gifCatalogQuery(exerciseName, muscleGroup)} initialEquipment={gifCatalogFilters(exerciseName, muscleGroup).equipment} initialMuscle={gifCatalogFilters(exerciseName, muscleGroup).muscle} links={links} editingId={editingExerciseId} onClose={() => { setGifCatalogOpen(false); }} onSelect={chooseGifFromCatalog} />
-    {pickerOpen && <MovementPicker exercises={exercises} workoutCode={workoutCode} selected={selectedExercises} replacing={replacing} onClose={() => { setReplacing(undefined); setPickerOpen(false); }} onAdd={(exercise, params) => {
+    {pickerOpen && <MovementPicker key={comboDraftId ? `${comboDraftId}-${comboDraftCount}` : "single"} exercises={exercises} workoutCode={workoutCode} selected={selectedExercises} replacing={replacing} comboPosition={comboDraftId && !replacing ? comboDraftCount + 1 : undefined} onClose={() => {
+      if (comboDraftId && !replacing && comboDraftCount < 2) { if (comboDraftCount === 1) onFeedback("Ficou só um exercício: ele entrou como normal."); setComboDraftId(null); }
+      setReplacing(undefined); setPickerOpen(false);
+    }} onAdd={(exercise, params) => {
       setCustomExercises((rows) => [exercise, ...rows.filter((row) => row.id !== exercise.id)]);
-      setSelectedExercises((ids) => replacing ? ids.map((id) => id === replacing.id ? exercise.id : id) : [...ids, exercise.id]);
+      const comboId = replacing ? undefined : comboDraftId ?? undefined;
+      // O combinado fica junto mesmo se a lista foi reorganizada no meio da montagem.
+      const lastMember = comboId ? selectedExercises.findLastIndex((id) => exerciseDetails[id]?.comboId === comboId) : -1;
+      setSelectedExercises((ids) => replacing ? ids.map((id) => id === replacing.id ? exercise.id : id) : lastMember < 0 ? [...ids, exercise.id] : [...ids.slice(0, lastMember + 1), exercise.id, ...ids.slice(lastMember + 1)]);
       setExerciseDetails((current) => {
         const replaced = replacing ? current[replacing.id] : undefined;
-        const next = { ...current, [exercise.id]: { ...params, comboId: replaced?.comboId, method: replaced?.method } };
+        const next = { ...current, [exercise.id]: { ...params, comboId: replaced?.comboId ?? comboId, method: replaced?.method } };
         if (replacing) delete next[replacing.id];
         return next;
       });
       setReplacing(undefined);
       if (!category) setCategory(exercise.muscleGroup);
       if (!workoutName || /^Treino [A-Z]$/.test(workoutName)) setWorkoutName(`Treino ${workoutCode}`);
+      // Primeiro do combinado: a escolha do segundo abre em seguida.
+      if (comboId && comboDraftCount === 0) return;
+      if (comboId && comboDraftCount + 1 >= MAX_COMBO) setComboDraftId(null);
       setPickerOpen(false);
     }} />}
     {exercisePreview && <ExercisePreviewModal exercise={exercisePreview.exercise} detail={exercisePreview.detail} onClose={() => setExercisePreview(null)} />}
