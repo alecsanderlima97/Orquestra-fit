@@ -76,7 +76,12 @@ function accountName(displayName: string | null, email: string | null) {
 }
 
 function firstName(displayName: string | null, email: string | null) {
-  return accountName(displayName, email).split(/\s+/)[0];
+  // Saudação: contas ativadas por CPF têm nome técnico ("CPF 1234") e e-mail interno.
+  const name = displayName?.trim();
+  const usableName = name && !/^CPF \d{4}$/i.test(name) ? name : null;
+  const usableEmail = email && !/@cpf\.accounts\.orquestra-fit\.local$/i.test(email) ? email : null;
+  if (!usableName && !usableEmail) return "Aluno";
+  return accountName(usableName, usableEmail).split(/\s+/)[0];
 }
 
 function displayWorkoutName(name: string) {
@@ -1442,8 +1447,23 @@ function usePrintedWorkoutAttendance(onFeedback?: (message: string) => void) {
   }, [access, onFeedback]);
 }
 
+/** Nome do aluno como a academia cadastrou (o nome da conta de login pode ser técnico, como "CPF 1234"). */
+function useMemberDisplayName() {
+  const access = useAccess();
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    if (!db || !access.academyId || !access.userId) return;
+    return onSnapshot(doc(db, "academies", access.academyId, "members", access.userId), (snapshot) => {
+      const value = snapshot.data()?.displayName;
+      setName(typeof value === "string" && value.trim() ? value.trim() : null);
+    }, () => undefined);
+  }, [access.academyId, access.userId]);
+  return name;
+}
+
 function StudentHome({ onStart, onEvolution, onViewWorkouts }: { onStart: (workout?: WorkoutRecord) => void; onEvolution: () => void; onViewWorkouts: () => void }) {
   const access = useAccess();
+  const memberName = useMemberDisplayName();
   const { workouts, loading } = useStudentPublishedWorkouts();
   const executions = useStudentWorkoutExecutions();
   const inProgressId = typeof window === "undefined" ? null : window.sessionStorage.getItem(workoutInProgressKey(access.academyId, access.userId));
@@ -1468,7 +1488,7 @@ function StudentHome({ onStart, onEvolution, onViewWorkouts }: { onStart: (worko
   return (
     <div className="student-view home-view">
       <section className="welcome-row">
-        <div><p>{brazilLongDate()}</p><h1>{brazilGreeting()}, {firstName(access.user.displayName, access.user.email)}.</h1><span>Seu ritmo começa aqui.</span></div>
+        <div><p>{brazilLongDate()}</p><h1>{brazilGreeting()}, {firstName(memberName || access.user.displayName, access.user.email)}.</h1><span>Seu ritmo começa aqui.</span></div>
         <div className="streak" aria-label="Sequência de treinos"><Flame size={20} /><strong>{executions.length ? streakDays : "—"}</strong><small>{executions.length ? `${streakDays === 1 ? "dia" : "dias"} de sequência` : "sem histórico"}</small></div>
       </section>
 
