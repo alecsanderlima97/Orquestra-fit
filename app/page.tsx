@@ -25,6 +25,7 @@ import type { ExerciseAnatomyData } from "@/components/workouts/exercise-anatomy
 import { auth, db, functions, storage } from "@/lib/firebase/client";
 import { createSessionClock } from "@/lib/workouts/session-clock";
 import { MAX_COMBO, TRAINING_METHODS, comboAt, comboStep, toggleCombo, trainingMethod } from "@/lib/workouts/methods";
+import { parseWorkoutProgress, progressForWorkout, type WorkoutProgress } from "@/lib/workouts/session-progress";
 import { nextPendingExercise } from "@/lib/workouts/session-navigation";
 import { exerciseMetricLabels, type ExerciseMetricSource } from "@/lib/workouts/exercise-metrics";
 import { verifiedFemaleGifUrls } from "@/lib/workouts/verified-female-gifs";
@@ -123,24 +124,27 @@ function notificationReadId(userId: string, notificationId: string) {
   return `${userId}-${notificationId}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 140);
 }
 
-function workoutInProgressKey(academyId: string, userId: string) {
-  return `orquestra-fit:${academyId}:workout-in-progress:${userId}`;
-}
-
-type WorkoutProgressSnapshot = { workoutId: string; completedSets: string[]; setValues: Record<string, { load: string; reps: string }>; seconds: number };
-
 function workoutProgressKey(academyId: string, userId: string) {
-  return `${workoutInProgressKey(academyId, userId)}:state`;
+  return `orquestra-fit:${academyId}:workout-in-progress:${userId}:state`;
 }
 
-function readWorkoutProgress(academyId: string, userId: string, workoutId?: string) {
+function workoutExerciseKey(workout?: Pick<WorkoutRecord, "exerciseDetails"> | null) {
+  return (workout?.exerciseDetails ?? []).map((exercise) => exercise.exerciseId).filter(Boolean).join("|");
+}
+
+function readWorkoutProgress(academyId: string, userId: string) {
   try {
-    const raw = window.sessionStorage.getItem(workoutProgressKey(academyId, userId));
-    const value = raw ? JSON.parse(raw) as WorkoutProgressSnapshot : null;
-    return value && (!workoutId || value.workoutId === workoutId) ? value : null;
+    return parseWorkoutProgress(window.localStorage.getItem(workoutProgressKey(academyId, userId)));
   } catch {
     return null;
   }
+}
+
+function writeWorkoutProgress(academyId: string, userId: string, progress: WorkoutProgress | null) {
+  try {
+    if (progress) window.localStorage.setItem(workoutProgressKey(academyId, userId), JSON.stringify(progress));
+    else window.localStorage.removeItem(workoutProgressKey(academyId, userId));
+  } catch { /* aparelho sem espaço ou armazenamento bloqueado: o treino segue na tela */ }
 }
 
 /** Leva o foco ao primeiro campo do formulário ao lado da lista vazia (telas de cadastro). */
@@ -953,6 +957,7 @@ export default function Home() {
   const [sessionOpen, setSessionOpen] = useState(false);
   const [activeWorkout, setActiveWorkout] = useState<WorkoutRecord | null>(null);
   const [activeWorkoutId, setActiveWorkoutId] = useState<string | null>(null);
+  const [resumeWorkoutId, setResumeWorkoutId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canSwitchRole = access.accountType === "developer";
@@ -991,7 +996,9 @@ export default function Home() {
   }, [role, activeTab, sessionOpen]);
 
   useEffect(() => {
-    setActiveWorkoutId(window.sessionStorage.getItem(workoutInProgressKey(access.academyId, access.userId)));
+    const progress = readWorkoutProgress(access.academyId, access.userId);
+    setActiveWorkoutId(progress?.workoutId ?? null);
+    setResumeWorkoutId(progress?.open ? progress.workoutId : null);
   }, [access.academyId, access.userId]);
 
   function announce(message: string) {
@@ -1007,19 +1014,26 @@ export default function Home() {
     if (workout?.isLocked) return;
     setActiveWorkout(workout ?? null);
     setActiveWorkoutId(workout?.id ?? null);
-    if (workout) window.sessionStorage.setItem(workoutInProgressKey(access.academyId, access.userId), workout.id);
+    setResumeWorkoutId(null);
     setSessionOpen(true);
   }
 
   function finishStudentWorkout() {
-    window.sessionStorage.removeItem(workoutInProgressKey(access.academyId, access.userId));
-    window.sessionStorage.removeItem(workoutProgressKey(access.academyId, access.userId));
+    writeWorkoutProgress(access.academyId, access.userId, null);
     setActiveWorkoutId(null);
     setActiveWorkout(null);
     setSessionOpen(false);
   }
 
+  function leaveStudentWorkout() {
+    const progress = readWorkoutProgress(access.academyId, access.userId);
+    if (progress) writeWorkoutProgress(access.academyId, access.userId, { ...progress, open: false });
+    setSessionOpen(false);
+    navigateStudentTab("treinos");
+  }
+
   function navigateStudentTab(tab: StudentTab) {
+    setResumeWorkoutId(null);
     startStudentNavigation(() => setActiveTab(tab));
   }
 
@@ -1045,14 +1059,14 @@ export default function Home() {
           {sessionOpen ? (
             <WorkoutSession
               workout={activeWorkout ?? undefined}
-              onBack={() => { setSessionOpen(false); navigateStudentTab("treinos"); }}
+              onBack={leaveStudentWorkout}
               onCompleted={finishStudentWorkout}
             />
           ) : (
             <>
               <StudentHeader />
               <div className="student-scroll">
-                {activeTab === "inicio" && <StudentHome onStart={startStudentWorkout} onEvolution={() => navigateStudentTab("evolucao")} onViewWorkouts={() => navigateStudentTab("treinos")} />}
+                {activeTab === "inicio" && <StudentHome resumeWorkoutId={resumeWorkoutId} onStart={startStudentWorkout} onEvolution={() => navigateStudentTab("evolucao")} onViewWorkouts={() => navigateStudentTab("treinos")} />}
                 {activeTab === "treinos" && <WorkoutLibrary activeWorkoutId={activeWorkout?.id ?? activeWorkoutId} onStart={startStudentWorkout} />}
                 {activeTab === "evolucao" && <Evolution />}
                 {activeTab === "agenda" && <Agenda />}
@@ -1465,12 +1479,18 @@ function useMemberDisplayName() {
   return name;
 }
 
-function StudentHome({ onStart, onEvolution, onViewWorkouts }: { onStart: (workout?: WorkoutRecord) => void; onEvolution: () => void; onViewWorkouts: () => void }) {
+function StudentHome({ resumeWorkoutId, onStart, onEvolution, onViewWorkouts }: { resumeWorkoutId: string | null; onStart: (workout?: WorkoutRecord) => void; onEvolution: () => void; onViewWorkouts: () => void }) {
   const access = useAccess();
   const memberName = useMemberDisplayName();
   const { workouts, loading } = useStudentPublishedWorkouts();
   const executions = useStudentWorkoutExecutions();
-  const inProgressId = typeof window === "undefined" ? null : window.sessionStorage.getItem(workoutInProgressKey(access.academyId, access.userId));
+  const inProgressId = typeof window === "undefined" ? null : readWorkoutProgress(access.academyId, access.userId)?.workoutId ?? null;
+  // O celular encerrou o app no meio do treino (ligação, mensagem): volta direto para ele.
+  const resumeWorkout = resumeWorkoutId ? workouts.find((item) => item.id === resumeWorkoutId && !item.isLocked) : undefined;
+  useEffect(() => {
+    if (resumeWorkout) onStart(resumeWorkout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumeWorkout?.id]);
   const orderedStudentWorkouts = [...workouts].sort(compareWorkoutsByCode);
   const completedWorkoutIds = new Set(executions.map((execution) => execution.workoutId));
   const workout = orderedStudentWorkouts.find((item) => item.id === inProgressId && !item.isLocked) ?? orderedStudentWorkouts.find((item) => !item.isLocked && !completedWorkoutIds.has(item.id)) ?? orderedStudentWorkouts.find((item) => !item.isLocked);
@@ -2289,7 +2309,7 @@ function MachineQrReader({ exercises, onClose, onSelect }: { exercises: SessionE
 function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRecord; onBack: () => void; onCompleted: () => void }) {
   const access = useAccess();
   const feedback = useFeedback();
-  const persistedProgress = useMemo(() => typeof window === "undefined" ? null : readWorkoutProgress(access.academyId, access.userId, workout?.id), [access.academyId, access.userId, workout?.id]);
+  const persistedProgress = useMemo(() => typeof window === "undefined" ? null : progressForWorkout(readWorkoutProgress(access.academyId, access.userId), workout?.id, workoutExerciseKey(workout)), [access.academyId, access.userId, workout]);
   const [clock] = useState(() => createSessionClock(persistedProgress?.seconds ?? 0));
   const [completedSets, setCompletedSets] = useState<string[]>(() => persistedProgress?.completedSets ?? []);
   const [machineReaderOpen, setMachineReaderOpen] = useState(false);
@@ -2301,12 +2321,12 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
   const [exerciseMedia, setExerciseMedia] = useState<Record<string, Pick<ExerciseRecord, "name" | "gifUrl" | "gifMaleUrl" | "gifFemaleUrl" | "gifMalePath" | "gifFemalePath" | "gifPath" | "gifOptimizedUrl" | "gifOptimizedPath" | "gifMaleOptimizedUrl" | "gifMaleOptimizedPath" | "gifFemaleOptimizedUrl" | "gifFemaleOptimizedPath">>>({});
   const [gifPreparation, setGifPreparation] = useState<Record<string, "loading" | "ready" | "failed">>({});
   const sessionMounted = useRef(true);
-  const [openExerciseIndex, setOpenExerciseIndex] = useState<number | null>(null);
-  const [restTimer, setRestTimer] = useState<{ exerciseIndex: number; total: number; endsAt: number } | null>(null);
+  const [openExerciseIndex, setOpenExerciseIndex] = useState<number | null>(() => persistedProgress?.openIndex ?? null);
+  const [restTimer, setRestTimer] = useState<WorkoutProgress["rest"]>(() => persistedProgress?.rest ?? null);
   const [completionSummary, setCompletionSummary] = useState<WorkoutCompletionSummary | null>(null);
   const closeAnatomy = useCallback(() => setAnatomyExercise(null), []);
   useEffect(() => () => { sessionMounted.current = false; }, []);
-  const exerciseIdsKey = (workout?.exerciseDetails ?? []).map((exercise) => exercise.exerciseId).filter(Boolean).join("|");
+  const exerciseIdsKey = workoutExerciseKey(workout);
   const exercises = useMemo<SessionExercise[]>(() => workout?.exerciseDetails?.length ? workout.exerciseDetails.map((exercise) => { const currentMedia = exerciseMedia[exercise.exerciseId] ?? {}; const metricMode = exerciseMetricLabels(exercise).mode; const defaults = defaultExerciseDetails(exercise); const merged = { ...exercise, ...currentMedia, name: exercise.name }; const directGif = exerciseGifSource(merged, anatomyProfile); const hasStoredGif = Boolean(merged.gifPath || merged.gifMalePath || merged.gifFemalePath || currentMedia.gifPath); const preparation = gifPreparation[exercise.exerciseId]; const gifLoading = Boolean(db && functions && hasStoredGif && !directGif && !merged.gifOptimizedUrl && !merged.gifMaleOptimizedUrl && !merged.gifFemaleOptimizedUrl && preparation !== "failed"); return { name: exercise.name, comboId: exercise.comboId, method: exercise.method, group: exercise.muscleGroup || "Treino", secondaryMuscles: exercise.secondaryMuscles, anatomyRegion: exercise.anatomyRegion, bodyRegion: exercise.bodyRegion, instructions: exercise.instructions, videoUrl: exercise.videoUrl, gifUrl: directGif, gifLoading, equipmentName: exercise.equipmentName || equipmentForExercise(exercise.name), machineCode: exercise.machineCode, metricMode, sets: Number(exercise.sets) || Number(defaults.sets) || 1, reps: exercise.reps || defaults.reps, load: exercise.load || defaults.load, rest: `${exercise.rest || defaults.rest} s` }; }) : workoutPlan.map((exercise) => ({ ...exercise, metricMode: exerciseMetricLabels(exercise).mode })), [workout, exerciseMedia, anatomyProfile, gifPreparation]);
   const totalSets = exercises.reduce((sum, item) => sum + item.sets, 0);
   const previousExecutions = useStudentWorkoutExecutions();
@@ -2318,12 +2338,15 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
     if (completionSummary) clock.stop();
   }, [completionSummary, clock]);
   useEffect(() => {
-    if (!workout || completionSummary) return;
-    const persist = () => window.sessionStorage.setItem(workoutProgressKey(access.academyId, access.userId), JSON.stringify({ workoutId: workout.id, completedSets, setValues, seconds: clock.getSeconds() } satisfies WorkoutProgressSnapshot));
+    if (!workout) return;
+    // Treino concluído e registrado: apaga, para não reabrir e gravar duas vezes.
+    if (completionSummary) { writeWorkoutProgress(access.academyId, access.userId, null); return; }
+    const persist = () => writeWorkoutProgress(access.academyId, access.userId, { workoutId: workout.id, exerciseKey: exerciseIdsKey, completedSets, setValues, seconds: clock.getSeconds(), openIndex: openExerciseIndex, rest: restTimer, open: true, savedAt: Date.now() });
     persist();
     const timer = window.setInterval(persist, 5000);
-    return () => window.clearInterval(timer);
-  }, [access.academyId, access.userId, completedSets, completionSummary, setValues, workout, clock]);
+    window.addEventListener("pagehide", persist);
+    return () => { window.clearInterval(timer); window.removeEventListener("pagehide", persist); };
+  }, [access.academyId, access.userId, completedSets, completionSummary, exerciseIdsKey, openExerciseIndex, restTimer, setValues, workout, clock]);
   useEffect(() => {
     const studentId = localStudentId(access.academyId, access.userId);
     const setProfile = (value?: string) => setAnatomyProfile(value === "feminino" ? "feminino" : "masculino");
