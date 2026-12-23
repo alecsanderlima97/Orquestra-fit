@@ -102,9 +102,9 @@ export function WorkoutCelebration({ firstName, workoutName, durationLabel, comp
     <canvas ref={canvasRef} className="workout-celebration-fireworks" aria-hidden="true" />
     <section className="workout-celebration-sheet">
       <div className="workout-celebration-badge" aria-hidden="true"><Trophy /></div>
-      <small>MISSÃO CUMPRIDA</small>
+      <small>TREINO CONCLUÍDO</small>
       <h2 id="workout-celebration-title">Parabéns, {firstName}!</h2>
-      <p>{workoutName} concluído · {durationLabel} · {completedSets} séries</p>
+      <p>{workoutName} · {durationLabel} · {completedSets} séries</p>
 
       <div className="workout-celebration-energy" aria-label={`Evolução da semana: ${Math.min(done, goal)} de ${goal} treinos`}>
         <div className="workout-celebration-energy-head">
