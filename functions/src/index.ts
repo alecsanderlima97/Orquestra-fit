@@ -13,7 +13,7 @@ import { enrollmentWrites } from "./enrollment.js";
 import { chargeHasActivity, registrationCoversCycle, decidePendingPlanCharges } from "./pending-plan.js";
 import { isPaymentMethod, planInstallments, planPartialPayment } from "./charge-payments.js";
 import { applyDiscount, normalizeDiscount } from "./discount.js";
-import { duplicateStudentCpf, normalizeStudentCpf } from "./student-cpf.js";
+import { cpfClaimIsHeld, duplicateStudentCpf, normalizeStudentCpf } from "./student-cpf.js";
 import { decidePlanChangeCharges, type PlanChangeCharge, type PlanChangeDecision } from "./plan-change.js";
 import { decideDueDateMove } from "./due-date-change.js";
 import { CLIENT_ERROR_HOURLY_LIMIT, loginCounterField, sanitizeClientError } from "./client-errors.js";
@@ -2037,7 +2037,17 @@ export const createMemberInvitation = onCall({ region }, async (request) => {
     if (latestCode.exists) throw new HttpsError("already-exists", "Este código já foi usado. Tente novamente.");
     if (cpfClaim && normalizedCpf) {
       const claim = await transaction.get(cpfClaim);
-      if (claim.exists && claim.data()?.codeId !== codeId) throw new HttpsError("already-exists", "Este CPF já está em uso.");
+      if (claim.exists && claim.data()?.codeId !== codeId) {
+        const oldCodeId = claim.data()?.codeId;
+        if (typeof oldCodeId !== "string" || !oldCodeId || oldCodeId.includes("/")) throw new HttpsError("already-exists", "Este CPF já está em uso.");
+        const [oldCode, oldPending] = await Promise.all([
+          transaction.get(firestore.doc(`accessCodes/${oldCodeId}`)),
+          transaction.get(firestore.doc(`academies/${academyId}/pendingStudents/${oldCodeId}`)),
+        ]);
+        if (cpfClaimIsHeld(oldCode.data(), oldPending.exists)) throw new HttpsError("already-exists", "Este CPF já está em uso.");
+        // Convite anterior cancelado: a reserva passa para o cadastro novo.
+        transaction.update(cpfClaim, { codeId, cpf: normalizedCpf, reclaimedAt: now });
+      }
       if (!claim.exists) transaction.create(cpfClaim, { codeId, cpf: normalizedCpf, createdAt: now });
     }
     const codeData: Record<string, unknown> = {

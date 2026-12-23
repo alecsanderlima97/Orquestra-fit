@@ -18,3 +18,15 @@ export function duplicateStudentCpf(
     pending.some((row) => row.id !== codeId && matches(row.cpf)) ||
     invitations.some((row) => row.id !== codeId && row.active === true && row.role === "student" && matches(row.cpf));
 }
+
+/**
+ * A reserva de CPF aponta para um convite. Convite cancelado ou arquivado deixa
+ * a reserva órfã: só convite ativo ou pré-cadastro existente mantém o CPF ocupado.
+ * Aluno já ativo é conferido à parte, por duplicateStudentCpf.
+ */
+export function cpfClaimIsHeld(
+  invitation: { active?: unknown } | null | undefined,
+  hasPendingStudent: boolean,
+): boolean {
+  return invitation?.active === true || hasPendingStudent;
+}
