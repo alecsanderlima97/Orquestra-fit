@@ -43,7 +43,7 @@ import { planInstallments, planPartialPayment, suggestInstallments } from "@/lib
 import { chargeBelongsToStudent, isRegistrationCharge } from "@/lib/billing/student-charges";
 import { saoPauloToday, subscriptionSituation } from "@/lib/billing/subscription-status";
 import { normalizeUsername } from "@/lib/auth/username";
-import { isCpfDigits, normalizeCpfInput } from "@/lib/auth/cpf";
+import { cpfChangeNotice, cpfUsedToSignIn, isCpfDigits, normalizeCpfInput } from "@/lib/auth/cpf";
 import { errorReference, isSystemFailureMessage, withErrorReference } from "@/lib/errors/presentation";
 import { reportClientError } from "@/lib/errors/report-client-error";
 import { WorkoutCelebration } from "@/components/workouts/workout-celebration";
@@ -2649,6 +2649,7 @@ type RegisteredStudent = {
   username?: string | null;
   loginMethod?: StudentLoginMethod | null;
   loginIdentifier?: string | null;
+  cpfLogin?: boolean;
   phone?: string | null;
   cpf?: string | null;
   birthDate?: string | null;
@@ -3172,6 +3173,10 @@ function addPlanMonthsIso(startDate: string, months: number) {
   const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
   target.setUTCDate(Math.min(day, lastDay));
   return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}-${String(target.getUTCDate()).padStart(2, "0")}`;
+}
+
+function CpfChangeNotice({ text }: { text: string | null }) {
+  return <small className="cpf-change-notice" role="status">{text}</small>;
 }
 
 function maskCpf(value: string) {
@@ -6147,7 +6152,7 @@ function PendingStudentsPanel({ items, charges, academyId, plans, onFeedback, on
             <EnrollmentFields value={billing} change={setBilling} monthly={monthly} due={form.planEndsAt} charges={charges} code={item.id} />
             <label>Telefone / WhatsApp<input value={form.phone} onChange={(event) => setForm({ ...form, phone: maskPhone(event.target.value) })} inputMode="tel" placeholder="(00) 00000-0000" /></label>
             <label>E-mail<input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="nome@exemplo.com" /></label>
-            <label>CPF<input value={form.cpf} onChange={(event) => setForm({ ...form, cpf: maskCpf(event.target.value) })} inputMode="numeric" placeholder="000.000.000-00" /></label>
+            <label>CPF<input value={form.cpf} onChange={(event) => setForm({ ...form, cpf: maskCpf(event.target.value) })} inputMode="numeric" placeholder="000.000.000-00" /><CpfChangeNotice text={cpfChangeNotice({ previous: item.cpf, next: form.cpf, pendingActivation: true })} /></label>
             <label>Data de nascimento<input type="date" value={form.birthDate} onChange={(event) => setForm({ ...form, birthDate: event.target.value })} max={todayIso()} /></label>
             <label className="wide">Endereço<input value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="Rua, número, bairro e cidade" /></label>
             <label>ID no Control iD<input value={form.controlIdUserId} onChange={(event) => setForm({ ...form, controlIdUserId: event.target.value.replace(/\D/g, "") })} inputMode="numeric" placeholder="Mesmo ID do aparelho" /><small>Use o mesmo ID cadastrado no iDFace.</small></label>
@@ -6285,7 +6290,7 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
         const data = student.data() as Partial<RegisteredStudent> & { authUid?: string | null };
         const activationExpiresAt = firestoreDate(data.activationExpiresAt)?.toISOString() ?? (typeof data.activationExpiresAt === "string" ? data.activationExpiresAt : null);
         const pendingActivation = data.pendingActivation === true || data.registrationStatus === "activation_pending" || data.registrationStatus === "pending_completion";
-        return { activationCodeId: typeof data.activationCodeId === "string" ? data.activationCodeId : null, activationExpiresAt, activationExpired: Boolean(activationExpiresAt && new Date(activationExpiresAt).getTime() <= Date.now()), pendingActivation, registrationStatus: data.registrationStatus, registrationFee: data.registrationFee, discountType: data.discountType, discountValue: data.discountValue, id: student.id, userId: data.userId ?? data.authUid ?? student.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, loginEmail: data.loginEmail ?? null, username: data.username ?? null, loginMethod: data.loginMethod ?? null, loginIdentifier: data.loginIdentifier ?? null, phone: data.phone ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, plan: data.plan ?? "Sem plano", planId: data.planId ?? null, planPrice: data.planPrice ?? null, weeklyVisitLimit: typeof data.weeklyVisitLimit === "number" && Number.isInteger(data.weeklyVisitLimit) ? data.weeklyVisitLimit : null, dailyEntryLimit: typeof data.dailyEntryLimit === "number" && Number.isInteger(data.dailyEntryLimit) ? data.dailyEntryLimit : 1, allowedWeekdays: Array.isArray(data.allowedWeekdays) ? data.allowedWeekdays.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6) : [], planInterval: data.planInterval ?? null, initialDueDate: data.initialDueDate ?? null, nextBillingDate: data.nextBillingDate ?? null, accessBlocked: data.accessBlocked === true, accessOverrideChargeIds: Array.isArray(data.accessOverrideChargeIds) ? data.accessOverrideChargeIds : [], joinedAt: data.joinedAt ?? null, planStartedAt: data.planStartedAt ?? null, planEndsAt: data.planEndsAt ?? null, teacherId: data.teacherId ?? null, anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" : "masculino", approvedRank: normalizeStudentRank(data.approvedRank), rankApprovedAt: data.rankApprovedAt, rankApprovedBy: data.rankApprovedBy ?? null, controlIdUserId: typeof data.controlIdUserId === "number" ? data.controlIdUserId : null, controlIdAccessUnlimited: data.controlIdAccessUnlimited === true, faceEnrolled: data.faceEnrolled === true, controlIdSyncStatus: data.controlIdSyncStatus ?? null, lastAccessAt: data.lastAccessAt, archived: data.archived === true, active: data.active !== false };
+        return { activationCodeId: typeof data.activationCodeId === "string" ? data.activationCodeId : null, activationExpiresAt, activationExpired: Boolean(activationExpiresAt && new Date(activationExpiresAt).getTime() <= Date.now()), pendingActivation, registrationStatus: data.registrationStatus, registrationFee: data.registrationFee, discountType: data.discountType, discountValue: data.discountValue, id: student.id, userId: data.userId ?? data.authUid ?? student.id, name: data.name ?? "Aluno sem nome", email: data.email ?? null, loginEmail: data.loginEmail ?? null, username: data.username ?? null, loginMethod: data.loginMethod ?? null, loginIdentifier: data.loginIdentifier ?? null, cpfLogin: data.cpfLogin === true, phone: data.phone ?? null, cpf: data.cpf ?? null, birthDate: data.birthDate ?? null, plan: data.plan ?? "Sem plano", planId: data.planId ?? null, planPrice: data.planPrice ?? null, weeklyVisitLimit: typeof data.weeklyVisitLimit === "number" && Number.isInteger(data.weeklyVisitLimit) ? data.weeklyVisitLimit : null, dailyEntryLimit: typeof data.dailyEntryLimit === "number" && Number.isInteger(data.dailyEntryLimit) ? data.dailyEntryLimit : 1, allowedWeekdays: Array.isArray(data.allowedWeekdays) ? data.allowedWeekdays.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6) : [], planInterval: data.planInterval ?? null, initialDueDate: data.initialDueDate ?? null, nextBillingDate: data.nextBillingDate ?? null, accessBlocked: data.accessBlocked === true, accessOverrideChargeIds: Array.isArray(data.accessOverrideChargeIds) ? data.accessOverrideChargeIds : [], joinedAt: data.joinedAt ?? null, planStartedAt: data.planStartedAt ?? null, planEndsAt: data.planEndsAt ?? null, teacherId: data.teacherId ?? null, anatomyProfile: data.anatomyProfile === "feminino" ? "feminino" : "masculino", approvedRank: normalizeStudentRank(data.approvedRank), rankApprovedAt: data.rankApprovedAt, rankApprovedBy: data.rankApprovedBy ?? null, controlIdUserId: typeof data.controlIdUserId === "number" ? data.controlIdUserId : null, controlIdAccessUnlimited: data.controlIdAccessUnlimited === true, faceEnrolled: data.faceEnrolled === true, controlIdSyncStatus: data.controlIdSyncStatus ?? null, lastAccessAt: data.lastAccessAt, archived: data.archived === true, active: data.active !== false };
       }));
     }, (error) => console.error("Não foi possível carregar os alunos.", error));
     const unsubscribeCharges = access.role === "admin" ? onSnapshot(collection(db, "academies", access.academyId, "monthlyCharges"), (snapshot) => {
@@ -6607,12 +6612,16 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
     if (editName.trim().length < 2) { onFeedback("Informe o nome completo do aluno."); return; }
     if (!validEmail(editEmail.trim())) { onFeedback("Informe um e-mail válido ou deixe o campo vazio."); return; }
     const normalizedLoginUsername = normalizeUsername(editLoginUsername);
-    if (editLoginMethod === "username" && !/^[a-z0-9][a-z0-9._-]{2,30}$/.test(normalizedLoginUsername)) { onFeedback("Informe um usuário de 3 a 31 caracteres, sem espaços ou acentos."); return; }
-    if (editLoginMethod !== "username" && !validEmail(editLoginEmail.trim())) { onFeedback("Informe um e-mail válido para o acesso."); return; }
     const currentLoginMethod = selectedStudent.loginMethod ?? (selectedStudent.username ? "username" : selectedStudent.email ? "email_password" : "username");
+    // Quem entra por CPF não tem usuário nem e-mail de acesso. Se a gestão não
+    // mexeu no login, isso não pode impedir de salvar o restante do cadastro.
+    const loginUntouched = !selectedStudent.pendingActivation && editLoginMethod === currentLoginMethod && editLoginUsername === (selectedStudent.username ?? "") &&
+      editLoginEmail === (currentLoginMethod === "username" ? "" : selectedStudent.loginIdentifier ?? selectedStudent.email ?? "");
+    if (!loginUntouched && editLoginMethod === "username" && !/^[a-z0-9][a-z0-9._-]{2,30}$/.test(normalizedLoginUsername)) { onFeedback("Informe um usuário de 3 a 31 caracteres, sem espaços ou acentos."); return; }
+    if (!loginUntouched && editLoginMethod !== "username" && !validEmail(editLoginEmail.trim())) { onFeedback("Informe um e-mail válido para o acesso."); return; }
     const currentLoginIdentifier = selectedStudent.loginIdentifier ?? selectedStudent.username ?? selectedStudent.email ?? "";
     const nextLoginIdentifier = editLoginMethod === "username" ? normalizedLoginUsername : editLoginEmail.trim().toLowerCase();
-    const loginChanged = currentLoginMethod !== editLoginMethod || currentLoginIdentifier.toLowerCase() !== nextLoginIdentifier;
+    const loginChanged = !loginUntouched && (currentLoginMethod !== editLoginMethod || currentLoginIdentifier.toLowerCase() !== nextLoginIdentifier);
     const selectedBillingPlan = plans.find((plan) => plan.id === editPlan) ?? null;
     const planChanges = editPlan !== selectedStudent.planId ? {
       planId: selectedBillingPlan?.id ?? null,
@@ -7026,12 +7035,12 @@ function StudentsModule({ onNewStudent, onFeedback, onNavigate, initialSearch = 
                   <label>Nome completo<input value={editName} onChange={(event) => setEditName(capitalizeName(event.target.value))} autoComplete="name" required /></label>
                   <label>E-mail de contato<input type="email" value={editEmail} onChange={(event) => setEditEmail(event.target.value)} autoComplete="email" placeholder="E-mail opcional" /></label>
                   <label>Telefone<input value={editPhone} onChange={(event) => setEditPhone(maskPhone(event.target.value))} inputMode="tel" placeholder="(00) 00000-0000" /></label>
-                  <label>CPF<input value={editCpf} onChange={(event) => setEditCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /></label>
+                  <label>CPF<input value={editCpf} onChange={(event) => setEditCpf(maskCpf(event.target.value))} inputMode="numeric" placeholder="000.000.000-00" /><CpfChangeNotice text={cpfChangeNotice({ previous: selectedStudent.cpf, next: editCpf, signInCpf: cpfUsedToSignIn(selectedStudent), pendingActivation: selectedStudent.pendingActivation })} /></label>
                   <label>Data de nascimento<input type="date" value={editBirthDate} onChange={(event) => setEditBirthDate(event.target.value)} max={todayIso()} /><small>{calculateAge(editBirthDate) !== null ? `${calculateAge(editBirthDate)} anos` : "Usada para idade e mensagem de aniversário."}</small></label>
                   <label>Perfil anatômico<select value={editAnatomyProfile} onChange={(event) => setEditAnatomyProfile(event.target.value === "feminino" ? "feminino" : "masculino")}><option value="masculino">Masculino</option><option value="feminino">Feminino</option></select><small>Usado para mostrar o boneco correspondente no treino.</small></label>
                 </div>}
                 {studentEditTab === "access" && <div className="student-edit-tab-panel" role="tabpanel" aria-label="Acesso">
-                  <label>Forma de login<select value={editLoginMethod} onChange={(event) => setEditLoginMethod(event.target.value as StudentLoginMethod)}><option value="username">Usuário e senha</option><option value="email_password">E-mail e senha</option><option value="google">Conta Google</option></select><small>Você pode trocar usuário e e-mail em contas com senha. Uma conta Google continua vinculada à conta Google original.</small></label>
+                  <label>Forma de login<select value={editLoginMethod} onChange={(event) => setEditLoginMethod(event.target.value as StudentLoginMethod)}><option value="username">Usuário e senha</option><option value="email_password">E-mail e senha</option><option value="google">Conta Google</option></select><small>Você pode trocar usuário e e-mail em contas com senha. Uma conta Google continua vinculada à conta Google original.{cpfUsedToSignIn(selectedStudent) ? " Hoje este aluno entra com o CPF." : ""}</small></label>
                   {editLoginMethod === "username" ? <label>Usuário de acesso<input value={editLoginUsername} onChange={(event) => setEditLoginUsername(normalizeUsername(event.target.value))} autoComplete="username" placeholder="Ex.: joao.silva" /><small>3 a 31 caracteres, sem espaços ou acentos. A senha não é exibida nem armazenada nesta tela.</small></label> : <label>{editLoginMethod === "google" ? "E-mail da conta Google" : "E-mail de acesso"}<input type="email" value={editLoginEmail} onChange={(event) => setEditLoginEmail(event.target.value)} autoComplete="email" placeholder="aluno@exemplo.com" /><small>{editLoginMethod === "google" ? "Use o mesmo endereço da conta Google já vinculada ao aluno." : "O aluno continuará usando a senha atual. Se esquecer, use Redefinir senha abaixo."}</small></label>}
                 </div>}
                 {studentEditTab === "billing" && <div className="student-edit-tab-panel" role="tabpanel" aria-label="Plano e cobrança">
