@@ -15,6 +15,7 @@ import { isPaymentMethod, planInstallments, planPartialPayment } from "./charge-
 import { applyDiscount, normalizeDiscount } from "./discount.js";
 import { duplicateStudentCpf, normalizeStudentCpf } from "./student-cpf.js";
 import { decidePlanChangeCharges, type PlanChangeCharge, type PlanChangeDecision } from "./plan-change.js";
+import { decideDueDateMove } from "./due-date-change.js";
 import { CLIENT_ERROR_HOURLY_LIMIT, loginCounterField, sanitizeClientError } from "./client-errors.js";
 
 initializeApp({ storageBucket: "orquestra-fit.firebasestorage.app" });
@@ -983,7 +984,15 @@ async function queueControlIdStudentSyncForDevices(academyId: string, studentId:
     const created = await firestore.runTransaction(async (transaction) => {
       const current = await transaction.get(commandRef);
       const status = current.data()?.status;
-      if (status === "pending" || status === "claimed") return false;
+      // Comando ainda não buscado: leva os dados mais novos, senão a catraca
+      // receberia o nome ou o bloqueio antigo.
+      if (status === "pending") { transaction.update(commandRef, { payload, updatedAt: FieldValue.serverTimestamp() }); return true; }
+      if (status === "claimed") {
+        const sent = commandRecord(current.data()?.payload);
+        const unchanged = sent.name === payload.name && sent.active === payload.active;
+        // Sem o ID do equipamento, reenviar poderia duplicar o usuário nele.
+        if (unchanged || payload.deviceUserId === null) return false;
+      }
       transaction.set(commandRef, {
         type: "upsert_user",
         status: "pending",
@@ -2256,7 +2265,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
   const legacyCpfConflict = normalizedCpf && normalizedCpf !== initialOldCpf
     ? await hasLegacyStudentCpfConflict(academyId, normalizedCpf, initialCodeId)
     : false;
-  return firestore.runTransaction(async (transaction) => {
+  const saved = await firestore.runTransaction(async (transaction) => {
     const code = (await transaction.get(codeRef)).data();
     if (!code || (!activeId && (code.academyId !== academyId || code.role !== "student" || code.active !== true))) {
       throw new HttpsError("failed-precondition", "Cadastro não encontrado ou já ativado. Atualize a lista.");
@@ -2264,10 +2273,13 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
     const codeId = activeId ? (code.activationCodeId || activeId) : recordId;
     if (typeof codeId !== "string" || codeId.includes("/")) throw new HttpsError("invalid-argument", "Código inválido.");
     const pendingRef = academy.collection("pendingStudents").doc(codeId);
-    const [pendingSnap, chargesSnap, monthlySnap, feeSnap] = await Promise.all([
+    const [pendingSnap, chargesSnap, monthlySnap, feeSnap, studentChargesSnap] = await Promise.all([
       transaction.get(pendingRef), transaction.get(charges.where("accessCodeId", "==", codeId)),
       transaction.get(charges.doc("registration-" + codeId)), transaction.get(charges.doc("registration-fee-" + codeId)),
+      activeId ? transaction.get(charges.where("studentId", "==", activeId)) : Promise.resolve(null),
     ]);
+    // Todas as cobranças do aluno: as do convite e as criadas depois da ativação.
+    const allCharges = new Map([...chargesSnap.docs, ...(studentChargesSnap?.docs ?? [])].map((entry) => [entry.id, entry]));
     const monthly = monthlySnap.data();
     const fee = feeSnap.data();
     if ([monthly, fee].some((row) => row && ![codeId, activeId, code.userId].filter(Boolean).includes(row.studentId))) {
@@ -2279,6 +2291,8 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
     let firstDueDate = requestedPlanEndsAt ?? requestedDueDate ?? (typeof code.initialDueDate === "string" && code.initialDueDate ? code.initialDueDate : todayInSaoPaulo());
     const planStartedAt = requestedPlanStartedAt ?? (typeof code.planStartedAt === "string" && code.planStartedAt ? code.planStartedAt : firstDueDate);
     const planEndsAt = requestedPlanEndsAt ?? (typeof code.planEndsAt === "string" && code.planEndsAt ? code.planEndsAt : firstDueDate);
+    const previousDue = isoDate(code.planEndsAt) ?? isoDate(code.initialDueDate);
+    const dueDateChanged = planId !== null && requestedPlanEndsAt !== null && requestedPlanEndsAt !== previousDue;
     if (planEndsAt < planStartedAt) throw new HttpsError("invalid-argument", "O fim do plano não pode ser anterior ao início.");
     const feeAmount = Number(payload.registrationFee ?? code.registrationFee ?? 0);
     if (!Number.isFinite(feeAmount) || feeAmount < 0 || !Number.isSafeInteger(Math.round(feeAmount * 100))) throw new HttpsError("invalid-argument", "Matrícula inválida.");
@@ -2316,10 +2330,11 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
         registrationFee: chargeHasActivity(fee ?? null) ? Number(fee?.originalAmount ?? fee?.amount ?? code.registrationFee) : registrationFee };
       chargesPreserved = chargeHasActivity(monthly ?? null) || chargesSnap.docs.some((entry) =>
         entry.data().chargeType === "monthly" && chargeHasActivity(entry.data()));
-      if (chargesPreserved && code.initialDueDate) firstDueDate = code.initialDueDate;
+      // Vencimento alterado pela gestão vale mesmo com pagamento no histórico.
+      if (chargesPreserved && code.initialDueDate && !dueDateChanged) firstDueDate = code.initialDueDate;
       const common = { studentName: name, studentId: activeId ?? codeId, planId, status: "pending", origin: "student_registration", accessCodeId: codeId };
       // Não recriar o primeiro ciclo de um aluno antigo já faturado pelo agendador.
-      const history = activeId && !monthly ? await transaction.get(charges.where("studentId", "==", activeId)) : null;
+      const history = activeId && !monthly ? studentChargesSnap : null;
       const alreadyBilled = history?.docs.some((entry) => isMonthlyCharge(entry.data()));
       if (alreadyBilled && (payload.monthlyPayment || Number(payload.installments) > 1)) throw new HttpsError("failed-precondition", "Já existe mensalidade no Financeiro. Use o lançamento existente.");
       try {
@@ -2345,9 +2360,8 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       if (planId && previousPlanId && planId !== previousPlanId) {
         // Troca de plano com o ciclo já faturado: cobra só a diferença cheia,
         // ou reajusta a cobrança aberta. Preço sempre lido do plano no banco.
-        const studentCharges = activeId ? await transaction.get(charges.where("studentId", "==", activeId)) : null;
         const known = new Map<string, PlanChangeCharge>();
-        for (const entry of [...chargesSnap.docs, ...(studentCharges?.docs ?? [])]) known.set(entry.id, { id: entry.id, data: entry.data() });
+        for (const entry of allCharges.values()) known.set(entry.id, { id: entry.id, data: entry.data() });
         if (monthlySnap.exists && !known.has(monthlySnap.id)) known.set(monthlySnap.id, { id: monthlySnap.id, data: monthly ?? {} });
         planChange = decidePlanChangeCharges({
           studentId: activeId ?? codeId, studentName: name, accessCodeId: codeId,
@@ -2364,9 +2378,9 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       }
       // Com o ciclo já faturado, não volta a data da próxima cobrança: o
       // agendador recriaria ciclos antigos no plano novo, em duplicidade.
-      const keepNextBilling = chargesPreserved && previousPlanId !== null && planId !== previousPlanId &&
+      const keepNextBilling = !dueDateChanged && chargesPreserved && previousPlanId !== null && planId !== previousPlanId &&
         typeof code.nextBillingDate === "string" && code.nextBillingDate > firstDueDate;
-      if (!keepNextBilling && activeId && planId && (!code.nextBillingDate || code.nextBillingDate === code.initialDueDate || requestedPlanEndsAt !== null)) updates.nextBillingDate = firstDueDate;
+      if (!keepNextBilling && activeId && planId && (!code.nextBillingDate || code.nextBillingDate === code.initialDueDate || dueDateChanged)) updates.nextBillingDate = firstDueDate;
       planName = plan.name;
       newPrice = plan.price;
       Object.assign(updates, {
@@ -2441,8 +2455,17 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       transaction.create(firestore.doc(`academies/${academyId}/monthlyCharges/${planChange.chargeId}`), { ...planChange.data, createdBy: uid, createdAt: FieldValue.serverTimestamp() });
       touched.add(planChange.chargeId);
     }
-    for (const item of chargesSnap.docs) {
-      if (!activeId && !touched.has(item.id) && item.data().studentName !== name) transaction.update(item.ref, { studentName: name, updatedAt: FieldValue.serverTimestamp() });
+    // Vencimento novo: a mensalidade em aberto do ciclo muda junto no Financeiro.
+    const dueDateMove = dueDateChanged
+      ? decideDueDateMove({ previousDue, nextDue: planEndsAt, charges: [...allCharges.values()].filter((entry) => !chargeOps.some((op) => op.id === entry.id)).map((entry) => ({ id: entry.id, data: entry.data() })) })
+      : null;
+    for (const item of allCharges.values()) {
+      const rewritten = chargeOps.some((op) => op.id === item.id);
+      const patch = {
+        ...(!rewritten && item.data().studentName !== name ? { studentName: name } : {}),
+        ...(dueDateMove?.chargeId === item.id ? dueDateMove.data : {}),
+      };
+      if (Object.keys(patch).length) transaction.update(item.ref, { ...patch, updatedAt: FieldValue.serverTimestamp() });
     }
     transaction.set(firestore.collection(`academies/${academyId}/auditLogs`).doc(), {
       type: activeId ? "student_updated" : "pending_student_updated",
@@ -2464,15 +2487,40 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       newPlanStartedAt: billingChanged ? planStartedAt : (code.planStartedAt ?? null),
       previousPlanEndsAt: typeof code.planEndsAt === "string" ? code.planEndsAt : null,
       newPlanEndsAt: billingChanged ? planEndsAt : (code.planEndsAt ?? null),
+      dueDateMove: dueDateMove ? { chargeId: dueDateMove.chargeId, from: dueDateMove.previousDueDate, to: dueDateMove.data.dueDate } : null,
       previousPlanId: typeof code.planId === "string" ? code.planId : null,
       previousPlanName: typeof code.plan === "string" ? code.plan : null,
       newPlanName: planName,
       planChange: planChange ? { kind: planChange.kind, cycle: planChange.cycle, chargedBeforeChange: planChange.chargedTotal, difference: planChange.difference, chargeId: planChange.kind === "none" ? null : planChange.chargeId } : null,
       createdAt: FieldValue.serverTimestamp(),
     });
-    return { ok: true, plan: planName, billingChanged, chargesPreserved, planDifference: planChange?.kind === "difference" ? planChange.difference : 0 };
+    return { ok: true, plan: planName, billingChanged, chargesPreserved, planDifference: planChange?.kind === "difference" ? planChange.difference : 0,
+      planStartedAt: billingChanged && planId ? planStartedAt : (code.planStartedAt ?? null), planEndsAt: billingChanged && planId ? planEndsAt : (code.planEndsAt ?? null),
+      dueDateMoved: Boolean(dueDateMove), previousName: activeId ? code.name : code.invitedName, linkedIds: [...new Set([recordId, codeId, code.userId].filter((id): id is string => typeof id === "string" && id.length > 0))] };
   });
+  const { previousName, linkedIds, ...response } = saved;
+  let nameSynced = true;
+  if (previousName !== name) {
+    try { await syncStudentNameCopies(academyId, linkedIds, name); }
+    catch (error) { nameSynced = false; console.error("Nome salvo, mas falhou a atualização das cópias.", { academyId, code: (error as { code?: unknown }).code ?? null }); }
+  }
+  return { ...response, nameSynced };
 });
+
+/** Leva o nome novo às telas que guardam uma cópia dele. */
+async function syncStudentNameCopies(academyId: string, ids: string[], name: string) {
+  const academy = firestore.collection("academies").doc(academyId);
+  const snapshots = await Promise.all(["workouts", "assessments", "anamneses", "attendance", "financialSales"]
+    .map((collectionName) => academy.collection(collectionName).where("studentId", "in", ids).get()));
+  const refs = snapshots.flatMap((snapshot) => snapshot.docs.filter((item) => item.data().studentName !== name).map((item) => item.ref));
+  for (let index = 0; index < refs.length; index += 400) {
+    const batch = firestore.batch();
+    refs.slice(index, index + 400).forEach((ref) => batch.update(ref, { studentName: name }));
+    await batch.commit();
+  }
+  const members = await Promise.all(ids.map((id) => academy.collection("members").doc(id).get()));
+  await Promise.all(members.filter((item) => item.exists && item.data()?.role === "student").map((item) => item.ref.update({ displayName: name })));
+}
 
 /** Baixa total ou parcial de uma cobrança. Idempotente pelo requestId. */
 export const receiveChargePayment = onCall({ region }, async (request) => {
