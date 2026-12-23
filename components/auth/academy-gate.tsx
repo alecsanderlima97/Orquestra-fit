@@ -302,13 +302,14 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
   }
 
   useEffect(() => {
-    if (!code || !cpf || autoClaimed.current) return;
+    // Só retoma sozinho o que veio pronto da tela de entrada. Enquanto a pessoa
+    // digita, quem envia é ela: antes, o primeiro dígito do CPF já disparava o envio.
+    if (autoClaimed.current) return;
     autoClaimed.current = true;
+    if (!code || !cpf) return;
     void submit({ preventDefault() {} } as FormEvent<HTMLFormElement>, cpf);
-  // submit is defined in the component and only reads the current form state;
-  // code/cpf are the deliberate trigger for restoring a pending CPF activation.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, cpf]);
+  }, []);
 
   return (
     <main className="auth-page">
