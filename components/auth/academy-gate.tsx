@@ -253,10 +253,7 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       return;
     }
     const callableFunctions = functions;
-    setSubmitting(true);
-    setStatus(null);
-    setErrorCode(null);
-    setStatusKind("technical");
+    // Confere antes de travar os botões: o aviso precisa deixar a pessoa corrigir e tentar de novo.
     const normalizedCode = code.trim().toUpperCase();
     const normalizedCpf = cpfOverride ? normalizeCpfInput(cpfOverride) : "";
     if (cpfOverride && normalizedCpf.length !== 11) {
@@ -265,6 +262,10 @@ function ActivateAccess({ user, onActivated }: { user: User; onActivated: (profi
       setErrorCode(null);
       return;
     }
+    setSubmitting(true);
+    setStatus(null);
+    setErrorCode(null);
+    setStatusKind("technical");
     const failureStage = "salvar a ativação";
 
     try {
