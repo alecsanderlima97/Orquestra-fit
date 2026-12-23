@@ -7324,10 +7324,9 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
 @property --student-glow { syntax: "<percentage>"; inherits: false; initial-value: 6%; }
 .v3-page .student-app {
   background:
-    linear-gradient(color-mix(in srgb, var(--iron-950, #080808) 85%, transparent), color-mix(in srgb, var(--iron-950, #080808) 85%, transparent)),
+    linear-gradient(color-mix(in srgb, var(--iron-950, #080808) 93%, transparent), color-mix(in srgb, var(--iron-950, #080808) 93%, transparent)),
     url('/branding/orquestra-fit-login-bg-gym.png') center top / cover no-repeat !important;
   background-color: var(--iron-950, #080808) !important;
-  background-attachment: fixed !important;
 }
 .v3-page .student-app .student-scroll,
 .v3-page .student-app .student-view { background: transparent !important; }
@@ -7336,9 +7335,7 @@ main.auth-page > .auth-first-access-float, main.auth-page > .auth-sound-toggle {
   box-shadow: 0 0 16px color-mix(in srgb, var(--bronze-400) var(--student-glow), transparent) !important;
   animation: student-glow 5s ease-in-out infinite;
 }
-.v3-page .student-app .home-view :is(.status-grid article:nth-child(2), .academy-note) { animation-delay: 1s; }
-.v3-page .student-app .home-view .weekly-card { animation-delay: 2s; }
-.v3-page .student-app .home-view .academy-hours-card { animation-delay: 3s; }
+.v3-page .student-app .home-view :is(.status-grid article, .weekly-card, .academy-note, .academy-hours-card) { animation: none; --student-glow: 7%; }
 @keyframes student-glow { 0%, 100% { --student-glow: 4%; } 50% { --student-glow: 12%; } }
 
 /* Abrir um treino: a tela entra subindo suavemente e os exercícios aparecem em sequência. */
