@@ -15,6 +15,7 @@ import {
   ChevronDown, ChevronLeft, ChevronRight, CircleDollarSign, ClipboardList, Clock3, Dumbbell, Flame, Gauge,
   House, LayoutDashboard, LockKeyhole, Menu, MoreHorizontal, Palette, Play, Plus, Printer, Search, Settings,
   Copy, Eye, EyeOff, Pencil, PersonStanding, QrCode, RefreshCw, Share2, ShieldCheck, Shuffle, Sparkles, Trophy, Images, User, UserRoundCheck, Users, WalletCards, MessageCircle, Package, GripVertical, X, Bug,
+  CircleAlert,
 } from "lucide-react";
 import { useAccess } from "@/components/auth/access-context";
 import { OrquestraLoader } from "@/components/ui/orquestra-loader";
@@ -40,6 +41,7 @@ import { announceScreen } from "@/lib/assistant/screen-guides";
 import { applyDiscount, normalizeDiscount } from "@/lib/billing/discount";
 import { planInstallments, planPartialPayment, suggestInstallments } from "@/lib/billing/charge-payments";
 import { chargeBelongsToStudent, isRegistrationCharge } from "@/lib/billing/student-charges";
+import { saoPauloToday, subscriptionSituation } from "@/lib/billing/subscription-status";
 import { normalizeUsername } from "@/lib/auth/username";
 import { isCpfDigits, normalizeCpfInput } from "@/lib/auth/cpf";
 import { errorReference, isSystemFailureMessage, withErrorReference } from "@/lib/errors/presentation";
@@ -7204,6 +7206,26 @@ function AcademyHoursSettings({ onFeedback }: { onFeedback: (message: string) =>
   </section>;
 }
 
+/** Aviso informativo à gestão quando a mensalidade da Orquestra.cs vence. Não bloqueia o acesso. */
+function AcademySubscriptionNotice() {
+  const access = useAccess();
+  const [billing, setBilling] = useState<{ dueDate: string | null; tolerance: unknown }>({ dueDate: null, tolerance: null });
+  useEffect(() => {
+    if (!db || !access.academyId || access.accountType === "developer" || access.role !== "admin") return;
+    return onSnapshot(doc(db, "academies", access.academyId), (snapshot) => {
+      const data = snapshot.data() as { billingDueDate?: unknown; billingToleranceDays?: unknown } | undefined;
+      setBilling({ dueDate: typeof data?.billingDueDate === "string" ? data.billingDueDate : null, tolerance: data?.billingToleranceDays });
+    }, () => undefined);
+  }, [access.academyId, access.accountType, access.role]);
+  if (access.accountType === "developer" || access.role !== "admin") return null;
+  const situation = subscriptionSituation(billing.dueDate, billing.tolerance, saoPauloToday());
+  if (situation.kind !== "grace" && situation.kind !== "overdue") return null;
+  const message = situation.kind === "grace"
+    ? `A mensalidade do Orquestra Fit venceu em ${formatDate(billing.dueDate ?? "")}. O prazo para regularizar vai até ${formatDate(situation.graceEndsOn)}.`
+    : `A mensalidade do Orquestra Fit está em atraso há ${situation.daysLate} dias (prazo encerrado em ${formatDate(situation.graceEndedOn)}). Regularize em Configurações > Plano da academia.`;
+  return <div className={`academy-subscription-notice ${situation.kind}`} role="status"><CircleAlert size={18} aria-hidden="true" /><p>{message}</p></div>;
+}
+
 function AcademySubscriptionSettings({ onFeedback }: { onFeedback: (message: string) => void }) {
   const access = useAccess();
   const [billingStatus, setBillingStatus] = useState("active");
@@ -7682,6 +7704,7 @@ function AdminWorkspace({ theme, onThemeChange }: { theme: Theme; onThemeChange:
     <>
     <WorkspaceShell profile="Gestão" theme={theme} onThemeChange={onThemeChange} onNewStudent={() => setNewMemberRole("student")}>
       <div className="workspace-content">
+        <AcademySubscriptionNotice />
         <section className="workspace-intro">
           <div><span>{brazilLongDate()}</span><h2>{brazilGreeting()}, {firstName(registeredProfile?.name || registeredProfile?.displayName || access.user.displayName, access.user.email)}.</h2><div className="manager-online-indicator" title="Alunos com sessão ativa e última atividade nos últimos 5 minutos"><i aria-hidden="true" /><span>Alunos presentes</span><strong>{presentStudentCount}</strong></div></div>
         </section>
