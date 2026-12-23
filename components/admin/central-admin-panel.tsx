@@ -9,6 +9,7 @@ import {
   PauseCircle, Pencil, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, X,
 } from "lucide-react";
 import { useAccess } from "@/components/auth/access-context";
+import { DeveloperErrors } from "@/components/admin/developer-errors";
 import { db, functions } from "@/lib/firebase/client";
 import { normalizeToleranceDays, saoPauloToday, subscriptionSituation } from "@/lib/billing/subscription-status";
 
@@ -337,6 +338,11 @@ export function CentralAdminPanel({ onFeedback, onClose, fullScreen = true }: Ce
     return academies.filter((academy) => `${academy.name} ${academy.ownerEmail ?? ""} ${academy.plan ?? ""} ${statusLabel(academy.billingStatus)}`.toLocaleLowerCase("pt-BR").includes(term));
   }, [academies, search]);
 
+  const academyKey = academies.map((academy) => `${academy.id}:${academy.name}`).join("|");
+  // Derivado da chave de texto para só reassinar os erros quando a lista de academias muda de fato.
+  const errorAcademies = useMemo(() => academyKey ? academyKey.split("|").map((entry) => { const [id, ...name] = entry.split(":"); return { id, name: name.join(":") }; }) : [], [academyKey]);
+  const memberLookup = useMemo(() => Object.fromEntries(Object.entries(membersByAcademy).map(([academyId, list]) => [academyId, Object.fromEntries(list.map((member) => [member.id, { name: member.displayName || member.email || "Usuário sem nome", role: member.role }]))])), [membersByAcademy]);
+
   const selected = academies.find((academy) => academy.id === selectedId) ?? null;
   const selectedMembers = selected ? membersByAcademy[selected.id] ?? [] : [];
   const activeMembers = selectedMembers.filter((member) => member.active !== false);
@@ -499,6 +505,7 @@ export function CentralAdminPanel({ onFeedback, onClose, fullScreen = true }: Ce
           })}
         </div></div>
       </section>
+      <DeveloperErrors academies={errorAcademies} members={memberLookup} />
       <footer className="central-admin-footer"><span><LockKeyhole size={13} /> Dados isolados por cliente e protegidos pelo Firebase.</span><small>Desenvolvido por <strong>Orquestra.cs</strong></small></footer>
     </main>
     {creditModal && <AiCreditsModal state={creditModal} onClose={() => setCreditModal(null)} onChange={updateCreditForm} onSubmit={() => void addCredits()} saving={creditSaving} />}
