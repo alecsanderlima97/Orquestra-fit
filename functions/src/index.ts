@@ -14,6 +14,7 @@ import { chargeHasActivity, registrationCoversCycle, decidePendingPlanCharges } 
 import { isPaymentMethod, planInstallments, planPartialPayment } from "./charge-payments.js";
 import { applyDiscount, normalizeDiscount } from "./discount.js";
 import { duplicateStudentCpf, normalizeStudentCpf } from "./student-cpf.js";
+import { decidePlanChangeCharges, type PlanChangeCharge, type PlanChangeDecision } from "./plan-change.js";
 import { CLIENT_ERROR_HOURLY_LIMIT, loginCounterField, sanitizeClientError } from "./client-errors.js";
 
 initializeApp({ storageBucket: "orquestra-fit.firebasestorage.app" });
@@ -2306,6 +2307,7 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
     const chargeOps: Array<{ kind: "set"; id: string; data: Record<string, unknown> } | { kind: "delete"; id: string }> = [];
     let planName = typeof code.plan === "string" ? code.plan : "Sem plano";
     let newPrice: number | null = typeof code.planPrice === "number" ? code.planPrice : null;
+    let planChange: PlanChangeDecision | null = null;
 
     if (billingChanged) {
       const planData = planSnap?.data();
@@ -2339,7 +2341,32 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       } catch (error) {
         throw new HttpsError("invalid-argument", error instanceof Error ? error.message : "Confira os pagamentos.");
       }
-      if (activeId && planId && (!code.nextBillingDate || code.nextBillingDate === code.initialDueDate || requestedPlanEndsAt !== null)) updates.nextBillingDate = firstDueDate;
+      const previousPlanId = typeof code.planId === "string" && code.planId ? code.planId : null;
+      if (planId && previousPlanId && planId !== previousPlanId) {
+        // Troca de plano com o ciclo já faturado: cobra só a diferença cheia,
+        // ou reajusta a cobrança aberta. Preço sempre lido do plano no banco.
+        const studentCharges = activeId ? await transaction.get(charges.where("studentId", "==", activeId)) : null;
+        const known = new Map<string, PlanChangeCharge>();
+        for (const entry of [...chargesSnap.docs, ...(studentCharges?.docs ?? [])]) known.set(entry.id, { id: entry.id, data: entry.data() });
+        if (monthlySnap.exists && !known.has(monthlySnap.id)) known.set(monthlySnap.id, { id: monthlySnap.id, data: monthly ?? {} });
+        planChange = decidePlanChangeCharges({
+          studentId: activeId ?? codeId, studentName: name, accessCodeId: codeId,
+          previousPlanId, previousPlanName: typeof code.plan === "string" && code.plan ? code.plan : "plano anterior",
+          plan: { id: planId, name: plan.name, price: applyDiscount(plan.price, discount?.type, discount?.value) },
+          today: todayInSaoPaulo(), charges: [...known.values()],
+        });
+        const decided = planChange;
+        if (decided.kind !== "none" && chargeOps.some((op) => op.id === decided.chargeId)) planChange = null;
+        if (planChange?.kind === "difference") {
+          const existing = await transaction.get(charges.doc(planChange.chargeId));
+          if (existing.exists) planChange = null;
+        }
+      }
+      // Com o ciclo já faturado, não volta a data da próxima cobrança: o
+      // agendador recriaria ciclos antigos no plano novo, em duplicidade.
+      const keepNextBilling = chargesPreserved && previousPlanId !== null && planId !== previousPlanId &&
+        typeof code.nextBillingDate === "string" && code.nextBillingDate > firstDueDate;
+      if (!keepNextBilling && activeId && planId && (!code.nextBillingDate || code.nextBillingDate === code.initialDueDate || requestedPlanEndsAt !== null)) updates.nextBillingDate = firstDueDate;
       planName = plan.name;
       newPrice = plan.price;
       Object.assign(updates, {
@@ -2407,6 +2434,13 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       else if (op.data.parentChargeId) transaction.create(ref, op.data);
       else transaction.set(ref, op.data);
     }
+    if (planChange?.kind === "reprice") {
+      transaction.update(firestore.doc(`academies/${academyId}/monthlyCharges/${planChange.chargeId}`), { ...planChange.data, updatedAt: FieldValue.serverTimestamp() });
+      touched.add(planChange.chargeId);
+    } else if (planChange?.kind === "difference") {
+      transaction.create(firestore.doc(`academies/${academyId}/monthlyCharges/${planChange.chargeId}`), { ...planChange.data, createdBy: uid, createdAt: FieldValue.serverTimestamp() });
+      touched.add(planChange.chargeId);
+    }
     for (const item of chargesSnap.docs) {
       if (!activeId && !touched.has(item.id) && item.data().studentName !== name) transaction.update(item.ref, { studentName: name, updatedAt: FieldValue.serverTimestamp() });
     }
@@ -2430,9 +2464,13 @@ export const updatePendingStudent = onCall({ region }, async (request) => {
       newPlanStartedAt: billingChanged ? planStartedAt : (code.planStartedAt ?? null),
       previousPlanEndsAt: typeof code.planEndsAt === "string" ? code.planEndsAt : null,
       newPlanEndsAt: billingChanged ? planEndsAt : (code.planEndsAt ?? null),
+      previousPlanId: typeof code.planId === "string" ? code.planId : null,
+      previousPlanName: typeof code.plan === "string" ? code.plan : null,
+      newPlanName: planName,
+      planChange: planChange ? { kind: planChange.kind, cycle: planChange.cycle, chargedBeforeChange: planChange.chargedTotal, difference: planChange.difference, chargeId: planChange.kind === "none" ? null : planChange.chargeId } : null,
       createdAt: FieldValue.serverTimestamp(),
     });
-    return { ok: true, plan: planName, billingChanged, chargesPreserved };
+    return { ok: true, plan: planName, billingChanged, chargesPreserved, planDifference: planChange?.kind === "difference" ? planChange.difference : 0 };
   });
 });
 
