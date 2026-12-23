@@ -45,6 +45,8 @@ import { saoPauloToday, subscriptionSituation } from "@/lib/billing/subscription
 import { normalizeUsername } from "@/lib/auth/username";
 import { isCpfDigits, normalizeCpfInput } from "@/lib/auth/cpf";
 import { errorReference, isSystemFailureMessage, withErrorReference } from "@/lib/errors/presentation";
+import { reportClientError } from "@/lib/errors/report-client-error";
+import { WorkoutCelebration } from "@/components/workouts/workout-celebration";
 
 function ModuleLoading({ label }: { label: string }) {
   return <div className="workspace-content module-view module-loading"><OrquestraLoader label={label} /></div>;
@@ -2477,7 +2479,13 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
       repsDelta: maxReps > 0 && (previousExecution.maxReps ?? 0) > 0 ? maxReps - (previousExecution.maxReps ?? 0) : undefined,
     } : undefined;
     const calories = estimateWorkoutCalories(bodyWeightKg, seconds, exercises);
-    const summary: WorkoutCompletionSummary = { durationSeconds: seconds, exerciseCount: exercises.length, calories, maxLoad, maxReps, totalVolume, comparison, maxMetricLabel: "Maior carga", maxMetricUnit: "kg", completedSets: completedSets.length, totalSets };
+    const weekStart = new Date();
+    weekStart.setHours(0, 0, 0, 0);
+    weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+    const weekDoneBefore = previousExecutions.filter((execution) => workoutExecutionTime(execution.completedAt) >= weekStart.getTime()).length;
+    const trainedToday = previousExecutions.some((execution) => dateKeyFromValue(execution.completedAt) === localDateKey(new Date()));
+    const streakDays = currentWorkoutStreak(previousExecutions) + (trainedToday ? 0 : 1);
+    const summary: WorkoutCompletionSummary = { durationSeconds: seconds, exerciseCount: exercises.length, calories, maxLoad, maxReps, totalVolume, comparison, maxMetricLabel: "Maior carga", maxMetricUnit: "kg", completedSets: completedSets.length, totalSets, weekDoneBefore, streakDays };
     if (!workout || !db) {
       if (workout) {
         const execution: WorkoutExecution = { id: `local-execution-${Date.now()}`, workoutId: workout.id, workoutName: workout.name, studentId: access.userId === "local-demo" ? localStudentId(access.academyId, access.userId) : access.userId, workoutRevision: workout.exerciseRevision ?? 1, durationSeconds: seconds, completedSets: completedSets.length, totalSets, sets, totalVolume, maxLoad, maxReps, calories, completedAt: new Date().toISOString() };
@@ -2505,8 +2513,12 @@ function WorkoutSession({ workout, onBack, onCompleted }: { workout?: WorkoutRec
         completedAt: serverTimestamp(),
       });
       setCompletionSummary(summary);
-    } catch {
-      feedback("Não foi possível salvar este treino. Tente novamente.");
+    } catch (error) {
+      // Mostra e registra o motivo real (ex.: firestore/permission-denied) em vez de um código aleatório.
+      const rawCode = error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+      const code = /^[a-z][a-z0-9_-]*$/i.test(rawCode) ? `firestore/${rawCode}` : errorReference(error);
+      reportClientError("screen", code);
+      feedback(`Não foi possível salvar este treino. Tente novamente. Código do erro: ${code}.`);
     } finally {
       setSaving(false);
     }
@@ -2557,7 +2569,8 @@ function WorkoutCompletionSummary({ workoutId, name, summary, onClose }: { worko
   const access = useAccess();
   const profile = useRegisteredProfile();
   const feedback = useFeedback();
-  const [sharing, setSharing] = useState(true);
+  const [stage, setStage] = useState<"celebrate" | "share" | "summary">("celebrate");
+  const { workouts: publishedWorkouts } = useStudentPublishedWorkouts();
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState("");
   const [feedbackSaved, setFeedbackSaved] = useState(false);
@@ -2591,11 +2604,15 @@ function WorkoutCompletionSummary({ workoutId, name, summary, onClose }: { worko
       setSavingFeedback(false);
     }
   }
-  if (sharing) return <WorkoutShareCard workoutName={displayWorkoutName(name)} studentName={studentName} profilePhoto={profilePhoto} summary={summary} onClose={() => setSharing(false)} />;
+  if (stage === "celebrate") {
+    const weekGoal = Math.max(1, Math.min(5, publishedWorkouts.filter((item) => !item.isLocked).length || 4));
+    return <WorkoutCelebration firstName={firstName(profile?.name || profile?.displayName || access.user.displayName, access.user.email)} workoutName={displayWorkoutName(name)} durationLabel={formatWorkoutDuration(summary.durationSeconds)} completedSets={summary.completedSets} weekDoneBefore={summary.weekDoneBefore ?? 0} weekGoal={weekGoal} streakDays={summary.streakDays ?? 0} onShare={() => setStage("share")} onContinue={() => setStage("summary")} />;
+  }
+  if (stage === "share") return <WorkoutShareCard workoutName={displayWorkoutName(name)} studentName={studentName} profilePhoto={profilePhoto} summary={summary} onClose={() => setStage("summary")} />;
   return <div className="workout-completion-backdrop" role="dialog" aria-modal="true" aria-labelledby="workout-completion-title">
     <section className="workout-completion-card"><div className="workout-completion-mark"><Trophy size={25} /></div><small>CONQUISTA REGISTRADA</small><h2 id="workout-completion-title">Treino concluído</h2><p>{displayWorkoutName(name)} foi salvo no seu progresso pessoal.</p>
       <div className="workout-completion-metrics"><div><Clock3 size={17} /><small>Tempo total</small><strong>{formatWorkoutDuration(summary.durationSeconds)}</strong></div><div><Activity size={17} /><small>Séries concluídas</small><strong>{summary.completedSets}</strong></div>{summary.totalVolume > 0 && <div><Dumbbell size={17} /><small>Volume total</small><strong>{summary.totalVolume.toLocaleString("pt-BR")} kg</strong></div>}{typeof summary.calories === "number" && summary.calories > 0 && <div><Flame size={17} /><small>Calorias estimadas</small><strong>{summary.calories} kcal</strong></div>}{summary.maxLoad > 0 && <div><Dumbbell size={17} /><small>{summary.maxMetricLabel ?? "Maior carga"}</small><strong>{summary.maxLoad}{summary.maxMetricUnit ? ` ${summary.maxMetricUnit}` : " kg"}</strong></div>}</div>
-      <p className="workout-completion-note">{summary.completedSets} de {summary.totalSets} séries registradas. Este resultado aparecerá em <b>Sua evolução</b>.</p>{summary.comparison && <div className="workout-completion-comparison"><small>COMPARAÇÃO COM O ÚLTIMO TREINO</small>{summary.comparison.volumeDelta !== undefined && <span>{summary.comparison.volumeDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.volumeDelta).toLocaleString("pt-BR")} kg de volume</span>}{summary.comparison.maxLoadDelta !== undefined && <span>{summary.comparison.maxLoadDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.maxLoadDelta)} kg na maior carga</span>}{summary.comparison.repsDelta !== undefined && <span>{summary.comparison.repsDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.repsDelta)} repetições máximas</span>}{summary.comparison.durationDelta !== 0 && <span>{summary.comparison.durationDelta > 0 ? "+" : "−"}{formatWorkoutDuration(Math.abs(summary.comparison.durationDelta))} de duração</span>}</div>}{feedbackSaved ? <p className="workout-feedback-saved"><Check size={15} /> Avaliação registrada no seu histórico.</p> : <div className="workout-feedback"><div><small>COMO FOI ESTE TREINO?</small><span>Sua avaliação ajuda a acompanhar sua evolução.</span></div><div className="workout-rating" aria-label="Avalie este treino de 1 a 5 estrelas">{[1, 2, 3, 4, 5].map((value) => <button key={value} type="button" className={value <= rating ? "is-selected" : ""} aria-label={`${value} ${value === 1 ? "estrela" : "estrelas"}`} onClick={() => setRating(value)}>★</button>)}</div><textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={800} placeholder="Comentário opcional sobre o treino" /><button type="button" className="workout-feedback-save" onClick={() => void saveFeedback()} disabled={savingFeedback}>{savingFeedback ? "Salvando..." : "Salvar avaliação"}</button></div>}<div className="workout-completion-actions"><button type="button" className="workout-share-open" onClick={() => setSharing(true)}><Share2 />Compartilhar conquista</button><button type="button" className="detail-save" onClick={onClose}>Voltar para meus treinos</button></div>
+      <p className="workout-completion-note">{summary.completedSets} de {summary.totalSets} séries registradas. Este resultado aparecerá em <b>Sua evolução</b>.</p>{summary.comparison && <div className="workout-completion-comparison"><small>COMPARAÇÃO COM O ÚLTIMO TREINO</small>{summary.comparison.volumeDelta !== undefined && <span>{summary.comparison.volumeDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.volumeDelta).toLocaleString("pt-BR")} kg de volume</span>}{summary.comparison.maxLoadDelta !== undefined && <span>{summary.comparison.maxLoadDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.maxLoadDelta)} kg na maior carga</span>}{summary.comparison.repsDelta !== undefined && <span>{summary.comparison.repsDelta >= 0 ? "+" : "−"}{Math.abs(summary.comparison.repsDelta)} repetições máximas</span>}{summary.comparison.durationDelta !== 0 && <span>{summary.comparison.durationDelta > 0 ? "+" : "−"}{formatWorkoutDuration(Math.abs(summary.comparison.durationDelta))} de duração</span>}</div>}{feedbackSaved ? <p className="workout-feedback-saved"><Check size={15} /> Avaliação registrada no seu histórico.</p> : <div className="workout-feedback"><div><small>COMO FOI ESTE TREINO?</small><span>Sua avaliação ajuda a acompanhar sua evolução.</span></div><div className="workout-rating" aria-label="Avalie este treino de 1 a 5 estrelas">{[1, 2, 3, 4, 5].map((value) => <button key={value} type="button" className={value <= rating ? "is-selected" : ""} aria-label={`${value} ${value === 1 ? "estrela" : "estrelas"}`} onClick={() => setRating(value)}>★</button>)}</div><textarea value={comment} onChange={(event) => setComment(event.target.value)} maxLength={800} placeholder="Comentário opcional sobre o treino" /><button type="button" className="workout-feedback-save" onClick={() => void saveFeedback()} disabled={savingFeedback}>{savingFeedback ? "Salvando..." : "Salvar avaliação"}</button></div>}<div className="workout-completion-actions"><button type="button" className="workout-share-open" onClick={() => setStage("share")}><Share2 />Compartilhar conquista</button><button type="button" className="detail-save" onClick={onClose}>Voltar para meus treinos</button></div>
     </section>
   </div>;
 }
@@ -2800,7 +2817,8 @@ function WorkspaceShell({ children, profile, theme, onThemeChange, onNewStudent 
   }, [activeModule, profile]);
   const visibleNav = profile === "Professor"
     ? workspaceNav.filter(([label]) => ["Visão geral", "Alunos", "Treinos", "Imprimir treino", "Aulas e reservas", "Avaliações"].includes(label))
-    : workspaceNav;
+    // O cofre de erros fica em Configurações, fora do menu lateral.
+    : workspaceNav.filter(([label]) => label !== "Cofre de erros");
   return (
     <section className="workspace-shell" data-access-role={access.role}>
       <aside className="workspace-rail">
@@ -3116,7 +3134,7 @@ function estimateWorkoutCalories(weightKg: number | null, durationSeconds: numbe
 }
 
 type WorkoutSummaryComparison = { durationDelta: number; volumeDelta?: number; maxLoadDelta?: number; repsDelta?: number };
-type WorkoutCompletionSummary = { durationSeconds: number; exerciseCount: number; calories?: number; totalVolume: number; maxLoad: number; maxReps: number; comparison?: WorkoutSummaryComparison; maxMetricLabel?: string; maxMetricUnit?: string; completedSets: number; totalSets: number };
+type WorkoutCompletionSummary = { durationSeconds: number; exerciseCount: number; calories?: number; totalVolume: number; maxLoad: number; maxReps: number; comparison?: WorkoutSummaryComparison; maxMetricLabel?: string; maxMetricUnit?: string; completedSets: number; totalSets: number; weekDoneBefore?: number; streakDays?: number };
 
 type ChargeViewStatus = "paid" | "overdue" | "dueSoon" | "pending";
 
@@ -7396,6 +7414,11 @@ function PermissionsPanel({ theme, onThemeChange, onClose, onFeedback }: { theme
         {access.accountType !== "developer" && <AcademyHoursSettings onFeedback={onFeedback} />}
         {access.accountType !== "developer" && access.role === "admin" && <AcademySubscriptionSettings onFeedback={onFeedback} />}
         {access.role === "admin" && <ControlIdConnectionSettings onFeedback={onFeedback} />}
+        {access.role === "admin" && <section className="settings-section settings-card error-vault-settings-section">
+          <div className="settings-section-heading"><div><span>SUPORTE</span><h3>Cofre de erros</h3></div><small>Falhas registradas no sistema</small></div>
+          <p className="media-settings-helper">Veja as falhas que alunos e equipe encontraram, com código, tela e horário.</p>
+          <button className="detail-save" type="button" onClick={() => { navigateWorkspace("Cofre de erros"); onClose(); }}><Bug /> Abrir cofre de erros</button>
+        </section>}
          <section className="settings-section settings-card appearance-section">
           <div className="settings-section-heading"><div><span>IDENTIDADE VISUAL</span><h3>Aparência</h3></div><small>Preferência deste ambiente</small></div>
           <ThemeSwitcher theme={theme} onChange={onThemeChange} />
