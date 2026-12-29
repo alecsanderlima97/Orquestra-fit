@@ -9,6 +9,7 @@ import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/fire
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { buildFitPortalSnapshot } from "./portal-sync.js";
 import { controlIdAccessDate, controlIdTurnstileDirection, evaluateControlIdAccess, normalizeAllowedWeekdays } from "./controlid-access-policy.js";
+import { controlIdDeviceUserId, knownDeviceUserId } from "./controlid-device-user.js";
 import { enrollmentWrites } from "./enrollment.js";
 import { chargeHasActivity, registrationCoversCycle, decidePendingPlanCharges } from "./pending-plan.js";
 import { isPaymentMethod, planInstallments, planPartialPayment } from "./charge-payments.js";
@@ -542,7 +543,7 @@ export const claimInvitation = onCall({ region }, async (request) => {
         activationConfirmedAt: timestamp,
         activationCodeId: codeId,
         activationExpiresAt: invitation.expiresAt ?? null,
-         controlIdUserId: Number.isInteger(Number(invitation.controlIdUserId)) ? Number(invitation.controlIdUserId) : null,
+         controlIdUserId: controlIdDeviceUserId(invitation.controlIdUserId),
          controlIdGatewayId: typeof invitation.controlIdGatewayId === "string" ? invitation.controlIdGatewayId : null,
          controlIdSyncStatus: typeof invitation.controlIdSyncStatus === "string" ? invitation.controlIdSyncStatus : null,
          faceEnrolled: invitation.faceEnrolled === true,
@@ -938,19 +939,33 @@ function controlIdCommandId(registration: string) {
 async function persistControlIdSyncResult(academyId: string, recordId: string, gatewayId: string, deviceUserId: number) {
   const values = { controlIdUserId: deviceUserId, controlIdGatewayId: gatewayId, controlIdSyncStatus: "synced", controlIdSyncedAt: FieldValue.serverTimestamp() };
   const record = await resolveControlIdRecord(academyId, recordId);
-  if (!record) return;
-  await record.ref.set(values, { merge: true });
+  if (record) await record.ref.set(values, { merge: true });
   // O convite continua sendo a fonte usada na ativação. Mantê-lo atualizado
   // evita perder o ID quando um aluno entra na catraca antes de ativar o app.
-  if (record.kind === "pending") {
+  if (record?.kind === "pending") {
     const inviteRef = firestore.doc(`accessCodes/${recordId}`);
     const inviteSnapshot = await inviteRef.get();
     if (inviteSnapshot.exists && inviteSnapshot.data()?.academyId === academyId) await inviteRef.set(values, { merge: true });
-  } else if (record.kind === "invite") {
+  } else if (record?.kind === "invite") {
     const pendingRef = firestore.doc(`academies/${academyId}/pendingStudents/${recordId}`);
     const pendingSnapshot = await pendingRef.get();
     if (pendingSnapshot.exists) await pendingRef.set(values, { merge: true });
   }
+  if (record?.kind === "student" || record?.kind === "teacher") return;
+  // O aluno pode ativar o app enquanto o equipamento ainda responde ao comando
+  // do convite. Sem levar o ID para o aluno, a próxima sincronização criaria um
+  // segundo usuário, sem rosto, com a mesma matrícula.
+  const activated = await firestore.collection(`academies/${academyId}/students`).where("activationCodeId", "==", recordId).limit(1).get();
+  const student = activated.docs[0];
+  if (student && controlIdDeviceUserId(student.data().controlIdUserId) === null) await student.ref.set(values, { merge: true });
+}
+
+/** Um ID já usado por outro cadastro nunca pode ser reaproveitado. */
+async function controlIdUserHasOtherOwner(academyId: string, recordId: string, activationCodeId: unknown, deviceUserId: number) {
+  const code = commandText(activationCodeId) || recordId;
+  const owners = await Promise.all(["students", "teachers", "pendingStudents"].map((name) =>
+    firestore.collection(`academies/${academyId}/${name}`).where("controlIdUserId", "==", deviceUserId).get()));
+  return owners.some((snapshot) => snapshot.docs.some((item) => item.id !== recordId && item.id !== code && item.data().activationCodeId !== code));
 }
 
 async function queueControlIdStudentSyncForDevices(academyId: string, studentId: string, student: ControlIdStudentData, recordRef?: DocumentReference, role: "student" | "teacher" = "student") {
@@ -972,7 +987,7 @@ async function queueControlIdStudentSyncForDevices(academyId: string, studentId:
     registration,
     name,
     active,
-    deviceUserId: Number.isInteger(Number(student.controlIdUserId)) ? Number(student.controlIdUserId) : null,
+    deviceUserId: controlIdDeviceUserId(student.controlIdUserId),
     // O equipamento usa end_time para expirar o usuário bloqueado. O gateway
     // nunca recebe e-mail, CPF, foto, PIN ou qualquer outro dado sensível.
     endTime: active ? 0 : Math.floor(Date.now() / 1000),
@@ -981,6 +996,8 @@ async function queueControlIdStudentSyncForDevices(academyId: string, studentId:
   let queued = 0;
   for (const device of devices) {
     const commandRef = device.ref.collection("commands").doc(commandId);
+    const known = payload.deviceUserId === null ? knownDeviceUserId((await commandRef.get()).data()) : null;
+    if (known !== null && !(await controlIdUserHasOtherOwner(academyId, studentId, student.activationCodeId, known))) payload.deviceUserId = known;
     const created = await firestore.runTransaction(async (transaction) => {
       const current = await transaction.get(commandRef);
       const status = current.data()?.status;
@@ -1693,7 +1710,7 @@ export const listPendingStudentInvites = onCall({ region }, async (request) => {
         pendingActivation: true,
         registrationStatus: typeof data.registrationStatus === "string" ? data.registrationStatus : "activation_pending",
         activationCodeId: item.id,
-         controlIdUserId: Number.isInteger(Number(data.controlIdUserId)) ? Number(data.controlIdUserId) : null,
+         controlIdUserId: controlIdDeviceUserId(data.controlIdUserId),
          controlIdGatewayId: typeof data.controlIdGatewayId === "string" ? data.controlIdGatewayId : null,
          controlIdSyncStatus: typeof data.controlIdSyncStatus === "string" ? data.controlIdSyncStatus : null,
          faceEnrolled: data.faceEnrolled === true,
