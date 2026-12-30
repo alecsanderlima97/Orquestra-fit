@@ -4,6 +4,7 @@ import { InstallAppButton } from "@/components/pwa/install-app";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import dynamic from "next/dynamic";
 import { galleryEntry, galleryForTeacher, sendActionFor, upsertGalleryEntry } from "@/lib/workouts/gallery";
+import { nameForCode, nextFreeCode, openCode } from "@/lib/workouts/codes";
 import { compareEntries, compareText, sortByName, sortText, type EntryOrder } from "@/lib/ordering";
 import { matchesSearch, normalizeSearch } from "@/lib/search";
 import { CompanyFields, maskCompanyDocument, type CompanyFieldsValue } from "@/components/company-fields";
@@ -3117,8 +3118,7 @@ function compareWorkoutsByCode(first: { sequenceOrder?: number | null; workoutCo
   return workoutSequenceIndex(first) - workoutSequenceIndex(second) || workoutCodeIndex(first) - workoutCodeIndex(second) || (first.name ?? "").localeCompare(second.name ?? "", "pt-BR");
 }
 function nextWorkoutCode(rows: Array<{ workoutCode?: string; name?: string }>) {
-  const used = new Set(rows.map((row) => normalizeWorkoutCode(row.workoutCode, row.name ?? "")));
-  return workoutCodeOptions.find((code) => !used.has(code)) ?? "A";
+  return nextFreeCode(rows.map((row) => normalizeWorkoutCode(row.workoutCode, row.name ?? "")), workoutCodeOptions);
 }
 const workoutLevelOrder: WorkoutLevel[] = ["Fundação", "Evolução", "Performance", "Elite"];
 type WorkoutTemplateRecord = { id: string; name: string; level?: WorkoutLevel; audience?: WorkoutTemplateAudience; workoutCode?: string; scheduleDay?: WorkoutTemplateDay; focusLabel?: string; targetStudentId?: string | null; targetStudentName?: string | null; seedKey?: string; exerciseIds: string[]; exerciseDetails: WorkoutExerciseDetail[]; createdBy: string; createdAt?: unknown; updatedAt?: unknown };
@@ -4430,9 +4430,10 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
 
   function loadSavedWorkout(item: GalleryWorkout) {
     if (selectedExercises.length && !window.confirm("Substituir os exercícios desta edição pela ficha salva?")) return;
+    const code = freeCodeFor(normalizeWorkoutCode(item.workoutCode, item.name));
     resetDay();
-    setWorkoutCode(normalizeWorkoutCode(item.workoutCode, item.name));
-    setCategory(item.category); setWorkoutName(item.name); setWorkoutLevel(item.level);
+    setWorkoutCode(code);
+    setCategory(item.category); setWorkoutName(studentId ? nameForCode(item.name, code) : item.name); setWorkoutLevel(item.level);
     restoreDetails(item.exerciseDetails); setSelectedExercises(item.exerciseIds);
     setBuilderStep(1); setFromGallery(true);
   }
@@ -4485,6 +4486,15 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     return belongsToStudent && row.status === "published";
   });
   const codeWorkout = (value: string) => drafts.find((row) => normalizeWorkoutCode(row.workoutCode, row.name) === value) ?? studentWeek.find((row) => normalizeWorkoutCode(row.workoutCode, row.name) === value);
+  const takenCodes = [...drafts, ...studentWeek].map((row) => normalizeWorkoutCode(row.workoutCode, row.name));
+  function freeCodeFor(model?: string) {
+    if (!studentId) return model ?? "A";
+    return openCode({ chosen: workoutCode, model, used: takenCodes, options: workoutCodeOptions });
+  }
+  function startFromScratch() {
+    const code = freeCodeFor();
+    resetDay(); setWorkoutCode(code); setWorkoutName(`Treino ${code}`); setBuilderStep(1);
+  }
   function resetDay() {
     setComboDraftId(null);
     setCategory(""); setFromGallery(false); setGalleryOpen(false); setCustomExercises([]); setSelectedExercises([]); setExerciseDetails({}); setEditingWorkoutId(null); setEditingGalleryId(null);
@@ -4531,6 +4541,10 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
       }
       setDrafts((current) => current.filter((row) => !rows.some((sent) => sent.id === row.id)));
       resetDay();
+      if (rows.length) {
+        const nextCode = nextWorkoutCode([...drafts, ...studentWeek, ...rows]);
+        setWorkoutCode(nextCode); setWorkoutName(`Treino ${nextCode}`);
+      }
       onFeedback(wholeWeek ? "Sequência de treinos enviada para o aluno." : updatingGallery && rows.length ? "Modelo atualizado na galeria e enviado ao aluno." : updatingGallery ? "Modelo atualizado na galeria." : entry && rows.length ? "Salvo na galeria e enviado ao aluno." : entry ? "Treino salvo na sua galeria." : "Treino enviado ao aluno.");
     } catch { onFeedback("Não foi possível salvar. A edição continua nesta tela."); }
     finally { setSaving(false); }
@@ -4872,7 +4886,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     if (action !== "gallery" && !student) { onFeedback("Escolha o aluno para enviar."); return; }
     const existing = codeWorkout(workoutCode);
     if (action !== "gallery" && existing && existing.id !== editingWorkoutId &&
-        !window.confirm("Já existe o Treino " + workoutCode + " para este aluno. Substituir “" + existing.name + "”?")) return;
+        !window.confirm(`${student?.name ?? "O aluno"} já tem o Treino ${workoutCode}: “${existing.name}”. Se continuar, ele será APAGADO e trocado por este.\n\nPara manter os dois, toque em Cancelar e escolha outra letra em “Identificação do treino”.`)) return;
     const selectedRows = await Promise.all(selectedExercises.map(async (exerciseId) => {
       const exercise = availableExercises.find((item) => item.id === exerciseId);
       return exercise ? { ...exercise, ...(await resolveExerciseGifMedia(exercise)) } : undefined;
@@ -5020,7 +5034,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
             <div className="workout-start-actions">
               <button type="button" className="detail-save" disabled={saving} onClick={() => {
                 if (selectedExercises.length && !window.confirm("Descartar a edição e começar do zero?")) return;
-                resetDay(); setBuilderStep(1);
+                startFromScratch();
               }}>Montar do zero</button>
               <button type="button" className="detail-secondary" disabled={saving} aria-expanded={galleryOpen} onClick={() => setGalleryOpen(!galleryOpen)}>Escolher da minha galeria</button>
             </div>
@@ -5063,7 +5077,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
           {builderStep === 1 && <div className="wizard-panel">
             <div className="movement-toolbar">
               <label>Identificação do treino<select value={workoutCode} disabled={!!editingWorkoutId} onChange={(e) => { setWorkoutCode(e.target.value); if (!workoutName || /^Treino [A-Z]$/.test(workoutName)) setWorkoutName(`Treino ${e.target.value}`); }}>
-                {workoutCodeOptions.map((value) => <option key={value} value={value}>Treino {value}</option>)}
+                {workoutCodeOptions.map((value) => <option key={value} value={value}>Treino {value}{studentId && !editingWorkoutId && takenCodes.includes(value) ? " (já existe)" : ""}</option>)}
               </select><small>O aluno pode executar este treino em qualquer dia.</small></label>
             </div>
             {comboDraftId && comboDraftCount > 0 && !pickerOpen
