@@ -3,7 +3,7 @@ import { InstallAppButton } from "@/components/pwa/install-app";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import dynamic from "next/dynamic";
-import { galleryEntry, galleryForTeacher, upsertGalleryEntry } from "@/lib/workouts/gallery";
+import { galleryEntry, galleryForTeacher, sendActionFor, upsertGalleryEntry } from "@/lib/workouts/gallery";
 import { compareEntries, compareText, sortByName, sortText, type EntryOrder } from "@/lib/ordering";
 import { matchesSearch, normalizeSearch } from "@/lib/search";
 import { CompanyFields, maskCompanyDocument, type CompanyFieldsValue } from "@/components/company-fields";
@@ -4535,6 +4535,7 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
     } catch { onFeedback("Não foi possível salvar. A edição continua nesta tela."); }
     finally { setSaving(false); }
   }
+  const sendAction = sendActionFor({ fromGallery, editingGalleryId, editingWorkoutId });
   const builderStepMounted = useRef(false);
   useEffect(() => {
     if (!builderStepMounted.current) { builderStepMounted.current = true; return; }
@@ -5086,9 +5087,9 @@ function TrainingModule({ onFeedback, initialStudentId = "", onBack }: { onFeedb
             </div>
             <div className="gallery-actions">
               <button className="modal-secondary icon-back-button" type="button" aria-label="Voltar para exercícios" title="Voltar" disabled={saving} onClick={() => setBuilderStep(1)}><ArrowLeft size={18} /></button>
-              <button className="detail-secondary" type="button" disabled={saving} onClick={() => void createWorkout("gallery")}>Salvar na minha galeria</button>
+              <button className="detail-secondary" type="button" disabled={saving} onClick={() => void createWorkout("gallery")}>{editingGalleryId ? "Atualizar modelo da galeria" : fromGallery ? "Salvar como novo modelo" : "Salvar na minha galeria"}</button>
               {!!studentId && <>
-                <button className="detail-save" type="button" disabled={saving} onClick={() => void createWorkout("both")}>{editingWorkoutId ? "Atualizar e enviar" : `Salvar e enviar para ${students.find((s) => s.id === studentId)?.name ?? "o aluno"}`}</button>
+                <button className="detail-save" type="button" disabled={saving} onClick={() => void createWorkout(sendAction)}>{editingWorkoutId ? "Atualizar e enviar" : `${sendAction === "send" ? "Enviar" : "Salvar e enviar"} para ${students.find((s) => s.id === studentId)?.name ?? "o aluno"}`}</button>
                 <button className="detail-secondary" type="button" disabled={saving} onClick={() => void createWorkout("week")}>Adicionar Treino {workoutCode} à sequência</button>
               </>}
             </div>
