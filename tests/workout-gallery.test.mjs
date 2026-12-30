@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { galleryEntry, galleryForTeacher, upsertGalleryEntry } from "../lib/workouts/gallery.ts";
+import { galleryEntry, galleryForTeacher, sendActionFor, upsertGalleryEntry } from "../lib/workouts/gallery.ts";
 
 const source = {
   studentId: "student", studentName: "Aluno", category: " Peito ", name: "Supino",
@@ -34,4 +34,12 @@ test("editar um modelo da galeria atualiza o mesmo registro sem duplicar", () =>
   assert.equal(next.length, 1);
   assert.equal(next[0].name, "Supino inclinado");
   assert.deepEqual(next[0].exerciseIds, ["incline"]);
+});
+
+test("enviar treino da galeria ou já publicado não grava outro modelo", () => {
+  const scratch = { fromGallery: false, editingGalleryId: null, editingWorkoutId: null };
+  assert.equal(sendActionFor({ ...scratch, fromGallery: true }), "send");
+  assert.equal(sendActionFor({ ...scratch, editingWorkoutId: "workout" }), "send");
+  assert.equal(sendActionFor(scratch), "both");
+  assert.equal(sendActionFor({ ...scratch, fromGallery: true, editingGalleryId: "model" }), "both");
 });
