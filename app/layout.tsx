@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Providers } from "./providers";
 import { GlobalErrorReporter } from "@/components/ui/global-error-reporter";
+import { NewVersionNotice } from "@/components/pwa/new-version-notice";
 
 export const metadata: Metadata = {
   title: "Orquestra Fit | Plataforma de academias",
@@ -42,7 +43,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="pt-BR">
-      <body className="antialiased"><Providers><GlobalErrorReporter>{children}</GlobalErrorReporter></Providers></body>
+      <body className="antialiased"><Providers><GlobalErrorReporter>{children}</GlobalErrorReporter><NewVersionNotice /></Providers></body>
     </html>
   );
 }
