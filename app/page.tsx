@@ -1,5 +1,6 @@
 "use client";
 import { InstallAppButton } from "@/components/pwa/install-app";
+import { useNewVersion } from "@/components/pwa/new-version-notice";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import dynamic from "next/dynamic";
@@ -1381,7 +1382,8 @@ function NotificationBell({ scope, className }: { scope: "student" | "workspace"
       setSeen((current) => [...new Set([...current, ...remoteSeen])]);
     }, (error) => console.error("Não foi possível carregar o estado das notificações.", error));
   }, [access.academyId, access.userId, seenKey]);
-  const unread = items.filter((item) => !seen.includes(item.id)).length;
+  const newVersion = useNewVersion();
+  const unread = items.filter((item) => !seen.includes(item.id)).length + (newVersion ? 1 : 0);
   const toggle = () => {
     setOpen((current) => !current);
     if (!open) {
@@ -1400,7 +1402,7 @@ function NotificationBell({ scope, className }: { scope: "student" | "workspace"
   };
   return <div className={`notification-anchor ${scope}`}>
     <button aria-label={unread ? `Notificações, ${unread} nova(s)` : "Notificações"} className={className} onClick={toggle}><Bell size={20} />{unread > 0 && <b className="notification-count">{Math.min(unread, 9)}</b>}</button>
-    {open && <aside className="notification-panel" aria-label="Central de notificações"><header><div><span>CENTRAL</span><strong>Notificações</strong></div><button aria-label="Fechar notificações" onClick={() => setOpen(false)}><X /></button></header><div>{items.length ? items.slice(0, 12).map((item) => <article className={item.type} key={item.id}><i /> <div><strong>{item.title}</strong><p>{item.detail}</p>{formatNotificationDate(item.createdAt) && <time>{formatNotificationDate(item.createdAt)}</time>}</div></article>) : <div className="notification-empty"><Bell /><span>Nenhuma novidade no momento.</span></div>}</div></aside>}
+    {open && <aside className="notification-panel" aria-label="Central de notificações"><header><div><span>CENTRAL</span><strong>Notificações</strong></div><button aria-label="Fechar notificações" onClick={() => setOpen(false)}><X /></button></header><div>{newVersion && <article className="version"><i /> <div><strong>Nova versão disponível</strong><p>Termine e salve o que estiver fazendo antes de atualizar.</p><button type="button" className="new-version-update" onClick={() => window.location.reload()}><RefreshCw size={16} aria-hidden="true" /> Atualizar</button></div></article>}{items.length ? items.slice(0, 12).map((item) => <article className={item.type} key={item.id}><i /> <div><strong>{item.title}</strong><p>{item.detail}</p>{formatNotificationDate(item.createdAt) && <time>{formatNotificationDate(item.createdAt)}</time>}</div></article>) : !newVersion && <div className="notification-empty"><Bell /><span>Nenhuma novidade no momento.</span></div>}</div></aside>}
   </div>;
 }
 

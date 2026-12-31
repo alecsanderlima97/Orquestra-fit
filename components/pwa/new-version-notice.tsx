@@ -1,11 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { RefreshCw, X } from "lucide-react";
-import { hasNewVersion, VERSION_CHECK_GAP, VERSION_CHECK_INTERVAL, VERSION_SNOOZE } from "@/lib/app-version";
+import { announceNewVersion, hasNewVersion, newVersionAvailable, onNewVersion, VERSION_CHECK_GAP, VERSION_CHECK_INTERVAL, VERSION_SNOOZE } from "@/lib/app-version";
+
+export function useNewVersion() {
+  return useSyncExternalStore(onNewVersion, newVersionAvailable, () => false);
+}
 
 export function NewVersionNotice() {
-  const [available, setAvailable] = useState(false);
+  const available = useNewVersion();
   const [snoozed, setSnoozed] = useState(false);
 
   useEffect(() => {
@@ -18,7 +22,7 @@ export function NewVersionNotice() {
         const response = await fetch("/api/version", { cache: "no-store" });
         if (!response.ok) return;
         const { version } = await response.json() as { version?: unknown };
-        if (hasNewVersion(process.env.NEXT_PUBLIC_APP_VERSION, version)) setAvailable(true);
+        if (hasNewVersion(process.env.NEXT_PUBLIC_APP_VERSION, version)) announceNewVersion();
       } catch {
         // Sem internet: tenta de novo na próxima vez.
       }
@@ -44,7 +48,7 @@ export function NewVersionNotice() {
     {available && !snoozed && <div className="new-version-notice">
       <p><strong>Nova versão disponível</strong><span>Termine e salve o que estiver fazendo antes de atualizar.</span></p>
       <button type="button" className="new-version-update" onClick={() => window.location.reload()}><RefreshCw size={16} aria-hidden="true" /> Atualizar</button>
-      <button type="button" className="new-version-later" aria-label="Lembrar depois" title="Lembrar depois" onClick={() => setSnoozed(true)}><X size={18} aria-hidden="true" /></button>
+      <button type="button" className="new-version-later" aria-label="Lembrar em 1 hora" title="Lembrar em 1 hora" onClick={() => setSnoozed(true)}><X size={18} aria-hidden="true" /></button>
     </div>}
   </div>;
 }
